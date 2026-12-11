@@ -1,0 +1,39 @@
+import { DEFAULT_CONFIG } from '../../core/config';
+import type { Fish } from '../../core/types';
+import type { Rng } from '../../core/rng';
+import type { Genome } from '../genome';
+import { createBrain } from '../brain/brain';
+
+export function makeFish(id: number, x: number, y: number, genome: Genome, rng: Rng): Fish {
+  const size = 6 + genome.traits.size * 14 + genome.traits.biteForce * 4;
+  const mass = size * size * 0.02;
+  // Factories pin the default storagePerMass constant; the child-provision
+  // computation in World honors the configured value.
+  const maxEnergy = DEFAULT_CONFIG.storagePerMass * mass;
+  return {
+    id,
+    kind: 'fish',
+    x, y,
+    vx: 0, vy: 0,
+    heading: rng.float(-Math.PI, Math.PI),
+    size,
+    mass,
+    energy: maxEnergy * 0.5,
+    maxEnergy,
+    age: 0,
+    // 10x the previous range (60-240 s -> 600-2400 s) per user request.
+    lifespan: 600 + genome.traits.lifespan * 1800,
+    genome,
+    brain: createBrain(genome),
+    out: new Float32Array(5),
+    cooldown: 0,
+    toxicity: genome.traits.toxicity,
+    resistance: genome.traits.resistance,
+    hiding: false,
+    lastActivationTick: 0,
+    excreta: 0,
+    wounds: 0,
+    lastBiterId: 0,
+    lastBiteTick: 0,
+  };
+}

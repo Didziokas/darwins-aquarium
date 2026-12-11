@@ -1,0 +1,383 @@
+:root {
+  color-scheme: dark;
+  --water-deep: #10141f;
+  --panel-bg: rgba(12, 20, 28, 0.92);
+  --panel-border: #3a4466;
+  --text: #c0cbdc;
+  --accent: #2ce8f5;
+  --warn: #feae34;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #06080d;
+  color: var(--text);
+  font-family: 'Cascadia Mono', 'Consolas', monospace;
+  font-size: 12px;
+  overflow: hidden;
+}
+
+#app {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+}
+
+#tank {
+  display: block;
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: auto;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  background: var(--water-deep);
+  cursor: crosshair;
+}
+
+#ui {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+#ui > * {
+  pointer-events: auto;
+}
+
+.panel {
+  position: absolute;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  padding: 8px;
+  image-rendering: auto;
+}
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: #202e37;
+  border: 1px solid var(--panel-border);
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--accent);
+  color: #fff;
+}
+
+button.active {
+  background: var(--accent);
+  color: #10141f;
+  font-weight: bold;
+}
+
+input[type='range'] {
+  accent-color: var(--accent);
+  width: 100%;
+}
+
+label {
+  display: block;
+  margin: 4px 0 2px;
+  color: #8b9bb4;
+}
+
+/* ---- stage 4 overlay panels (all absolutely positioned over the tank) ---- */
+
+.panel-title {
+  color: var(--accent);
+  font-weight: bold;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.stats-panel {
+  top: 8px;
+  left: 8px;
+  width: 180px;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+}
+
+.stat-grid span:nth-child(odd) {
+  color: #8b9bb4;
+}
+
+.stat-grid span:nth-child(even) {
+  text-align: right;
+  color: var(--text);
+}
+
+.stats-panel input[type='number'] {
+  width: 96px;
+  font: inherit;
+  color: var(--text);
+  background: #181425;
+  border: 1px solid var(--panel-border);
+  padding: 2px 4px;
+}
+
+.stats-panel button {
+  margin-top: 4px;
+  width: 100%;
+}
+
+/* Live population limits, tucked directly under the stats panel. 250px is
+   just below the measured stats height (~221px) at 1280x760 and still clear
+   of the bottom-left HISTORY charts. */
+.limits-panel {
+  top: 250px;
+  left: 8px;
+  width: 200px;
+}
+
+.limit-grid {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 2px;
+}
+
+.limit-grid label {
+  margin: 0;
+  color: #8b9bb4;
+}
+
+.limit-grid input[type='number'] {
+  width: 64px;
+  font: inherit;
+  color: var(--text);
+  background: #181425;
+  border: 1px solid var(--panel-border);
+  padding: 2px 4px;
+}
+
+.limits-panel > button {
+  margin-top: 6px;
+  width: 100%;
+}
+
+/* Floating restore control, appended to <body> so hiding #ui cannot hide it. */
+.ui-restore {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  z-index: 10000;
+  pointer-events: auto;
+  padding: 4px 10px;
+}
+
+.ui-restore[hidden] {
+  display: none;
+}
+
+.toolbar {
+  bottom: 8px;
+  right: 8px;
+  min-width: 200px;
+}
+
+.toolbar-row {
+  display: flex;
+  gap: 4px;
+  margin: 4px 0;
+  flex-wrap: wrap;
+}
+
+.toolbar-row button {
+  flex: 0 0 auto;
+}
+
+.tools-panel {
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(60vw, 420px);
+}
+
+.roster-panel {
+  top: 8px;
+  right: 8px;
+  width: 128px;
+}
+
+.roster-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0;
+  white-space: nowrap;
+}
+
+.roster-row.muted {
+  color: #5a6988;
+}
+
+.swatch {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  outline: 1px solid #181425;
+}
+
+.charts {
+  bottom: 8px;
+  left: 8px;
+}
+
+.sparkline {
+  display: block;
+  background: #10141f;
+}
+
+.inspector-panel {
+  top: 170px;
+  right: 8px;
+  width: 264px;
+  /* Reserve room for the ~100 px bottom toolbar so they never overlap
+     (verified at 1280x760). */
+  max-height: calc(100vh - 310px);
+  overflow-y: auto;
+  /* Never scroll horizontally: clamp any wide child instead. */
+  overflow-x: hidden;
+}
+
+#sprite-preview {
+  display: block;
+  margin: 4px auto;
+  image-rendering: pixelated;
+  background: #10141f;
+  outline: 1px solid var(--panel-border);
+  max-width: 100%;
+}
+
+.ins-kind {
+  color: var(--accent);
+  margin: 2px 0;
+}
+
+.ins-status {
+  color: #8b9bb4;
+  margin: 2px 0;
+  /* Two compact rows (fish flags, then wounds); each stays inside the panel. */
+  white-space: pre-line;
+}
+
+.energy-bar {
+  height: 6px;
+  background: #181425;
+  border: 1px solid var(--panel-border);
+  margin: 4px 0;
+}
+
+.energy-fill {
+  height: 100%;
+  background: var(--accent);
+  width: 0%;
+}
+
+.gene-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  margin: 4px 0;
+}
+
+.gene-grid span:nth-child(odd) {
+  color: #8b9bb4;
+}
+
+.gene-grid span:nth-child(even) {
+  text-align: right;
+}
+
+#brain-canvas {
+  display: block;
+  background: #10141f;
+  outline: 1px solid var(--panel-border);
+  max-width: 100%;
+  cursor: pointer;
+}
+
+/* ---- large brain popout (click the inspector graph) ---- */
+
+.brain-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 10001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.65);
+}
+
+.brain-modal[hidden] {
+  display: none;
+}
+
+.brain-modal-box {
+  position: relative;
+  max-width: 94vw;
+  padding: 8px 10px 10px;
+}
+
+.brain-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 6px;
+}
+
+.brain-modal-title {
+  color: var(--accent);
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+
+.brain-modal-head button {
+  flex: 0 0 auto;
+}
+
+#brain-modal-canvas {
+  display: block;
+  margin: 0 auto;
+  background: #10141f;
+  outline: 1px solid var(--panel-border);
+}
+
+/* Small windows: shrink panels but keep every control usable. */
+@media (max-width: 900px) {
+  .panel {
+    font-size: 10px;
+    padding: 5px;
+  }
+
+  .inspector-panel {
+    width: 200px;
+    top: 130px;
+  }
+
+  .limits-panel {
+    top: 215px;
+  }
+
+  .charts {
+    display: none;
+  }
+}

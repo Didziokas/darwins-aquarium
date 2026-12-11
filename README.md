@@ -1,0 +1,136 @@
+# Darwin's Aquarium
+
+A 2D evolution aquarium sandbox: fish, plants, and corals live in a 1280×720 pixel tank, forage,
+reproduce, and evolve NEAT-style neural networks under ecological pressure. Procedural pixel-art
+creatures are generated from their genes — no external art assets.
+
+**Live version:** https://didziokas.github.io/darwins-aquarium/
+
+## Run it
+
+```bash
+npm install      # first time
+npm run dev      # Vite dev server — open http://localhost:5173/
+```
+
+This host uses portable Node at `C:\Users\au785701\node` — not on PATH. The `vite` shim calls bare
+`node`, so in PowerShell set the PATH first or run Vite directly:
+
+```powershell
+$env:Path = "C:\Users\au785701\node;$env:Path"
+cd "C:\Users\Public\Public Projects\Darwins Aquarium"
+C:/Users/au785701/node/npm.cmd run dev -- --port 5180
+# or, without npm:
+C:/Users/au785701/node/node.exe node_modules/vite/bin/vite.js --port 5180
+```
+
+Vite binds IPv6 here — use `http://localhost:PORT`, not `127.0.0.1`. Port 5173 is used by another
+process on this machine; 5180 is the recommended port.
+
+Production build: `npm run build` then `npm run preview`.
+
+## Controls
+
+- **Speed**: pause / 1× / 2× / 4× / 8× (fixed 60 Hz simulation; 8× runs eight steps per frame).
+- **Light**: global light slider — dimming slows photosynthesis and changes the tank mood.
+- **Seed / reseed**: reproducible worlds; the seed is shown in the stats panel.
+- **Nutrients**: the `nutrients` button toggles a data-only overlay — flat dark water, a continuous
+  green band along the dunes, and smoothed additive-green water density (green = highest density,
+  normalized to the live p95). Vent plumes are hidden while the overlay is on so only nutrient
+  green is visible.
+- **Limits panel** (under the top-left stats): live-editable population caps for fish, plants,
+  corals, foods, corpses and the continuous fish minimum — changes apply on the next tick.
+- **Hide UI**: the `hide UI (H)` button (or the `H` key) hides every panel; a small `show UI` corner
+  button restores it. The simulation keeps running.
+- **Brain popout**: click the inspector's brain graph to open a large 900×520 live view with labeled
+  inputs (e.g. `visFood`, `bearFood`, `visSimilar`), hidden nodes (`h<id>`), and named outputs.
+- **Tools**: select, spawn fish/plant/coral/worm/dragonfly/vent, delete vent. Spawns use random
+  (bootstrap) genomes or a clone of the selected creature.
+- **Click** a creature to open the inspector: live sprite, genes, energy/age, hiding/excreta,
+  species, and a live brain graph with node activations.
+- **Save / load** (localStorage, autosaved every 30 s) and **export / import** JSON files.
+
+## Simulation model
+
+- Fixed 60 Hz step, seeded PRNG, fully deterministic: same seed ⇒ identical state.
+- **Terrain**: a seeded, smooth heightmap gives the floor rolling dunes; plants, corals, vents, worms,
+  feces, and corpses all live on the ground curve, and fish are bounded by the ground under them.
+- Energy: `E_max = e·m`; basal `b·m^0.75`; movement `k·(1/η)·½·m·v²`; quadratic drag; bite, toxin,
+  and reproduction costs scale with mass. Toxicity and toxicity-resistance genes raise basal
+  metabolism **exponentially** — powerful defenses are expensive to maintain.
+- **Diet / carnivory (fish only)**: a heritable `diet` gene splits fish into herbivores (plants and
+  food items), omnivores (everything edible), and carnivores (prey fish and food items only);
+  plants and corals have no diet semantics. Fish bites on fish deal damage only — carnivores are
+  paid only on a full kill, with 50 % of the victim's size-contained energy + 50 % of its stored
+  energy, while the other half of the stored energy dissolves into the water. Health scales with
+  size and current energy, and a heritable `biteForce` gene raises damage and bite cost while making
+  the fish bigger — bigger fish are harder to kill, starving ones die easily.
+- **Kin sensing**: fish brains have an evolvable `visSimilar` input — a closeness-weighted measure of
+  how visually similar (hue, pattern, body/tail genes) the nearest fish look to themselves — so
+  kin recognition, shoaling, or mate preference can evolve without being hard-coded.
+- **Two nutrient cycles**: WATER nutrients feed corals; GROUND nutrients feed plant roots. Fish
+  convert 50 % of basal-metabolism energy into excreta, which dissolves directly into the local
+  ground past a mass-based threshold; plant basal metabolism returns 90 % of its cost to the water;
+  coral basal metabolism enriches the ground. A non-predated fish corpse splits 50/50 into water and
+  ground where it lands. Fish cannot eat excrement.
+- **Light & vents**: depth-attenuated light drives plant photosynthesis (surface area from genes,
+  tall plants shade lower ones). Two water-stream vents exist by default, each seated in a floor
+  valley and at least 25 % of the tank width apart, enriching the water plume (with a little ground
+  diffusion). Worms are rare bottom spawns that crawl along the terrain; dragonflies are plentiful
+  high-value meals (cap 20, ~4 s spawn interval) that hover and bounce within the top visual band.
+  Manual worm/dragonfly spawns appear at the cursor and fall/rise into their habitat.
+- **Hiding**: aggregate cover — nearby plants and corals contribute cover based on size/proximity;
+  a fish hides when summed local cover exceeds `0.6 + size/20`, so several organisms together can
+  conceal a larger fish, not just a small fish in one plant. Hidden fish are skipped by predator
+  vision and bites.
+- **Brains**: NEAT with innovation numbers, add-node/add-connection mutation, crossover by
+  innovation matching, and compatibility-based species clustering for diversity tracking.
+  Per-type I/O: fish 16→5 (five vision slots with bearing + internal state), plants 5→3,
+  corals 5→3. Bootstrap genomes give innate foraging/fleeing priors (fish get a forward-thrust
+  bias, food-closeness → thrust/bite and bearing → turn, predator avoidance, reproduction), and
+  successful bites are net-positive so feeding pays; ecological selection and mutation do the rest.
+  The fish population floor is 60, and population caps are 400 fish / 160 plants / 120 corals.
+  Fish lifespans run 600–2400 s, plants 3600–9000 s, corals 1800–7200 s (heritable). Species are
+  shown in the roster by type (fish/plant/coral); reseeding prevents extinction spirals, with new
+  fish swimming in from a random screen edge.
+- **Sprites**: pure, DOM-free procedural generators (Bollinger-style mirrored masks plus asymmetric
+  fins), 1 px hue-shifted outlines, high-contrast eyes, 3–4 frame tail-sway/sway/pulse animation.
+  Fish are 6–20 px long; plants and corals are similarly small relative to the tank. Colors are
+  genome-driven from meaningful per-type palettes — 6 fish families, 4 aquatic-plant families
+  (kelp green, deep forest, red aquatic, olive gold), 5 coral families (pink, orange, purple, teal,
+  gold) — and `patternKind`/`patternHue` paint genome-defined pixel patterns (stripes, spots, veins,
+  banding, tip accents) that never break the silhouette. The same RGBA sprites feed the canvas
+  renderer and the PNG test galleries.
+
+## Layout
+
+```
+src/core/       config, seeded RNG, shared types
+src/sim/        world, terrain, entities, physics, energy, genome, brain/ (NEAT, mutation, crossover, species), genetics
+src/render/     palette, sprite generation, animation, canvas renderer
+src/ui/         panels, tools, inspector, charts, persistence
+src/main.ts     fixed-step loop, speed control, input wiring
+scripts/png.ts  dependency-free PNG encoder for sprite galleries/tests
+tests/          sim, NEAT, persistence, perf, sprites (vitest)
+tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
+```
+
+## Verification
+
+```bash
+npm run typecheck
+npm test           # 273 tests: determinism, two-grid nutrients, predation/health, fish behavior/food motion/floor, NEAT/diet/terrain, persistence, sprites, perf, soaks
+npm run build
+```
+
+- Perf gate: 200 fish + 60 plants + 30 corals + 120 foods, median step < 4.5 ms (measured
+  ~3.7–4.5 ms in the 1280×720 world under load; a 400-fish probe runs ~4–12 ms depending on
+  machine load; the pre-rework sim was ~29 ms/tick).
+- Visual gates: sprite galleries and full-app screenshots were judged by a vision-model reader;
+  fish (all sizes, 1×), corals, plants, palette variety, the vent plume/tank scene, and the
+  inspector all pass.
+- Independent verifier: PASS — browser QA (6 panels, 8× ≈1446 ticks/3 s, paused tick frozen,
+  selection works), corrupt-save recovery, same-seed determinism with a diverging control, and
+  zero console errors.
+- Screenshots and galleries live in `tmp/visual-eval/`; verifier screenshots in `tmp/verify-final/`;
+  the build plan and settle records are in `PLAN.md`.

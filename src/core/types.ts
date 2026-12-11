@@ -1,0 +1,75 @@
+import type { Brain } from '../sim/brain/brain';
+import type { Genome } from '../sim/genome';
+
+export interface Vec2 { x: number; y: number }
+export type CreatureKind = 'fish' | 'plant' | 'coral';
+
+export interface Fish {
+  id: number; kind: 'fish';
+  x: number; y: number; vx: number; vy: number; heading: number;
+  size: number;            // body length in px (6..24)
+  mass: number;            // = size * size * 0.02
+  energy: number; maxEnergy: number;
+  age: number; lifespan: number;
+  genome: Genome; brain: Brain;
+  /** Last think outputs, IO order (thrust, turn, bite, reproduce, seekHide). */
+  out: Float32Array;
+  cooldown: number;        // ticks until next bite/reproduction allowed
+  toxicity: number; resistance: number;
+  hiding: boolean;          // recomputed each tick from aggregate cover
+  lastActivationTick: number;
+  /** Accumulated excreta energy, dissolved into the ground grid past the threshold. */
+  excreta: number;
+  /** Accumulated bite damage; death when wounds >= the live health threshold. */
+  wounds: number;
+  /** Id and tick of the last fish that bit this fish (predation credit). */
+  lastBiterId: number;
+  lastBiteTick: number;
+}
+export interface Plant {
+  id: number; kind: 'plant';
+  x: number; y: number;            // y = root (sea floor)
+  height: number;                   // px grown so far (8..90)
+  maxHeight: number;
+  energy: number; maxEnergy: number;
+  age: number; lifespan: number;
+  foliageRadius: number;            // current hide zone radius
+  genome: Genome; brain: Brain;
+  /** Last think outputs, IO order (grow, reproduce, toxin). */
+  out: Float32Array;
+  cooldown: number;
+  toxicity: number;
+  swayPhase: number;                // for animation only
+}
+export interface Coral {
+  id: number; kind: 'coral';
+  x: number; y: number;
+  size: number;                      // px (6..30)
+  energy: number; maxEnergy: number;
+  age: number; lifespan: number;
+  genome: Genome; brain: Brain;
+  /** Last think outputs, IO order (grow, spawnLarvae, stingPulse). */
+  out: Float32Array;
+  cooldown: number; stingCooldown: number;
+  toxicity: number;
+  pulsePhase: number;
+}
+export type FoodKind = 'worm' | 'dragonfly' | 'larva';
+export interface Food {
+  id: number; kind: 'food'; foodKind: FoodKind;
+  x: number; y: number; vx: number; vy: number;
+  energy: number; age: number; ttl: number;
+}
+export interface Vent { id: number; kind: 'vent'; x: number; y: number; strength: number; radius: number }
+export interface Corpse { id: number; kind: 'corpse'; x: number; y: number; energy: number; age: number; ttl: number }
+export type Entity = Fish | Plant | Coral | Food | Vent | Corpse;
+
+export interface AmbientGrid { cols: number; rows: number; cell: number; values: Float32Array }
+
+/** 1D nutrient grid along the sea floor, one value per ground column. */
+export interface GroundGrid { cols: number; cell: number; values: Float32Array }
+
+export interface WorldStats {
+  tick: number; fish: number; plants: number; corals: number; foods: number;
+  corpses: number; births: number; deaths: number; totalFishEnergy: number;
+}

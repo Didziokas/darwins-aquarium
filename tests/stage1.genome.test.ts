@@ -1,0 +1,176 @@
+import { describe, expect, it } from 'vitest';
+import {
+  cloneGenome, IO, innovationFor, makeInnovationTracker, randomGenome,
+} from '../src/sim/genome';
+import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
+import { makeRng } from '../src/core/rng';
+import type { CreatureKind } from '../src/core/types';
+
+const ZERO_TRAITS: TraitGenes = {
+  size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
+  biteForce: 0,
+};
+const ZERO_APPEARANCE: AppearanceGenes = {
+  hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
+  patternKind: 0, patternHue: 0, eyeSize: 0, plantLeaf: 0, bushiness: 0, coralShape: 0, surface: 0,
+};
+
+describe('stage1 genome: IO contract', () => {
+  it('fish declares exactly 17 inputs / 5 outputs with the contract names', () => {
+    expect(IO.fish.inputs).toBe(17);
+    expect(IO.fish.outputs).toBe(5);
+    expect(IO.fish.inputNames).toEqual([
+      'visFood', 'visPredator', 'visCover', 'visCoral', 'visMate',
+      'bearFood', 'bearPredator', 'bearCover', 'bearCoral', 'bearMate',
+      'energyFrac', 'ageFrac', 'ambientDensity', 'localToxicity', 'neighborDensity', 'hiding',
+      'visSimilar',
+    ]);
+    expect(IO.fish.outputNames).toEqual(['thrust', 'turn', 'bite', 'reproduce', 'seekHide']);
+  });
+
+  it('plant declares exactly 5 inputs / 3 outputs with the contract names', () => {
+    expect(IO.plant.inputs).toBe(5);
+    expect(IO.plant.outputs).toBe(3);
+    expect(IO.plant.inputNames).toEqual(['lightCrown', 'energyFrac', 'sizeFrac', 'crowding', 'ambientToxicity']);
+    expect(IO.plant.outputNames).toEqual(['grow', 'reproduce', 'toxin']);
+  });
+
+  it('coral declares exactly 5 inputs / 3 outputs with the contract names', () => {
+    expect(IO.coral.inputs).toBe(5);
+    expect(IO.coral.outputs).toBe(3);
+    expect(IO.coral.inputNames).toEqual(['ambientDensity', 'energyFrac', 'sizeFrac', 'crowding', 'nearbyFish']);
+    expect(IO.coral.outputNames).toEqual(['grow', 'spawnLarvae', 'stingPulse']);
+  });
+});
+
+describe('stage1 genome: randomGenome', () => {
+  it('fish: node ids are inputs 1..17 and outputs 18..22, no hidden nodes', () => {
+    const g = randomGenome('fish', makeRng(3), makeInnovationTracker());
+    expect(g.type).toBe('fish');
+    expect(g.speciesId).toBe(0);
+    const inputs = g.nodes.filter((n) => n.type === 'input');
+    const outputs = g.nodes.filter((n) => n.type === 'output');
+    expect(inputs.map((n) => n.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    expect(outputs.map((n) => n.id)).toEqual([18, 19, 20, 21, 22]);
+    expect(g.nodes.some((n) => n.type === 'hidden')).toBe(false);
+  });
+
+  it('fish: connections run input->output, enabled, weights clamped, no duplicate pairs', () => {
+    for (const seed of [3, 101, 777]) {
+      const g = randomGenome('fish', makeRng(seed), makeInnovationTracker());
+      const keys = new Set<string>();
+      for (const c of g.connections) {
+        expect(c.from).toBeGreaterThanOrEqual(1);
+        expect(c.from).toBeLessThanOrEqual(17);
+        expect(c.to).toBeGreaterThanOrEqual(18);
+        expect(c.to).toBeLessThanOrEqual(22);
+        expect(c.enabled).toBe(true);
+        expect(Math.abs(c.weight)).toBeLessThanOrEqual(4);
+        keys.add(c.from + '->' + c.to);
+      }
+      expect(keys.size).toBe(g.connections.length);
+      // sparse initial topology: some but not all of the 85 possible input->output edges
+      expect(g.connections.length).toBeGreaterThan(0);
+      expect(g.connections.length).toBeLessThan(85);
+    }
+  });
+
+  it('plant and coral genomes have 5 inputs / 3 outputs with ids 1..5 and 6..8', () => {
+    for (const kind of ['plant', 'coral'] as const) {
+      const g = randomGenome(kind, makeRng(5), makeInnovationTracker());
+      expect(g.type).toBe(kind);
+      const inputs = g.nodes.filter((n) => n.type === 'input').map((n) => n.id);
+      const outputs = g.nodes.filter((n) => n.type === 'output').map((n) => n.id);
+      expect(inputs).toEqual([1, 2, 3, 4, 5]);
+      expect(outputs).toEqual([6, 7, 8]);
+      const keys = new Set(g.connections.map((c) => c.from + '->' + c.to));
+      expect(keys.size).toBe(g.connections.length);
+      expect(g.connections.length).toBeGreaterThan(0);
+      expect(g.connections.length).toBeLessThan(15); // 5*3 = 15 possible edges
+    }
+  });
+
+  it('traits and appearance genes are all in [0,1]', () => {
+    for (const kind of ['fish', 'plant', 'coral'] as const) {
+      const g = randomGenome(kind, makeRng(9), makeInnovationTracker());
+      for (const v of Object.values(g.traits)) {
+        expect(v).toBeGreaterThanOrEqual(0);
+        expect(v).toBeLessThanOrEqual(1);
+      }
+      for (const v of Object.values(g.appearance)) {
+        expect(v).toBeGreaterThanOrEqual(0);
+        expect(v).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it('is reproducible for the same seed and tracker state', () => {
+    const g1 = randomGenome('fish', makeRng(8), makeInnovationTracker());
+    const g2 = randomGenome('fish', makeRng(8), makeInnovationTracker());
+    expect(g1).toEqual(g2);
+  });
+});
+
+describe('stage1 genome: innovationFor', () => {
+  it('reuses the id for the same (from,to) and mints new ids for new pairs', () => {
+    const t = makeInnovationTracker();
+    const a = innovationFor(t, 1, 17);
+    const b = innovationFor(t, 1, 17);
+    expect(b).toBe(a);
+    const c = innovationFor(t, 1, 18);
+    expect(c).not.toBe(a);
+    const d = innovationFor(t, 2, 17);
+    expect(d).not.toBe(a);
+    expect(d).not.toBe(c);
+  });
+
+  it('ids are unique per pair and re-querying does not mint new ids', () => {
+    const t = makeInnovationTracker();
+    const ids: number[] = [];
+    for (let from = 1; from <= 5; from++) {
+      for (let to = 18; to <= 22; to++) ids.push(innovationFor(t, from, to));
+    }
+    expect(new Set(ids).size).toBe(25);
+    expect(innovationFor(t, 1, 18)).toBe(ids[0]);
+    expect(innovationFor(t, 5, 22)).toBe(ids[24]);
+    expect(t.next).toBe(25);
+  });
+});
+
+describe('stage1 genome: cloneGenome', () => {
+  it('deep-copies: mutating the clone leaves the original untouched', () => {
+    const g: Genome = {
+      type: 'fish' as CreatureKind,
+      nodes: [
+        { id: 1, type: 'input', bias: 0.1 },
+        { id: 17, type: 'output', bias: 0.2 },
+      ],
+      connections: [{ innovation: 0, from: 1, to: 17, weight: 1.5, enabled: true }],
+      traits: { ...ZERO_TRAITS, size: 0.5 },
+      appearance: { ...ZERO_APPEARANCE, hue: 0.5 },
+      speciesId: 0,
+    };
+    const snapshot = JSON.parse(JSON.stringify(g));
+    const c = cloneGenome(g);
+    expect(c).toEqual(g);
+    c.nodes[0].bias = 99;
+    c.nodes[1].type = 'hidden';
+    c.connections[0].weight = -99;
+    c.connections[0].enabled = false;
+    c.traits.size = 0.9;
+    c.appearance.hue = 0.9;
+    c.speciesId = 7;
+    expect(g).toEqual(snapshot);
+  });
+
+  it('mutating the original after cloning leaves the clone untouched', () => {
+    const g = randomGenome('fish', makeRng(21), makeInnovationTracker());
+    const c = cloneGenome(g);
+    const snapshot = JSON.parse(JSON.stringify(c));
+    g.nodes[0].bias = 42;
+    g.connections[0].weight = -42;
+    g.traits.vision = 1;
+    g.appearance.tailKind = 1;
+    expect(c).toEqual(snapshot);
+  });
+});

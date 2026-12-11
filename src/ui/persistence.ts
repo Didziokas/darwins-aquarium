@@ -1,0 +1,568 @@
+/**
+ * World persistence: pure JSON serialize/deserialize plus DOM wrappers
+ * (localStorage save/load, autosave, file export/import).
+ *
+ * The pure functions must not touch the DOM so they are testable in Node.
+ * deserializeWorld restores tick, the RNG counter state, entity arrays and the
+ * innovation tracker exactly; the scalar RNG state fully determines the stream
+ * (gauss() keeps no cached spare). Every field is validated on load:
+ * finite numbers, non-negative energies, in-range genes, graph-consistent
+ * genomes and config-respecting caps, so a syntactically-valid corrupt save
+ * fails with a descriptive error instead of injecting NaN into the sim.
+ * deserializeWorld reaches three private World fields (nextId, births, deaths)
+ * through a cast because the sim exposes no setters; restoring them is
+ * required for id uniqueness and chronicle continuity.
+ */
+import { DEFAULT_CONFIG, WORLD_H, WORLD_W } from '../core/config';
+import type { WorldConfig } from '../core/config';
+import type { Coral, Corpse, Entity, Fish, Food, Plant, Vent } from '../core/types';
+import type { Rng } from '../core/rng';
+import { makeRng } from '../core/rng';
+import { makeInnovationTracker } from '../sim/genome';
+import type { Genome, InnovationTracker, NodeGene } from '../sim/genome';
+import { APPEARANCE_KEYS, IO, TRAIT_KEYS } from '../sim/genome';
+import { createBrain } from '../sim/brain/brain';
+import { World } from '../sim/world';
+
+export const SAVE_VERSION = 3;
+export const STORAGE_KEY = 'darwins-aquarium-save';
+export const AUTOSAVE_MS = 30_000;
+
+const FOOD_KINDS = ['worm', 'dragonfly', 'larva'] as const;
+const GENOME_TYPES = ['fish', 'plant', 'coral'] as const;
+const NODE_TYPES = ['input', 'hidden', 'output'] as const;
+
+// ---- validation helpers ----------------------------------------------------
+
+/** Every rejection is a descriptive Error; DOM wrappers turn it into a warning. */
+function fail(what: string): never {
+  throw new Error('save corrupt: ' + what);
+}
+
+function asObject(v: unknown, what: string): Record<string, unknown> {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) fail(what + ' must be an object');
+  return v as Record<string, unknown>;
+}
+
+function asArray(v: unknown, what: string): unknown[] {
+  if (!Array.isArray(v)) fail(what + ' must be an array');
+  return v;
+}
+
+function finiteNum(v: unknown, what: string): number {
+  if (v === undefined) fail('missing scalar field: ' + what);
+  if (typeof v !== 'number' || !Number.isFinite(v)) fail(what + ' must be a finite number');
+  return v;
+}
+
+function intNum(v: unknown, what: string): number {
+  const n = finiteNum(v, what);
+  if (!Number.isInteger(n)) fail(what + ' must be an integer');
+  return n;
+}
+
+function nonNegNum(v: unknown, what: string): number {
+  const n = finiteNum(v, what);
+  if (n < 0) fail(what + ' must be >= 0');
+  return n;
+}
+
+function posNum(v: unknown, what: string): number {
+  const n = finiteNum(v, what);
+  if (n <= 0) fail(what + ' must be > 0');
+  return n;
+}
+
+function nonNegInt(v: unknown, what: string): number {
+  const n = intNum(v, what);
+  if (n < 0) fail(what + ' must be >= 0');
+  return n;
+}
+
+/** Gene values outside [0,1] are clamped rather than rejected. */
+function gene01(v: unknown, what: string): number {
+  return Math.min(1, Math.max(0, finiteNum(v, what)));
+}
+
+function boolVal(v: unknown, what: string): boolean {
+  if (typeof v !== 'boolean') fail(what + ' must be a boolean');
+  return v;
+}
+
+function enumVal<T extends readonly string[]>(v: unknown, allowed: T, what: string): T[number] {
+  if (typeof v !== 'string' || !(allowed as readonly string[]).includes(v)) {
+    fail(what + ' must be one of ' + allowed.join('|'));
+  }
+  return v as T[number];
+}
+
+// ---- serialization ---------------------------------------------------------
+
+function serializeGenome(g: Genome): unknown {
+  return {
+    type: g.type,
+    nodes: g.nodes.map((n) => ({ ...n })),
+    connections: g.connections.map((c) => ({ ...c })),
+    traits: { ...g.traits },
+    appearance: { ...g.appearance },
+    speciesId: g.speciesId,
+  };
+}
+
+/** Pure: world -> JSON string. No DOM use. */
+export function serializeWorld(world: World): string {
+  const stats = world.stats();
+  const doc = {
+    version: SAVE_VERSION,
+    seed: world.config.seed,
+    config: { ...world.config },
+    tick: world.tick,
+    rngState: world.rng.state(),
+    innovation: {
+      next: world.innovation.next,
+      byKey: [...world.innovation.byKey.entries()] as [string, number][],
+    },
+    stats: { births: stats.births, deaths: stats.deaths },
+    // The live counter, not max-id+1, keeps id allocation continuous after load.
+    nextId: (world as unknown as { nextId: number }).nextId,
+    vents: world.vents.map((v) => ({ ...v })),
+    ambient: {
+      cols: world.ambient.cols,
+      rows: world.ambient.rows,
+      cell: world.ambient.cell,
+      values: Array.from(world.ambient.values),
+    },
+    ground: {
+      cols: world.ground.cols,
+      cell: world.ground.cell,
+      values: Array.from(world.ground.values),
+    },
+    foods: world.foods.map((f) => ({ ...f })),
+    corpses: world.corpses.map((c) => ({ ...c })),
+    fish: world.fish.map((f) => ({
+      id: f.id, x: f.x, y: f.y, vx: f.vx, vy: f.vy, heading: f.heading,
+      size: f.size, mass: f.mass, energy: f.energy, maxEnergy: f.maxEnergy,
+      age: f.age, lifespan: f.lifespan, cooldown: f.cooldown,
+      toxicity: f.toxicity, resistance: f.resistance, hiding: f.hiding,
+      lastActivationTick: f.lastActivationTick, excreta: f.excreta,
+      wounds: f.wounds, lastBiterId: f.lastBiterId, lastBiteTick: f.lastBiteTick,
+      // Last think outputs: fish that skip their next think tick (think gating)
+      // keep moving on these, so they must survive the round trip bit-exactly.
+      out: Array.from(f.out),
+      genome: serializeGenome(f.genome),
+    })),
+    plants: world.plants.map((p) => ({
+      id: p.id, x: p.x, y: p.y, height: p.height, maxHeight: p.maxHeight,
+      energy: p.energy, maxEnergy: p.maxEnergy, age: p.age, lifespan: p.lifespan,
+      foliageRadius: p.foliageRadius, cooldown: p.cooldown, toxicity: p.toxicity,
+      swayPhase: p.swayPhase, out: Array.from(p.out),
+      genome: serializeGenome(p.genome),
+    })),
+    corals: world.corals.map((c) => ({
+      id: c.id, x: c.x, y: c.y, size: c.size, energy: c.energy,
+      maxEnergy: c.maxEnergy, age: c.age, lifespan: c.lifespan,
+      cooldown: c.cooldown, stingCooldown: c.stingCooldown, toxicity: c.toxicity,
+      pulsePhase: c.pulsePhase, out: Array.from(c.out),
+      genome: serializeGenome(c.genome),
+    })),
+  };
+  return JSON.stringify(doc);
+}
+
+// ---- deserialization -------------------------------------------------------
+
+function validateGenome(raw: unknown, what: string): Genome {
+  const g = asObject(raw, what);
+  const type = enumVal(g.type, GENOME_TYPES, what + '.type');
+  const nodesRaw = asArray(g.nodes, what + '.nodes');
+  const ids = new Set<number>();
+  const nodes: NodeGene[] = nodesRaw.map((n, i) => {
+    const o = asObject(n, what + '.nodes[' + i + ']');
+    const id = intNum(o.id, what + '.nodes[' + i + '].id');
+    if (id <= 0) fail(what + '.nodes[' + i + '].id must be > 0');
+    if (ids.has(id)) fail(what + ' has duplicate node id ' + id);
+    ids.add(id);
+    return {
+      id,
+      type: enumVal(o.type, NODE_TYPES, what + '.nodes[' + i + '].type'),
+      bias: finiteNum(o.bias, what + '.nodes[' + i + '].bias'),
+    };
+  });
+  const connections = asArray(g.connections, what + '.connections').map((c, i) => {
+    const o = asObject(c, what + '.connections[' + i + ']');
+    const from = intNum(o.from, what + '.connections[' + i + '].from');
+    const to = intNum(o.to, what + '.connections[' + i + '].to');
+    if (!ids.has(from) || !ids.has(to)) {
+      fail(what + '.connections[' + i + '] references missing node id ' + (!ids.has(from) ? from : to));
+    }
+    return {
+      innovation: nonNegInt(o.innovation, what + '.connections[' + i + '].innovation'),
+      from,
+      to,
+      weight: finiteNum(o.weight, what + '.connections[' + i + '].weight'),
+      enabled: boolVal(o.enabled, what + '.connections[' + i + '].enabled'),
+    };
+  });
+  const traitsRaw = asObject(g.traits, what + '.traits');
+  const appearanceRaw = asObject(g.appearance, what + '.appearance');
+  const traits = {} as Genome['traits'];
+  for (const key of TRAIT_KEYS) {
+    if (!(key in traitsRaw)) {
+      // saves written before the diet gene default to dietary neutrality
+      if (key === 'diet') {
+        traits.diet = 0.5;
+        continue;
+      }
+      fail(what + '.traits is missing ' + String(key));
+    }
+    traits[key] = gene01(traitsRaw[key], what + '.traits.' + key);
+  }
+  const appearance = {} as Genome['appearance'];
+  for (const key of APPEARANCE_KEYS) {
+    if (!(key in appearanceRaw)) fail(what + '.appearance is missing ' + String(key));
+    appearance[key] = gene01(appearanceRaw[key], what + '.appearance.' + key);
+  }
+  return { type, nodes, connections, traits, appearance, speciesId: 0 };
+}
+
+function validateConfig(raw: unknown): WorldConfig {
+  const o = raw === undefined || raw === null ? {} : asObject(raw, 'config');
+  const out = {} as WorldConfig;
+  for (const [key, value] of Object.entries(o)) {
+    if (key === 'seed') out.seed = intNum(value, 'config.seed');
+    else out[key as keyof WorldConfig] = finiteNum(value, 'config.' + String(key)) as never;
+  }
+  if (out.light !== undefined) out.light = gene01(out.light, 'config.light');
+  return out;
+}
+
+function validateVent(raw: unknown, i: number): Vent {
+  const o = asObject(raw, 'vents[' + i + ']');
+  return {
+    id: intNum(o.id, 'vents[' + i + '].id'),
+    kind: 'vent',
+    x: finiteNum(o.x, 'vents[' + i + '].x'),
+    y: finiteNum(o.y, 'vents[' + i + '].y'),
+    strength: nonNegNum(o.strength, 'vents[' + i + '].strength'),
+    radius: posNum(o.radius, 'vents[' + i + '].radius'),
+  };
+}
+
+function validateFood(raw: unknown, i: number): Food {
+  const o = asObject(raw, 'foods[' + i + ']');
+  return {
+    id: intNum(o.id, 'foods[' + i + '].id'),
+    kind: 'food',
+    foodKind: enumVal(o.foodKind, FOOD_KINDS, 'foods[' + i + '].foodKind'),
+    x: finiteNum(o.x, 'foods[' + i + '].x'),
+    y: finiteNum(o.y, 'foods[' + i + '].y'),
+    vx: finiteNum(o.vx, 'foods[' + i + '].vx'),
+    vy: finiteNum(o.vy, 'foods[' + i + '].vy'),
+    energy: nonNegNum(o.energy, 'foods[' + i + '].energy'),
+    age: nonNegNum(o.age, 'foods[' + i + '].age'),
+    ttl: nonNegNum(o.ttl, 'foods[' + i + '].ttl'),
+  };
+}
+
+function validateCorpse(raw: unknown, i: number): Corpse {
+  const o = asObject(raw, 'corpses[' + i + ']');
+  return {
+    id: intNum(o.id, 'corpses[' + i + '].id'),
+    kind: 'corpse',
+    x: finiteNum(o.x, 'corpses[' + i + '].x'),
+    y: finiteNum(o.y, 'corpses[' + i + '].y'),
+    energy: nonNegNum(o.energy, 'corpses[' + i + '].energy'),
+    age: nonNegNum(o.age, 'corpses[' + i + '].age'),
+    ttl: nonNegNum(o.ttl, 'corpses[' + i + '].ttl'),
+  };
+}
+
+/** Last-think output vector: fixed length per kind, finite values. */
+function validateOut(raw: unknown, n: number, what: string): Float32Array {
+  const arr = asArray(raw, what);
+  if (arr.length !== n) fail(what + ' has length ' + arr.length + ', expected ' + n);
+  return Float32Array.from(arr.map((v, j) => finiteNum(v, what + '[' + j + ']')));
+}
+
+function validateFish(raw: unknown, i: number): Fish {
+  const o = asObject(raw, 'fish[' + i + ']');
+  const genome = validateGenome(o.genome, 'fish[' + i + '].genome');
+  return {
+    id: intNum(o.id, 'fish[' + i + '].id'),
+    kind: 'fish',
+    x: finiteNum(o.x, 'fish[' + i + '].x'),
+    y: finiteNum(o.y, 'fish[' + i + '].y'),
+    vx: finiteNum(o.vx, 'fish[' + i + '].vx'),
+    vy: finiteNum(o.vy, 'fish[' + i + '].vy'),
+    heading: finiteNum(o.heading, 'fish[' + i + '].heading'),
+    size: nonNegNum(o.size, 'fish[' + i + '].size'),
+    mass: nonNegNum(o.mass, 'fish[' + i + '].mass'),
+    energy: nonNegNum(o.energy, 'fish[' + i + '].energy'),
+    maxEnergy: posNum(o.maxEnergy, 'fish[' + i + '].maxEnergy'),
+    age: nonNegNum(o.age, 'fish[' + i + '].age'),
+    lifespan: posNum(o.lifespan, 'fish[' + i + '].lifespan'),
+    genome,
+    brain: createBrain(genome),
+    cooldown: nonNegInt(o.cooldown, 'fish[' + i + '].cooldown'),
+    toxicity: gene01(o.toxicity, 'fish[' + i + '].toxicity'),
+    resistance: gene01(o.resistance, 'fish[' + i + '].resistance'),
+    hiding: boolVal(o.hiding, 'fish[' + i + '].hiding'),
+    lastActivationTick: nonNegInt(o.lastActivationTick, 'fish[' + i + '].lastActivationTick'),
+    // Older saves predate excreta; default to an empty gut.
+    excreta: o.excreta === undefined ? 0 : nonNegNum(o.excreta, 'fish[' + i + '].excreta'),
+    wounds: nonNegNum(o.wounds, 'fish[' + i + '].wounds'),
+    lastBiterId: intNum(o.lastBiterId, 'fish[' + i + '].lastBiterId'),
+    lastBiteTick: nonNegInt(o.lastBiteTick, 'fish[' + i + '].lastBiteTick'),
+    out: validateOut(o.out, IO.fish.outputs, 'fish[' + i + '].out'),
+  };
+}
+
+function validatePlant(raw: unknown, i: number): Plant {
+  const o = asObject(raw, 'plants[' + i + ']');
+  const genome = validateGenome(o.genome, 'plants[' + i + '].genome');
+  return {
+    id: intNum(o.id, 'plants[' + i + '].id'),
+    kind: 'plant',
+    x: finiteNum(o.x, 'plants[' + i + '].x'),
+    y: finiteNum(o.y, 'plants[' + i + '].y'),
+    height: nonNegNum(o.height, 'plants[' + i + '].height'),
+    maxHeight: posNum(o.maxHeight, 'plants[' + i + '].maxHeight'),
+    energy: nonNegNum(o.energy, 'plants[' + i + '].energy'),
+    maxEnergy: posNum(o.maxEnergy, 'plants[' + i + '].maxEnergy'),
+    age: nonNegNum(o.age, 'plants[' + i + '].age'),
+    lifespan: posNum(o.lifespan, 'plants[' + i + '].lifespan'),
+    foliageRadius: nonNegNum(o.foliageRadius, 'plants[' + i + '].foliageRadius'),
+    genome,
+    brain: createBrain(genome),
+    cooldown: nonNegInt(o.cooldown, 'plants[' + i + '].cooldown'),
+    toxicity: gene01(o.toxicity, 'plants[' + i + '].toxicity'),
+    swayPhase: finiteNum(o.swayPhase, 'plants[' + i + '].swayPhase'),
+    out: validateOut(o.out, IO.plant.outputs, 'plants[' + i + '].out'),
+  };
+}
+
+function validateCoral(raw: unknown, i: number): Coral {
+  const o = asObject(raw, 'corals[' + i + ']');
+  const genome = validateGenome(o.genome, 'corals[' + i + '].genome');
+  return {
+    id: intNum(o.id, 'corals[' + i + '].id'),
+    kind: 'coral',
+    x: finiteNum(o.x, 'corals[' + i + '].x'),
+    y: finiteNum(o.y, 'corals[' + i + '].y'),
+    size: nonNegNum(o.size, 'corals[' + i + '].size'),
+    energy: nonNegNum(o.energy, 'corals[' + i + '].energy'),
+    maxEnergy: posNum(o.maxEnergy, 'corals[' + i + '].maxEnergy'),
+    age: nonNegNum(o.age, 'corals[' + i + '].age'),
+    lifespan: posNum(o.lifespan, 'corals[' + i + '].lifespan'),
+    genome,
+    brain: createBrain(genome),
+    cooldown: nonNegInt(o.cooldown, 'corals[' + i + '].cooldown'),
+    stingCooldown: nonNegInt(o.stingCooldown, 'corals[' + i + '].stingCooldown'),
+    toxicity: gene01(o.toxicity, 'corals[' + i + '].toxicity'),
+    pulsePhase: finiteNum(o.pulsePhase, 'corals[' + i + '].pulsePhase'),
+    out: validateOut(o.out, IO.coral.outputs, 'corals[' + i + '].out'),
+  };
+}
+
+/**
+ * Pure: JSON string -> World. Throws a descriptive Error ("save corrupt: ...")
+ * on invalid input or an unsupported save version; DOM wrappers catch and warn
+ * instead of crashing the app.
+ */
+export function deserializeWorld(json: string): World {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch (err) {
+    throw new Error('save corrupt: invalid JSON (' + String(err) + ')');
+  }
+  const d = asObject(parsed, 'save');
+  if (d.version !== SAVE_VERSION) {
+    throw new Error('save corrupt: unsupported save version ' + String(d.version) + ' (expected ' + SAVE_VERSION + ')');
+  }
+
+  const seed = intNum(d.seed, 'seed');
+  const tick = nonNegInt(d.tick, 'tick');
+  const rngState = intNum(d.rngState, 'rngState');
+
+  const cfg = validateConfig(d.config);
+  const capOf = (key: 'maxFish' | 'maxPlants' | 'maxCorals' | 'maxFoods' | 'maxCorpses'): number =>
+    typeof cfg[key] === 'number' && Number.isFinite(cfg[key]) ? cfg[key] : DEFAULT_CONFIG[key];
+
+  const fish = asArray(d.fish, 'fish').map(validateFish);
+  const plants = asArray(d.plants, 'plants').map(validatePlant);
+  const corals = asArray(d.corals, 'corals').map(validateCoral);
+  const foods = asArray(d.foods, 'foods').map(validateFood);
+  const corpses = asArray(d.corpses, 'corpses').map(validateCorpse);
+  const vents = asArray(d.vents, 'vents').map(validateVent);
+  if (fish.length > capOf('maxFish')) fail(fish.length + ' fish exceeds maxFish ' + capOf('maxFish'));
+  if (plants.length > capOf('maxPlants')) fail(plants.length + ' plants exceeds maxPlants ' + capOf('maxPlants'));
+  if (corals.length > capOf('maxCorals')) fail(corals.length + ' corals exceeds maxCorals ' + capOf('maxCorals'));
+  if (foods.length > capOf('maxFoods')) fail(foods.length + ' foods exceeds maxFoods ' + capOf('maxFoods'));
+  if (corpses.length > capOf('maxCorpses')) fail(corpses.length + ' corpses exceeds maxCorpses ' + capOf('maxCorpses'));
+
+  const ambRaw = asObject(d.ambient, 'ambient');
+  const cols = intNum(ambRaw.cols, 'ambient.cols');
+  const rows = intNum(ambRaw.rows, 'ambient.rows');
+  const cell = posNum(ambRaw.cell, 'ambient.cell');
+  const valuesRaw = asArray(ambRaw.values, 'ambient.values');
+  if (cols <= 0 || rows <= 0) fail('ambient grid must have positive dimensions');
+  if (valuesRaw.length !== cols * rows) {
+    fail('ambient.values has length ' + valuesRaw.length + ', expected ' + cols * rows);
+  }
+  const ambientValues = valuesRaw.map((v, i) => nonNegNum(v, 'ambient.values[' + i + ']'));
+
+  const grRaw = asObject(d.ground, 'ground');
+  const gcols = intNum(grRaw.cols, 'ground.cols');
+  const gcell = posNum(grRaw.cell, 'ground.cell');
+  const groundValuesRaw = asArray(grRaw.values, 'ground.values');
+  if (gcols <= 0) fail('ground grid must have a positive column count');
+  if (gcols !== Math.ceil(WORLD_W / gcell)) {
+    fail('ground.cols ' + gcols + ' inconsistent with ground.cell ' + gcell + ' (expected ' + Math.ceil(WORLD_W / gcell) + ')');
+  }
+  if (groundValuesRaw.length !== gcols) {
+    fail('ground.values has length ' + groundValuesRaw.length + ', expected ' + gcols);
+  }
+  const groundValues = groundValuesRaw.map((v, i) => nonNegNum(v, 'ground.values[' + i + ']'));
+
+  const inn = asObject(d.innovation, 'innovation');
+  const tracker: InnovationTracker = makeInnovationTracker();
+  tracker.next = nonNegInt(inn.next, 'innovation.next');
+  tracker.byKey = new Map(
+    asArray(inn.byKey, 'innovation.byKey').map((e, i) => {
+      const pair = asArray(e, 'innovation.byKey[' + i + ']');
+      if (pair.length !== 2) fail('innovation.byKey[' + i + '] must be a [key, value] pair');
+      if (typeof pair[0] !== 'string') fail('innovation.byKey[' + i + '] key must be a string');
+      return [pair[0], nonNegInt(pair[1], 'innovation.byKey[' + i + '] value')] as [string, number];
+    }),
+  );
+
+  const statsRaw = asObject(d.stats, 'stats');
+  const births = nonNegInt(statsRaw.births, 'stats.births');
+  const deaths = nonNegInt(statsRaw.deaths, 'stats.deaths');
+
+  // Fallback for old saves without a serialized nextId: derived from the
+  // validated arrays here (not from the world's arrays) so ordering cannot
+  // matter.
+  const savedMaxId = Math.max(0, ...[fish, plants, corals, foods, corpses, vents]
+    .flat()
+    .map((e) => e.id));
+
+  delete (cfg as { seed?: number }).seed; // the constructor re-applies the saved seed
+  const world = new World(seed, cfg);
+  world.tick = tick;
+
+  // World.rng is readonly and the Rng interface has no setter, but makeRng(s)
+  // starts exactly at counter state s, so seeding a fresh rng with the saved
+  // state continues the same sequence (gauss() keeps no cached spare, so the
+  // scalar state is complete).
+  (world as { rng: Rng }).rng = makeRng(rngState);
+
+  // nextId / births / deaths are private without setters; restore via cast so
+  // ids stay unique after loading and the chronicle counters survive.
+  const priv = world as unknown as { nextId: number; births: number; deaths: number };
+  // The live counter is serialized since Stage 5; old saves without the field
+  // fall back to max(saved ids) + 1.
+  priv.nextId = d.nextId === undefined ? savedMaxId + 1 : nonNegInt(d.nextId, 'nextId');
+  priv.births = births;
+  priv.deaths = deaths;
+  world.innovation = tracker;
+  world.ambient = { cols, rows, cell, values: Float32Array.from(ambientValues) };
+  world.ground = { cols: gcols, cell: gcell, values: Float32Array.from(groundValues) };
+
+  // The constructor spawns a default vent; the save carries the live vent
+  // list, so drop the default before restoring the saved ones.
+  world.vents.length = 0;
+  for (const v of vents) world.vents.push(v);
+  for (const c of corpses) world.corpses.push(c);
+  for (const fd of foods) world.foods.push(fd);
+  for (const f of fish) world.fish.push(f);
+  for (const p of plants) world.plants.push(p);
+  for (const c of corals) world.corals.push(c);
+
+  // Re-cluster species for every genome (saved ids may not match a fresh registry).
+  for (const e of allCreatures(world)) {
+    e.genome.speciesId = 0;
+    world.species.assign(e.genome);
+  }
+  return world;
+}
+
+function allCreatures(world: World): { genome: Genome }[] {
+  const out: { genome: Genome }[] = [];
+  for (const f of world.fish) out.push(f);
+  for (const p of world.plants) out.push(p);
+  for (const c of world.corals) out.push(c);
+  return out;
+}
+
+// ---- DOM wrappers ---------------------------------------------------------
+
+/** Save to localStorage; warns (does not throw) if storage is unavailable. */
+export function saveWorld(world: World): boolean {
+  try {
+    localStorage.setItem(STORAGE_KEY, serializeWorld(world));
+    return true;
+  } catch (err) {
+    console.warn('darwins-aquarium: save failed', err);
+    return false;
+  }
+}
+
+/** Load from localStorage; null (with a console warning) if absent or corrupt. */
+export function loadWorld(): World | null {
+  let text: string | null = null;
+  try {
+    text = localStorage.getItem(STORAGE_KEY);
+  } catch (err) {
+    console.warn('darwins-aquarium: localStorage unavailable', err);
+    return null;
+  }
+  if (text === null) return null;
+  try {
+    return deserializeWorld(text);
+  } catch (err) {
+    console.warn('darwins-aquarium: save is corrupt or unsupported, ignoring it', err);
+    return null;
+  }
+}
+
+/** Autosave loop; returns a stop function. */
+export function startAutosave(getWorld: () => World, intervalMs = AUTOSAVE_MS): () => void {
+  const id = window.setInterval(() => saveWorld(getWorld()), intervalMs);
+  return () => window.clearInterval(id);
+}
+
+/** Trigger a JSON file download via Blob + anchor. */
+export function downloadJson(text: string, filename: string): void {
+  const blob = new Blob([text], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Read a user-selected file as text. */
+export function readJsonFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error('file read failed'));
+    reader.readAsText(file);
+  });
+}
+
+/** Floor clamp helper kept here so spawn clicks stay inside the tank. */
+export function clampToTank(x: number, y: number): { x: number; y: number } {
+  return {
+    x: Math.min(Math.max(x, 0), WORLD_W),
+    y: Math.min(Math.max(y, 0), WORLD_H),
+  };
+}
+
+/** Type guard used by the UI layers to distinguish creatures from scenery. */
+export function isCreature(e: Entity): e is Fish | Plant | Coral {
+  return e.kind === 'fish' || e.kind === 'plant' || e.kind === 'coral';
+}

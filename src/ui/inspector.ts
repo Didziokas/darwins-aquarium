@@ -1,0 +1,463 @@
+/**
+ * Right-side inspector for the selected creature: live sprite preview (4x,
+ * animated), kind/age/energy, a compact gene list, and a live NEAT brain
+ * graph (inputs left, hidden middle, outputs right; link color by weight
+ * sign, node fill from the last activations).
+ */
+import type { Coral, Fish, Plant } from '../core/types';
+import type { Genome, NodeGene } from '../sim/genome';
+import { IO } from '../sim/genome';
+import type { World } from '../sim/world';
+import { coralFrame, fishFrame, plantFrame } from '../render/animation';
+import { coralSprite, fishSprite, plantSprite, spriteKey } from '../render/sprite-gen';
+import type { Sprite } from '../render/sprite-gen';
+
+export type Creature = Fish | Plant | Coral;
+
+/** Find a fish/plant/coral by id, or null when it is gone or not selectable. */
+export function findCreature(world: World, id: number): Creature | null {
+  const f = world.fish.find((e) => e.id === id);
+  if (f) return f;
+  const p = world.plants.find((e) => e.id === id);
+  if (p) return p;
+  const c = world.corals.find((e) => e.id === id);
+  if (c) return c;
+  return null;
+}
+
+export interface InspectorHandle {
+  update(world: World, selectionId: number, timeSeconds: number): void;
+}
+
+const BRAIN_W = 236;
+const BRAIN_H = 150;
+const NODE_R = 4;
+
+// Big popout graph: 900x520 logical units, DPR-scaled for crisp text.
+const MODAL_W = 900;
+const MODAL_H = 520;
+const MODAL_NODE_R = 6;
+const MODAL_TOP = 30;
+const MODAL_BOTTOM = MODAL_H - 26;
+const MODAL_INPUT_X = 180;
+const MODAL_HIDDEN_X = 460;
+const MODAL_OUTPUT_X = 720;
+
+const TRAIT_ROWS: readonly (keyof Genome['traits'])[] = [
+  'size', 'efficiency', 'toxicity', 'resistance', 'vision', 'repro', 'lifespan',
+];
+const APPEARANCE_ROWS: readonly (keyof Genome['appearance'])[] = [
+  'hue', 'bodyDepth', 'tailKind', 'patternKind',
+];
+
+const POS_COLOR = '44,232,245';   // cyan for positive weights / activations
+const NEG_COLOR = '228,59,68';    // red for negative
+const OFF_COLOR = '90,105,136';   // faint gray for disabled links
+
+export function mountInspector(root: HTMLElement): InspectorHandle {
+  const panel = document.createElement('div');
+  panel.className = 'panel inspector-panel';
+  panel.style.display = 'none';
+  panel.innerHTML
+    = '<div class="panel-title">inspector</div>'
+    + '<canvas id="sprite-preview"></canvas>'
+    + '<div id="ins-kind" class="ins-kind"></div>'
+    + '<div id="ins-status" class="ins-status"></div>'
+    + '<div class="energy-bar"><div id="energy-fill" class="energy-fill"></div></div>'
+    + '<div id="gene-grid" class="gene-grid"></div>'
+    + '<label>brain</label>'
+    + '<canvas id="brain-canvas" width="' + BRAIN_W + '" height="' + BRAIN_H + '"></canvas>';
+  root.appendChild(panel);
+
+  // ---- large brain popout (click the small graph to open) ----
+  const modal = document.createElement('div');
+  modal.className = 'brain-modal';
+  modal.hidden = true;
+  modal.innerHTML
+    = '<div class="panel brain-modal-box">'
+    + '<div class="brain-modal-head">'
+    + '<span id="brain-modal-title" class="brain-modal-title"></span>'
+    + '<button id="brain-modal-close" type="button">close</button>'
+    + '</div>'
+    + '<canvas id="brain-modal-canvas"></canvas>'
+    + '</div>';
+  document.body.appendChild(modal);
+  const modalTitle = modal.querySelector<HTMLElement>('#brain-modal-title');
+  const modalCanvas = modal.querySelector<HTMLCanvasElement>('#brain-modal-canvas');
+  const modalClose = modal.querySelector<HTMLButtonElement>('#brain-modal-close');
+  if (!modalTitle || !modalCanvas || !modalClose) throw new Error('brain modal elements missing');
+  // Narrowed aliases: function declarations below do not retain the guard.
+  const modalTitleEl: HTMLElement = modalTitle;
+  const modalCanvasEl: HTMLCanvasElement = modalCanvas;
+  const modalCloseEl: HTMLButtonElement = modalClose;
+  const mctx = ctxOf(modalCanvasEl);
+  let modalScale = 0;
+  let lastCreature: Creature | null = null;
+  let modalOpen = false;
+  let modalCreatureId = -1;
+
+  const preview = panel.querySelector<HTMLCanvasElement>('#sprite-preview');
+  const brainCanvas = panel.querySelector<HTMLCanvasElement>('#brain-canvas');
+  if (!preview || !brainCanvas) throw new Error('inspector canvases missing');
+  const previewEl: HTMLCanvasElement = preview;
+  const brainEl: HTMLCanvasElement = brainCanvas;
+  const pctx = ctxOf(previewEl);
+  const bctx = ctxOf(brainEl);
+  pctx.imageSmoothingEnabled = false;
+
+  const kindEl = panel.querySelector<HTMLElement>('#ins-kind');
+  const statusEl = panel.querySelector<HTMLElement>('#ins-status');
+  const energyFill = panel.querySelector<HTMLElement>('#energy-fill');
+  const geneGrid = panel.querySelector<HTMLElement>('#gene-grid');
+  if (!kindEl || !energyFill || !geneGrid || !statusEl) throw new Error('inspector elements missing');
+
+  // Build the gene rows once; values update in place each frame. The fish-only
+  // rows (diet, biteForce) are hidden for plants/corals, which have no diet or
+  // bite semantics.
+  const geneValues = new Map<string, HTMLElement>();
+  const geneNameEls = new Map<string, HTMLElement>();
+  const FISH_ONLY_ROWS: readonly (keyof Genome['traits'])[] = ['biteForce', 'diet'];
+  const FISH_ROW_LABELS: Readonly<Record<string, string>> = { biteForce: 'bite force' };
+  for (const key of [...TRAIT_ROWS, ...FISH_ONLY_ROWS, ...APPEARANCE_ROWS]) {
+    const name = document.createElement('span');
+    name.textContent = FISH_ROW_LABELS[key] ?? key;
+    const value = document.createElement('span');
+    geneGrid.appendChild(name);
+    geneGrid.appendChild(value);
+    geneValues.set(key, value);
+    geneNameEls.set(key, name);
+  }
+
+  const spriteCache = new Map<string, HTMLCanvasElement>();
+
+  function ctxOf(c: HTMLCanvasElement): CanvasRenderingContext2D {
+    const g = c.getContext('2d');
+    if (!g) throw new Error('2d context unavailable');
+    return g;
+  }
+
+  function spriteToCanvas(key: string, make: () => Sprite): HTMLCanvasElement {
+    const hit = spriteCache.get(key);
+    if (hit) return hit;
+    const s = make();
+    const c = document.createElement('canvas');
+    c.width = s.w;
+    c.height = s.h;
+    const g = ctxOf(c);
+    const im = g.createImageData(s.w, s.h);
+    im.data.set(s.data);
+    g.putImageData(im, 0, 0);
+    // Bound the cache: the same genome cycles a handful of frames.
+    if (spriteCache.size > 64) spriteCache.clear();
+    spriteCache.set(key, c);
+    return c;
+  }
+
+  function drawPreview(e: Creature, t: number): void {
+    let key: string;
+    let make: () => Sprite;
+    if (e.kind === 'fish') {
+      const frame = fishFrame(t, 0);
+      key = spriteKey('fish', e.genome, frame);
+      make = () => fishSprite(e.genome, frame);
+    } else if (e.kind === 'plant') {
+      const frame = plantFrame(t, e.swayPhase);
+      // Same quantized bucket in key and factory, so the cached canvas always
+      // matches its key exactly (mirrors the renderer's bucketing).
+      const bucket = Math.round(e.height / 6) * 6;
+      key = spriteKey('plant', e.genome, frame, bucket);
+      make = () => plantSprite(e.genome, frame, bucket);
+    } else {
+      const frame = coralFrame(t, e.pulsePhase);
+      const bucket = Math.round(e.size / 6) * 6;
+      key = spriteKey('coral', e.genome, frame, bucket);
+      make = () => coralSprite(e.genome, frame, bucket);
+    }
+    const c = spriteToCanvas(key, make);
+    const scale = 4; // integer upscale only; CSS size must match exactly
+    const w = c.width * scale;
+    const h = c.height * scale;
+    if (previewEl.width !== w || previewEl.height !== h) {
+      previewEl.width = w;
+      previewEl.height = h;
+      // CSS pixels must equal the backing-store size or the browser
+      // re-scales the bitmap and blurs it.
+      previewEl.style.width = w + 'px';
+      previewEl.style.height = h + 'px';
+    }
+    // Resizing a canvas resets its context state, so re-assert nearest-neighbor
+    // scaling every frame; w/h are exact integer multiples of the sprite.
+    pctx.imageSmoothingEnabled = false;
+    pctx.clearRect(0, 0, w, h);
+    pctx.drawImage(c, 0, 0, w, h);
+  }
+
+  function drawGenes(genome: Genome, isFish: boolean): void {
+    for (const key of TRAIT_ROWS) {
+      geneValues.get(key)!.textContent = genome.traits[key].toFixed(2);
+    }
+    // Diet and bite force only mean something for fish; hide the rows for
+    // plants/corals instead of showing a value with no semantics.
+    for (const key of FISH_ONLY_ROWS) {
+      const show = isFish ? '' : 'none';
+      geneNameEls.get(key)!.style.display = show;
+      geneValues.get(key)!.style.display = show;
+    }
+    if (isFish) {
+      const diet = genome.traits.diet;
+      geneValues.get('diet')!.textContent = diet.toFixed(2) + ' ('
+        + (diet < 0.33 ? 'herbivore' : diet <= 0.67 ? 'omnivore' : 'carnivore') + ')';
+      geneValues.get('biteForce')!.textContent = genome.traits.biteForce.toFixed(2);
+    }
+    for (const key of APPEARANCE_ROWS) {
+      geneValues.get(key)!.textContent = genome.appearance[key].toFixed(2);
+    }
+  }
+
+  // ---- brain graph ---------------------------------------------------------
+
+  interface NodePos { x: number; y: number }
+
+  function nodePositions(genome: Genome): Map<number, NodePos> {
+    const inputs = genome.nodes.filter((n) => n.type === 'input');
+    const hidden = genome.nodes.filter((n) => n.type === 'hidden');
+    const outputs = genome.nodes.filter((n) => n.type === 'output');
+    const pos = new Map<number, NodePos>();
+    place(pos, inputs, 16);
+    place(pos, hidden, BRAIN_W / 2);
+    place(pos, outputs, BRAIN_W - 16);
+    return pos;
+  }
+
+  function place(pos: Map<number, NodePos>, nodes: NodeGene[], x: number): void {
+    const n = nodes.length;
+    for (let i = 0; i < n; i++) {
+      pos.set(nodes[i].id, { x, y: 10 + ((i + 0.5) * (BRAIN_H - 20)) / n });
+    }
+  }
+
+  function drawBrain(genome: Genome, e: Creature): void {
+    bctx.clearRect(0, 0, BRAIN_W, BRAIN_H);
+    const pos = nodePositions(genome);
+    // Newborns have not thought yet (activations empty): draw the structure
+    // with neutral nodes instead of reading a same-tick empty map.
+    const acts = e.brain.activationMap();
+    const live = acts.size > 0;
+
+    for (const c of genome.connections) {
+      const a = pos.get(c.from);
+      const b = pos.get(c.to);
+      if (!a || !b) continue;
+      if (c.enabled) {
+        const alpha = 0.25 + Math.min(0.75, Math.abs(c.weight) / 4);
+        bctx.strokeStyle = 'rgba(' + (c.weight >= 0 ? POS_COLOR : NEG_COLOR) + ',' + alpha.toFixed(3) + ')';
+      } else {
+        bctx.strokeStyle = 'rgba(' + OFF_COLOR + ',0.18)';
+      }
+      bctx.lineWidth = 1;
+      bctx.beginPath();
+      bctx.moveTo(a.x + NODE_R, a.y);
+      bctx.lineTo(b.x - NODE_R, b.y);
+      bctx.stroke();
+    }
+
+    for (const n of genome.nodes) {
+      const p = pos.get(n.id);
+      if (!p) continue;
+      bctx.fillStyle = '#181425';
+      bctx.beginPath();
+      bctx.arc(p.x, p.y, NODE_R, 0, Math.PI * 2);
+      bctx.fill();
+      if (live) {
+        const v = acts.get(n.id) ?? 0;
+        const intensity = Math.min(1, Math.abs(v));
+        if (intensity > 0.02) {
+          bctx.fillStyle = 'rgba(' + (v >= 0 ? POS_COLOR : NEG_COLOR) + ',' + intensity.toFixed(3) + ')';
+          bctx.beginPath();
+          bctx.arc(p.x, p.y, NODE_R, 0, Math.PI * 2);
+          bctx.fill();
+        }
+      }
+      bctx.strokeStyle = '#3a4466';
+      bctx.stroke();
+    }
+  }
+
+  // ---- large brain popout ---------------------------------------------------
+
+  function prepareModalCanvas(): void {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (modalScale === dpr) return;
+    modalScale = dpr;
+    modalCanvasEl.width = Math.round(MODAL_W * dpr);
+    modalCanvasEl.height = Math.round(MODAL_H * dpr);
+    modalCanvasEl.style.width = 'min(90vw, ' + MODAL_W + 'px)';
+    modalCanvasEl.style.height = 'auto';
+  }
+
+  function openBrainModal(e: Creature): void {
+    modalOpen = true;
+    modalCreatureId = e.id;
+    modalTitleEl.textContent = 'brain \u2014 ' + e.kind + ' \u00b7 sp ' + e.genome.speciesId
+      + ' \u00b7 ' + e.genome.nodes.length + ' nodes / ' + e.genome.connections.length + ' links';
+    modal.hidden = false;
+    prepareModalCanvas();
+    drawModalBrain(e);
+  }
+
+  function closeBrainModal(): void {
+    if (!modalOpen) return;
+    modalOpen = false;
+    modalCreatureId = -1;
+    modal.hidden = true;
+  }
+
+  function modalPositions(genome: Genome): Map<number, NodePos> {
+    const pos = new Map<number, NodePos>();
+    placeModal(pos, genome.nodes.filter((n) => n.type === 'input'), MODAL_INPUT_X);
+    placeModal(pos, genome.nodes.filter((n) => n.type === 'hidden'), MODAL_HIDDEN_X);
+    placeModal(pos, genome.nodes.filter((n) => n.type === 'output'), MODAL_OUTPUT_X);
+    return pos;
+  }
+
+  /** Spread one column evenly between the top and bottom margins. */
+  function placeModal(pos: Map<number, NodePos>, nodes: NodeGene[], x: number): void {
+    const n = nodes.length;
+    for (let i = 0; i < n; i++) {
+      const y = n === 1
+        ? (MODAL_TOP + MODAL_BOTTOM) / 2
+        : MODAL_TOP + ((MODAL_BOTTOM - MODAL_TOP) * i) / (n - 1);
+      pos.set(nodes[i].id, { x, y });
+    }
+  }
+
+  function inputName(genome: Genome, node: NodeGene): string {
+    const names = IO[genome.type].inputNames;
+    const idx = node.id - 1;
+    return idx >= 0 && idx < names.length ? names[idx] : 'in' + node.id;
+  }
+
+  function outputName(genome: Genome, node: NodeGene): string {
+    const io = IO[genome.type];
+    const idx = node.id - io.inputs - 1;
+    return idx >= 0 && idx < io.outputNames.length ? io.outputNames[idx] : 'out' + node.id;
+  }
+
+  function drawModalBrain(e: Creature): void {
+    const genome = e.genome;
+    const scale = modalScale || 1;
+    mctx.setTransform(scale, 0, 0, scale, 0, 0);
+    mctx.clearRect(0, 0, MODAL_W, MODAL_H);
+    const pos = modalPositions(genome);
+    const acts = e.brain.activationMap();
+    const live = acts.size > 0;
+
+    for (const c of genome.connections) {
+      const a = pos.get(c.from);
+      const b = pos.get(c.to);
+      if (!a || !b) continue;
+      if (c.enabled) {
+        const alpha = 0.22 + Math.min(0.7, Math.abs(c.weight) / 4);
+        mctx.strokeStyle = 'rgba(' + (c.weight >= 0 ? POS_COLOR : NEG_COLOR) + ',' + alpha.toFixed(3) + ')';
+        mctx.lineWidth = 1.2;
+      } else {
+        mctx.strokeStyle = 'rgba(' + OFF_COLOR + ',0.15)';
+        mctx.lineWidth = 1;
+      }
+      mctx.beginPath();
+      mctx.moveTo(a.x, a.y);
+      mctx.lineTo(b.x, b.y);
+      mctx.stroke();
+    }
+
+    for (const n of genome.nodes) {
+      const p = pos.get(n.id);
+      if (!p) continue;
+      mctx.fillStyle = '#181425';
+      mctx.beginPath();
+      mctx.arc(p.x, p.y, MODAL_NODE_R, 0, Math.PI * 2);
+      mctx.fill();
+      if (live) {
+        const v = acts.get(n.id) ?? 0;
+        const intensity = Math.min(1, Math.abs(v));
+        if (intensity > 0.02) {
+          mctx.fillStyle = 'rgba(' + (v >= 0 ? POS_COLOR : NEG_COLOR) + ',' + intensity.toFixed(3) + ')';
+          mctx.beginPath();
+          mctx.arc(p.x, p.y, MODAL_NODE_R, 0, Math.PI * 2);
+          mctx.fill();
+        }
+      }
+      mctx.strokeStyle = '#3a4466';
+      mctx.lineWidth = 1;
+      mctx.beginPath();
+      mctx.arc(p.x, p.y, MODAL_NODE_R, 0, Math.PI * 2);
+      mctx.stroke();
+    }
+
+    mctx.font = '11px "Cascadia Mono", "Consolas", monospace';
+    mctx.textBaseline = 'middle';
+    for (const n of genome.nodes) {
+      const p = pos.get(n.id);
+      if (!p) continue;
+      if (n.type === 'input') {
+        mctx.textAlign = 'right';
+        mctx.fillStyle = '#8b9bb4';
+        mctx.fillText(inputName(genome, n), p.x - MODAL_NODE_R - 8, p.y);
+      } else if (n.type === 'output') {
+        mctx.textAlign = 'left';
+        mctx.fillStyle = '#c0cbdc';
+        mctx.fillText(outputName(genome, n), p.x + MODAL_NODE_R + 8, p.y);
+      } else {
+        mctx.textAlign = 'center';
+        mctx.fillStyle = '#8b9bb4';
+        mctx.fillText('h' + n.id, p.x, p.y - MODAL_NODE_R - 9);
+      }
+    }
+  }
+
+  brainEl.style.cursor = 'pointer';
+  brainEl.title = 'click to enlarge';
+  brainEl.addEventListener('click', () => {
+    if (lastCreature) openBrainModal(lastCreature);
+  });
+  modalCloseEl.addEventListener('click', () => closeBrainModal());
+  modal.addEventListener('click', (ev: MouseEvent) => {
+    if (ev.target === modal) closeBrainModal();
+  });
+  window.addEventListener('keydown', (ev: KeyboardEvent) => {
+    if (ev.key === 'Escape' && modalOpen) closeBrainModal();
+  });
+
+  // ---- per-frame update -----------------------------------------------------
+
+  return {
+    update(world: World, selectionId: number, timeSeconds: number): void {
+      const e = selectionId >= 0 ? findCreature(world, selectionId) : null;
+      if (modalOpen && (!e || e.id !== modalCreatureId)) closeBrainModal();
+      lastCreature = e;
+      if (!e) {
+        panel.style.display = 'none';
+        return;
+      }
+      panel.style.display = '';
+      drawPreview(e, timeSeconds);
+      kindEl.textContent = e.kind + ' \u00b7 sp ' + e.genome.speciesId
+        + ' \u00b7 age ' + e.age.toFixed(1) + 's';
+      // Fish-only status; plants/corals have neither flag, excreta nor wounds.
+      if (e.kind === 'fish') {
+        statusEl.style.display = '';
+        // Two compact rows so neither line can overflow the panel width.
+        statusEl.textContent = 'hiding: ' + (e.hiding ? 'yes' : 'no')
+          + ' \u00b7 excreta: ' + e.excreta.toFixed(2) + ' E'
+          + '\nwounds: ' + e.wounds.toFixed(2);
+      } else {
+        statusEl.style.display = 'none';
+        statusEl.textContent = '';
+      }
+      energyFill.style.width = (Math.max(0, Math.min(1, e.energy / e.maxEnergy)) * 100).toFixed(1) + '%';
+      drawGenes(e.genome, e.kind === 'fish');
+      drawBrain(e.genome, e);
+      if (modalOpen) drawModalBrain(e);
+    },
+  };
+}

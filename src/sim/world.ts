@@ -1,0 +1,1382 @@
+import { DT, DEFAULT_CONFIG, WORLD_H, WORLD_W } from '../core/config';
+import type { WorldConfig } from '../core/config';
+import type {
+  AmbientGrid, Coral, Corpse, Fish, Food, GroundGrid, Plant, Vent, WorldStats,
+} from '../core/types';
+import { makeRng } from '../core/rng';
+import type { Rng } from '../core/rng';
+import {
+  IO, makeInnovationTracker,
+} from './genome';
+import type { AppearanceGenes, Genome, InnovationTracker } from './genome';
+import { bootstrapGenome, offspringGenome } from './genetics';
+import { SpeciesRegistry } from './brain/species';
+import type { SpeciesRosterEntry } from './brain/species';
+import { makeCoral } from './entities/coral';
+import { makeFish } from './entities/fish';
+import { makePlant } from './entities/plant';
+import { makeDragonfly, makeWorm } from './entities/food';
+import { integrateFish, SpatialHash, wrapAngle } from './physics';
+import {
+  ambientAdd, ambientAt, basalCost, basalMultiplier, groundAdd, groundAt, lightAt, moveCost, plantBasalCost,
+} from './energy';
+import { groundY as groundYOf, makeTerrain } from './terrain';
+import type { Terrain } from './terrain';
+
+const TAU = Math.PI * 2;
+
+// Output indices within IO[type].outputNames.
+const OUT_GROW = 0;
+const OUT_FISH_BITE = 2;
+const OUT_FISH_REPRO = 3;
+const OUT_FISH_SEEK = 4;
+const OUT_PLANT_REPRO = 1;
+const OUT_PLANT_TOXIN = 2;
+const OUT_CORAL_LARVAE = 1;
+const OUT_CORAL_STING = 2;
+
+const PREY_SIZE_FRACTION = 0.75;
+const PREDATOR_SIZE_FACTOR = 1.2;
+// Diet gene thresholds: plants are edible below DIET_PLANT_MAX, fish prey above DIET_PREY_MIN.
+const DIET_PLANT_MAX = 0.67;
+const DIET_PREY_MIN = 0.33;
+const MATE_ENERGY_FRACTION = 0.5;
+const NEIGHBOR_DENSITY_NORM = 10; // this many neighbors in range saturates the input at 1
+const CROWDING_NORM = 5;          // this many same-kind neighbors saturate crowding at 1
+const BITE_COOLDOWN = 20;
+const REPRO_COOLDOWN = 600;
+const CORPSE_TTL = 900;
+const CORPSE_SINK_SPEED = 40;     // px/s downward until the corpse lands on the floor
+const ORGANIC_DECAY_RATE = 0.05;  // fraction of food energy leaked to the water grid per second
+const WOUND_HEAL_RATE = 0.2;      // wounds healed per second
+const PREDATOR_CREDIT_TICKS = 300; // kill credited only while the biter lives this long after biting
+const WORM_CAP = 8;               // background worm cap (they spawn rarely now)
+const DRAGONFLY_CAP = 20;         // background dragonfly cap
+const DRAGONFLY_BAND_TOP = 6;     // dragonflies live in the top visual water band
+const WORM_SINK_SPEED = 30;       // manual cursor worms sink to the seabed at this speed
+const DRAGONFLY_CLIMB_SPEED = 20; // manual cursor dragonflies climb into the top band
+const PLANT_SENSE_R = 40;
+const CORAL_SENSE_R = 40;
+const SPORE_SPREAD = 24;
+const LARVA_SPREAD = 100; // wide dispersal: larvae do not pile onto the parent's water cells
+// Anti-extinction maintenance: minimum populations and their check interval.
+const MAINTENANCE_INTERVAL = 600;
+const MIN_PLANTS = 12;
+const MIN_CORALS = 6;
+// Default vents: two deterministic valley sites at least this far apart.
+const VENT_SAMPLE_STEP = 4;
+const VENT_SAMPLE_MARGIN = 40;
+const VENT_MIN_SEPARATION = Math.round(WORLD_W * 0.25);
+// Spatial grid resolution for fish-neighbor queries; plants/corals/foods/vents
+// are few enough to scan directly.
+const SPATIAL_CELL = 48;
+// Think staggering: fish brains every 2nd tick, plants/corals every 6th,
+// both staggered by entity id so every tick processes a fixed subset.
+const FISH_THINK_EVERY = 2;
+const PLANT_THINK_EVERY = 6;
+const WORLD_DIAGONAL = Math.hypot(WORLD_W, WORLD_H);
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function distToSegmentSq(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const len2 = abx * abx + aby * aby;
+  const t = clamp(len2 > 0 ? ((px - ax) * abx + (py - ay) * aby) / len2 : 0, 0, 1);
+  const dx = px - (ax + abx * t);
+  const dy = py - (ay + aby * t);
+  return dx * dx + dy * dy;
+}
+
+/** Plant mass for energy bookkeeping (the Plant type itself carries no mass field). */
+function plantMass(p: Plant): number {
+  return p.maxHeight * (0.4 + p.genome.appearance.bushiness * 0.6);
+}
+
+/**
+ * Aggregate shade from neighbors inside plantShadeRadius: each one attenuates
+ * light by (height/90) * (1 - d/r) * strength. This is the plant-loop density
+ * penalty — crowded canopies share light, so dense stands grow and reproduce
+ * slower. Allocation-free, O(n) per plant (<= maxPlants neighbors scanned).
+ */
+function shadeFactorOf(plants: Plant[], p: Plant, config: WorldConfig): number {
+  const r = config.plantShadeRadius;
+  const r2 = r * r;
+  const minShade = config.plantMinShade;
+  let shade = 1;
+  for (let i = 0; i < plants.length; i++) {
+    const o = plants[i];
+    if (o === p) continue;
+    const dx = o.x - p.x;
+    const dy = o.y - p.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 >= r2) continue;
+    // once shade reaches the floor clamp, further neighbors cannot change the
+    // clamped result — stop scanning (dense stands stay O(few) per plant)
+    if (shade <= minShade) return minShade;
+    shade -= (o.height / 90) * (1 - Math.sqrt(d2) / r) * config.plantShadeStrength;
+  }
+  return Math.max(minShade, Math.min(1, shade));
+}
+
+/**
+ * Reproduction energy threshold: the repro trait maps to 0.25..0.6 of maxEnergy
+ * for fish (lowered so evolution has room to explore reproduction instead of
+ * starving at the old 0.4..0.9 bar); plants/corals reproduce clonally on a far
+ * smaller energy income (photosynthesis / filter feeding), so their window sits
+ * lower at 0.2..0.5 — otherwise they age out before ever reaching the
+ * threshold (no-fish soak).
+ */
+function reproThreshold(e: Fish | Plant | Coral, config: WorldConfig): number {
+  if (e.kind === 'fish') return (0.25 + 0.35 * e.genome.traits.repro) * e.maxEnergy;
+  const lo = e.kind === 'coral' ? config.coralReproLo : config.plantReproLo;
+  const span = e.kind === 'coral' ? config.coralReproSpan : config.plantReproSpan;
+  return (lo + span * e.genome.traits.repro) * e.maxEnergy;
+}
+
+/**
+ * Live wound tolerance: big fish are hard to kill, hungry fish die easily
+ * (a low energy fraction shrinks the threshold). Death when wounds >= this.
+ */
+function healthThreshold(f: Fish): number {
+  const frac = Math.max(0, f.energy / f.maxEnergy);
+  return (8 + 1.5 * f.size) * (0.25 + 0.75 * frac);
+}
+
+/** Circular distance of two 0..1 ring genes (hue-like), normalized to 0..1. */
+function circDist(a: number, b: number): number {
+  const d = Math.abs(a - b);
+  return 2 * Math.min(d, 1 - d);
+}
+
+/**
+ * Appearance distance between two fish for kin/shoal recognition: a weighted
+ * mix of circular hue/pattern differences and linear shape differences,
+ * normalized to 0..1 (0 = identical look). Similarity is 1 - this.
+ */
+function appearanceDistance(a: AppearanceGenes, b: AppearanceGenes): number {
+  return 0.35 * circDist(a.hue, b.hue)
+    + 0.10 * Math.abs(a.bodyDepth - b.bodyDepth)
+    + 0.05 * Math.abs(a.taper - b.taper)
+    + 0.15 * Math.abs(a.tailKind - b.tailKind)
+    + 0.05 * Math.abs(a.tailLen - b.tailLen)
+    + 0.20 * Math.abs(a.patternKind - b.patternKind)
+    + 0.10 * circDist(a.patternHue, b.patternHue);
+}
+
+export class World {
+  readonly config: WorldConfig;
+  readonly rng: Rng;
+  tick = 0;
+  fish: Fish[] = [];
+  plants: Plant[] = [];
+  corals: Coral[] = [];
+  foods: Food[] = [];
+  vents: Vent[] = [];
+  corpses: Corpse[] = [];
+  ambient: AmbientGrid;
+  ground: GroundGrid;
+  innovation: InnovationTracker;
+  readonly terrain: Terrain;
+  readonly species = new SpeciesRegistry();
+
+  private nextId = 1;
+  private births = 0;
+  private deaths = 0;
+  private fishById = new Map<number, Fish>();
+  private fishHash: SpatialHash;
+  private queryBuf: number[] = [];
+  private fishInputs = new Float32Array(IO.fish.inputs);
+  private plantInputs = new Float32Array(IO.plant.inputs);
+  private coralInputs = new Float32Array(IO.coral.inputs);
+  private ambientScratch: Float32Array;
+  private groundScratch: Float32Array;
+  // kin-recognition scratch: top-5 nearest fish within vision range by squared
+  // distance and their appearance similarity (0..1), reused across thinks
+  private simD2 = new Float64Array(5);
+  private simVal = new Float32Array(5);
+  private simCount = 0;
+
+  constructor(seed: number, config?: Partial<WorldConfig>) {
+    this.config = { ...DEFAULT_CONFIG, ...config, seed };
+    this.rng = makeRng(seed);
+    this.innovation = makeInnovationTracker();
+    this.terrain = makeTerrain(seed);
+    const cols = Math.ceil(WORLD_W / this.config.ambientCell);
+    const rows = Math.ceil(WORLD_H / this.config.ambientCell);
+    this.ambient = { cols, rows, cell: this.config.ambientCell, values: new Float32Array(cols * rows) };
+    this.ambientScratch = new Float32Array(cols * rows);
+    const gcols = Math.ceil(WORLD_W / this.config.groundCell);
+    this.ground = { cols: gcols, cell: this.config.groundCell, values: new Float32Array(gcols) };
+    this.groundScratch = new Float32Array(gcols);
+    this.fishHash = new SpatialHash(SPATIAL_CELL);
+    // exactly two default vents, deterministically seated in floor valleys
+    const sites = this.defaultVentSites();
+    for (const x of sites) this.addVent(x);
+  }
+
+  /**
+   * Two valley vent sites: local maxima of groundY (larger y = deeper), sampled
+   * at 4 px with a 40 px edge margin. The deepest pair whose x positions are at
+   * least a quarter of the world apart wins; if none qualifies, the deepest
+   * valley in each half (kept 160 px clear of the midline) guarantees the
+   * separation. No rng: stable for a given terrain.
+   */
+  private defaultVentSites(): number[] {
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let x = VENT_SAMPLE_MARGIN; x <= WORLD_W - VENT_SAMPLE_MARGIN; x += VENT_SAMPLE_STEP) {
+      xs.push(x);
+      ys.push(this.groundY(x));
+    }
+    const valleys: { x: number; y: number }[] = [];
+    for (let i = 1; i < ys.length - 1; i++) {
+      if (ys[i] >= ys[i - 1] && ys[i] > ys[i + 1]) valleys.push({ x: xs[i], y: ys[i] });
+    }
+    valleys.sort((a, b) => b.y - a.y); // deepest first
+    for (let i = 0; i < valleys.length; i++) {
+      for (let j = i + 1; j < valleys.length; j++) {
+        if (Math.abs(valleys[i].x - valleys[j].x) >= VENT_MIN_SEPARATION) {
+          return [this.refineValley(valleys[i].x), this.refineValley(valleys[j].x)]
+            .sort((a, b) => a - b);
+        }
+      }
+    }
+    const mid = WORLD_W / 2;
+    const half = VENT_MIN_SEPARATION / 2;
+    let left = valleys.find((v) => v.x <= mid - half);
+    let right = valleys.find((v) => v.x >= mid + half);
+    // degenerate terrains with no valley in a half: settle for the midpoints
+    const lx = left ? this.refineValley(left.x) : mid - half;
+    const rx = right ? this.refineValley(right.x) : mid + half;
+    return [lx, rx].sort((a, b) => a - b);
+  }
+
+  /** Snap a sampled valley x to the deepest ground point within +-4 px (0.5 px steps). */
+  private refineValley(x: number): number {
+    let best = x;
+    let bestY = this.groundY(x);
+    for (let xi = x - 4; xi <= x + 4.001; xi += 0.5) {
+      const y = this.groundY(xi);
+      if (y > bestY) {
+        bestY = y;
+        best = xi;
+      }
+    }
+    return best;
+  }
+
+  /** Terrain height (y of the sea floor) at world x, from the world's seed. */
+  groundY(x: number): number {
+    return groundYOf(this.terrain, x);
+  }
+
+  // ---- spawning ----
+
+  spawnFish(x: number, y: number, genome?: Genome): Fish {
+    const g = genome ?? bootstrapGenome('fish', this.rng, this.innovation);
+    const f = makeFish(this.nextId++, x, y, g, this.rng);
+    this.species.assign(g);
+    this.fish.push(f);
+    this.births++;
+    return f;
+  }
+
+  spawnPlant(x: number, _y: number, genome?: Genome): Plant {
+    const g = genome ?? bootstrapGenome('plant', this.rng, this.innovation);
+    // plants root on the sea floor; the y parameter is kept for API compatibility
+    const p = makePlant(this.nextId++, x, this.groundY(x), g, this.rng);
+    this.species.assign(g);
+    this.plants.push(p);
+    this.births++;
+    return p;
+  }
+
+  spawnCoral(x: number, _y: number, genome?: Genome): Coral {
+    const g = genome ?? bootstrapGenome('coral', this.rng, this.innovation);
+    // corals sit on the sea floor; the y parameter is kept for API compatibility
+    const c = makeCoral(this.nextId++, x, this.groundY(x), g, this.rng);
+    this.species.assign(g);
+    this.corals.push(c);
+    this.births++;
+    return c;
+  }
+
+  /**
+   * Floor/maintenance immigrants swim in from a screen edge toward a random
+   * interior destination: heading and initial velocity aim at the target and
+   * the normal brain/movement takes over on the next step — no extra per-tick
+   * state or cost. Manual spawnFish(x, y, ...) keeps placing at the cursor.
+   */
+  spawnImmigrantFish(): Fish {
+    const tx = this.rng.float(40, WORLD_W - 40);
+    const ty = this.rng.float(40, Math.max(41, this.groundY(tx) - 40));
+    const edge = Math.floor(this.rng.float(0, 4)); // 0 left, 1 right, 2 top, 3 bottom
+    const f = this.spawnFish(0, 0);
+    if (edge === 0) f.x = 2 + f.size / 2;
+    else if (edge === 1) f.x = WORLD_W - 2 - f.size / 2;
+    else f.x = this.rng.float(20, WORLD_W - 20);
+    if (edge === 2) f.y = 8;
+    else if (edge === 3) f.y = Math.max(9, this.groundY(f.x) - 8);
+    else f.y = this.rng.float(8, Math.max(9, this.groundY(f.x) - 8));
+    f.heading = Math.atan2(ty - f.y, tx - f.x);
+    const speed = this.rng.float(8, 22);
+    f.vx = Math.cos(f.heading) * speed;
+    f.vy = Math.sin(f.heading) * speed;
+    return f;
+  }
+
+  /** Manual (cursor) spawns appear at the click point, then travel to their
+   *  habitat region (worm sinks to the seabed, dragonfly rises into the top
+   *  band); auto/maintenance spawns keep their native placement. */
+  spawnWorm(x?: number, y?: number): Food {
+    const fx = x ?? this.rng.float(0, WORLD_W);
+    const fy = y !== undefined
+      ? clamp(y, 0, WORLD_H)
+      : this.groundY(fx) - 2; // worms are benthic: they sit just above the terrain
+    const f = makeWorm(this.nextId++, fx, fy, this.rng);
+    this.foods.push(f);
+    return f;
+  }
+
+  spawnDragonfly(x?: number, y?: number): Food {
+    const fx = x ?? this.rng.float(0, WORLD_W);
+    const fy = y !== undefined
+      ? clamp(y, 0, WORLD_H)
+      : this.rng.float(DRAGONFLY_BAND_TOP, WORLD_H / 4);
+    const f = makeDragonfly(this.nextId++, fx, fy, this.rng);
+    this.foods.push(f);
+    return f;
+  }
+
+  /** Free one food-cap slot deterministically: drop the oldest food. */
+  private evictOldestFood(): void {
+    const foods = this.foods;
+    let idx = -1;
+    let bestAge = -Infinity;
+    for (let i = 0; i < foods.length; i++) {
+      if (foods[i].age > bestAge) {
+        bestAge = foods[i].age;
+        idx = i;
+      }
+    }
+    if (idx >= 0) foods.splice(idx, 1);
+  }
+
+  addVent(x: number): Vent {
+    const v: Vent = { id: this.nextId++, kind: 'vent', x, y: this.groundY(x), strength: 1.0, radius: 70 };
+    this.vents.push(v);
+    return v;
+  }
+
+  removeVent(id: number): void {
+    const i = this.vents.findIndex((v) => v.id === id);
+    if (i >= 0) this.vents.splice(i, 1);
+  }
+
+  stats(): WorldStats {
+    let totalFishEnergy = 0;
+    for (const f of this.fish) totalFishEnergy += f.energy;
+    return {
+      tick: this.tick,
+      fish: this.fish.length,
+      plants: this.plants.length,
+      corals: this.corals.length,
+      foods: this.foods.length,
+      corpses: this.corpses.length,
+      births: this.births,
+      deaths: this.deaths,
+      totalFishEnergy,
+    };
+  }
+
+  /** FNV-1a over tick and entity ids/positions/energies, bit-exact via IEEE bits. */
+  stateHash(): number {
+    const buf = new Float64Array(1);
+    const bits = new Uint32Array(buf.buffer);
+    let h = 0x811c9dc5 | 0;
+    const mix = (v: number): void => {
+      buf[0] = v;
+      h = Math.imul(h ^ bits[0], 16777619);
+      h = Math.imul(h ^ bits[1], 16777619);
+    };
+    mix(this.tick);
+    for (const f of this.fish) {
+      mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.heading); mix(f.energy);
+    }
+    for (const p of this.plants) { mix(p.id); mix(p.x); mix(p.y); mix(p.height); mix(p.energy); }
+    for (const c of this.corals) { mix(c.id); mix(c.x); mix(c.y); mix(c.size); mix(c.energy); }
+    for (const f of this.foods) { mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.energy); }
+    for (const v of this.vents) { mix(v.id); mix(v.x); mix(v.y); mix(v.strength); }
+    for (const c of this.corpses) { mix(c.id); mix(c.x); mix(c.y); mix(c.energy); }
+    return h >>> 0;
+  }
+
+  /** Last think output of an entity by output index (entity.out, written by think). */
+  private lastOut(e: Fish | Plant | Coral, index: number): number {
+    return e.out[index];
+  }
+
+  /** Species roster for the UI; extinct species are retired from the registry. */
+  speciesRoster(): SpeciesRosterEntry[];
+  speciesRoster(alive: readonly Genome[]): SpeciesRosterEntry[];
+  speciesRoster(alive?: readonly Genome[]): SpeciesRosterEntry[] {
+    const genomes = alive ?? [
+      ...this.fish.map((f) => f.genome),
+      ...this.plants.map((p) => p.genome),
+      ...this.corals.map((c) => c.genome),
+    ];
+    return this.species.roster(genomes);
+  }
+
+  /** Nearest fit mate for `f`: same kind, energyFrac > 0.5, inside its vision range. */
+  private findMate(f: Fish): Fish | undefined {
+    const range = 24 + f.genome.traits.vision * 116;
+    const range2 = range * range;
+    let best: Fish | undefined;
+    let bestD2 = Infinity;
+    let bestId = 0;
+    const fish = this.fish;
+    for (let i = 0; i < fish.length; i++) {
+      const e = fish[i];
+      if (e === f || e.energy / e.maxEnergy <= MATE_ENERGY_FRACTION) continue;
+      const dx = e.x - f.x;
+      const dy = e.y - f.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > range2) continue;
+      if (d2 < bestD2 || (d2 === bestD2 && e.id < bestId)) {
+        bestD2 = d2;
+        bestId = e.id;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  // ---- simulation step (fixed order, see INTERFACES.md) ----
+
+  step(): void {
+    const dt = DT;
+    const tick = this.tick % FISH_THINK_EVERY;
+    const plantTick = this.tick % PLANT_THINK_EVERY;
+
+    // 1. tick++, cooldowns--
+    this.tick++;
+    for (const f of this.fish) if (f.cooldown > 0) f.cooldown--;
+    for (const p of this.plants) if (p.cooldown > 0) p.cooldown--;
+    for (const c of this.corals) {
+      if (c.cooldown > 0) c.cooldown--;
+      if (c.stingCooldown > 0) c.stingCooldown--;
+    }
+
+    // 2. perception: rebuild the fish spatial grid and the id map; hiding from
+    //    a direct plant scan (plants are few), staggered like the fish brains
+    this.fishHash.clear();
+    this.fishById.clear();
+    for (const f of this.fish) { this.fishHash.insert(f.id, f.x, f.y); this.fishById.set(f.id, f); }
+    for (const f of this.fish) {
+      if (f.id % FISH_THINK_EVERY === tick) f.hiding = this.computeHiding(f);
+    }
+
+    // 3. brains think on staggered schedules (outputs persist between thinks)
+    for (const f of this.fish) {
+      if (f.id % FISH_THINK_EVERY === tick) this.thinkFish(f);
+    }
+    for (const p of this.plants) {
+      if (p.id % PLANT_THINK_EVERY === plantTick) this.thinkPlant(p);
+    }
+    for (const c of this.corals) {
+      if (c.id % PLANT_THINK_EVERY === plantTick) this.thinkCoral(c);
+    }
+
+    // 4. movement + drag + bounds every tick, using the last outputs
+    //    (seekHide steering happens before integration)
+    for (const f of this.fish) {
+      this.applySeekHide(f, dt);
+      integrateFish(f, dt, this.config);
+      // sea floor: the fish's lower edge rests on the terrain at its current x
+      f.y = Math.min(f.y, this.groundY(f.x) - f.size / 2 - 1);
+    }
+
+    // 5. metabolism (basal, scaled by toxin/resistance upkeep, + move); wounds
+    //    heal; starvation/age/wound death resolves in step 14
+    for (const f of this.fish) {
+      f.age += dt;
+      const cost = basalCost(f.mass, dt, this.config)
+        * basalMultiplier(f.toxicity, f.resistance, this.config)
+        + moveCost(f, dt, this.config);
+      f.energy -= cost;
+      if (f.wounds > 0) f.wounds = Math.max(0, f.wounds - WOUND_HEAL_RATE * dt);
+      // fish pay 100% basal; a fraction of it accumulates as excreta and
+      // dissolves into the ground grid once the mass-scaled threshold trips
+      f.excreta += this.config.excretionFrac * basalCost(f.mass, dt, this.config);
+      if (f.excreta >= this.config.excretaPerMass * f.mass) {
+        groundAdd(this.ground, f.x, f.excreta);
+        f.excreta = 0;
+      }
+    }
+    for (const p of this.plants) {
+      p.age += dt;
+      // plants carry the toxicity upkeep term of the basal multiplier (no immune cost)
+      const cost = plantBasalCost(plantMass(p), dt, this.config)
+        * basalMultiplier(p.toxicity, 0, this.config);
+      // plant basal metabolism feeds the water grid at the plant position (10% lost)
+      if (cost > 0) ambientAdd(this.ambient, p.x, p.y, cost * 0.9);
+      // photosynthesis: scaled by foliage area proxy (bushiness), the
+      // photosynthesis surface gene, grown fraction, root light level and the
+      // swim-efficiency gene as metabolic efficiency, plus the shade factor
+      // from neighboring plants (density penalty); clamped at maxEnergy
+      p.energy = Math.min(
+        p.maxEnergy,
+        p.energy + this.config.photo
+          * (0.5 + p.genome.appearance.bushiness)
+          * (0.5 + p.genome.appearance.surface)
+          * (p.height / p.maxHeight)
+          * lightAt(p.y, this.config)
+          * (0.5 + p.genome.traits.efficiency)
+          * shadeFactorOf(this.plants, p, this.config)
+          * dt,
+      );
+      // nutrient uptake from the ground grid at the root column
+      // (fish excreta / coral metabolism -> ground -> plant roots)
+      const uptake = Math.min(
+        groundAt(this.ground, p.x),
+        this.config.plantUptake
+          * (0.5 + p.genome.appearance.bushiness)
+          * (p.height / p.maxHeight)
+          * dt,
+      );
+      if (uptake > 0) {
+        groundAdd(this.ground, p.x, -uptake);
+        p.energy = Math.min(p.maxEnergy, p.energy + uptake);
+      }
+      p.energy -= cost;
+    }
+    for (const c of this.corals) {
+      c.age += dt;
+      const cost = basalCost(c.size * c.size * 0.02, dt, this.config)
+        * basalMultiplier(c.toxicity, 0, this.config);
+      // coral basal metabolism feeds the ground grid at its x (detritus for plants)
+      if (cost > 0) groundAdd(this.ground, c.x, cost);
+      c.energy -= cost;
+    }
+
+    // 6. feeding: bite attempts cost energy by bite force; fish bites deal
+    //    damage only, plant/coral/food bites transfer energy; coral stings
+    for (let i = 0, n = this.fish.length; i < n; i++) {
+      const f = this.fish[i];
+      if (this.lastOut(f, OUT_FISH_BITE) <= 0.5 || f.cooldown > 0) continue;
+      // biting costs energy whether or not it connects (strong bites cost more)
+      f.energy -= this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce);
+      f.cooldown = BITE_COOLDOWN;
+      const target = this.findEdible(f);
+      if (!target) continue;
+      if (target.kind === 'fish') {
+        if (target.energy <= 0) continue;
+        // fish bites wound: no energy transfer; bigger/bite-forced attackers hit harder
+        const damage = (2 + 8 * f.genome.traits.biteForce) * (1 + f.size / 32);
+        target.wounds += damage;
+        target.lastBiterId = f.id;
+        target.lastBiteTick = this.tick;
+        // a toxic victim poisons its attacker (scaled by the damage dealt)
+        if (target.toxicity > 0) {
+          f.energy -= target.toxicity * (1 - f.resistance) * damage;
+        }
+      } else {
+        if (target.energy <= 0) continue;
+        // successful bite: transfer 2x the attempt cost (scaled by bite force),
+        // so herbivory and food-feeding are stable energy strategies; the
+        // attempt cost itself is still paid above
+        const transfer = Math.min(
+          target.energy,
+          this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce) * 2.0,
+        );
+        target.energy -= transfer;
+        f.energy = Math.min(f.maxEnergy, f.energy + transfer);
+        if (target.kind !== 'food' && target.toxicity > 0) {
+          f.energy -= target.toxicity * (1 - f.resistance) * transfer;
+        }
+      }
+    }
+    for (let i = 0, n = this.corals.length; i < n; i++) {
+      const c = this.corals[i];
+      if (c.toxicity <= 0 || c.energy <= 0) continue;
+      // stingPulse > 0.5 doubles the sting factor for that tick (aggression)
+      const factor = 1 + Math.max(0, this.lastOut(c, OUT_CORAL_STING));
+      let stinging = false;
+      const fish = this.fish;
+      for (let j = 0; j < fish.length; j++) {
+        const e = fish[j];
+        const dx = e.x - c.x;
+        const dy = e.y - c.y;
+        const overlap = (c.size + e.size) * 0.5;
+        if (dx * dx + dy * dy >= overlap * overlap) continue;
+        e.energy -= c.toxicity * (1 - e.resistance) * 0.01 * factor * dt;
+        stinging = true;
+      }
+      if (stinging) c.energy -= 0.02 * factor * dt;
+    }
+
+    // 7. reproduction (brain-gated), coral growth
+    for (let i = 0, n = this.fish.length; i < n; i++) {
+      const f = this.fish[i];
+      // cheap gates first; mate/genome allocation only once they pass
+      if (this.lastOut(f, OUT_FISH_REPRO) <= 0.5) continue;
+      if (f.cooldown !== 0) continue;
+      if (f.energy <= reproThreshold(f, this.config)) continue;
+      const mate = this.findMate(f);
+      const g = offspringGenome(f.genome, mate ? mate.genome : null, this.rng, this.innovation);
+      // child provision = 0.4 * child.maxEnergy; the child's maxEnergy follows
+      // the factory formula (storagePerMass * mass), honored from config here;
+      // parent pays provision + one cRepro charge, only if it can afford both
+      const childMass = (6 + g.traits.size * 14 + g.traits.biteForce * 4) ** 2 * 0.02;
+      const provision = 0.4 * this.config.storagePerMass * childMass;
+      const cost = provision + this.config.cRepro * f.mass;
+      if (f.energy <= cost) continue;
+      const child = this.spawnFish(f.x, f.y, g);
+      child.energy = provision;
+      f.energy -= cost;
+      f.cooldown = REPRO_COOLDOWN;
+    }
+    for (let i = 0, n = this.plants.length; i < n; i++) {
+      const p = this.plants[i];
+      if (this.lastOut(p, OUT_PLANT_REPRO) <= 0.5) continue;
+      if (p.energy <= reproThreshold(p, this.config) || p.cooldown !== 0) continue;
+      const g = offspringGenome(p.genome, null, this.rng, this.innovation);
+      // spore provision = plantSporeFraction * child.maxEnergy: spores born at
+      // the old cRepro*mass (~0.6% of maxEnergy) starved under the canopy
+      // before they could ever reproduce — stands then could only decline
+      const childMaxEnergy = 8 * (20 + g.appearance.bushiness * 70);
+      const provision = this.config.plantSporeFraction * childMaxEnergy;
+      const cost = provision + this.config.cRepro * plantMass(p);
+      if (p.energy <= cost) continue;
+      const child = this.spawnPlant(
+        clamp(p.x + this.rng.float(-SPORE_SPREAD, SPORE_SPREAD), 0, WORLD_W),
+        p.y,
+        g,
+      );
+      child.energy = provision;
+      p.energy -= cost;
+      p.cooldown = REPRO_COOLDOWN;
+    }
+    for (let i = 0, n = this.corals.length; i < n; i++) {
+      const c = this.corals[i];
+      // water-depletion gate: no growth or larvae out of a starving cell (a
+      // permanent size grown into a draining cell becomes a basal death trap)
+      const fed = ambientAt(this.ambient, c.x, c.y) >= this.config.coralGrowthWaterMin;
+      const grow = Math.max(0, this.lastOut(c, OUT_GROW));
+      if (grow > 0 && c.size < 30 && fed) {
+        const before = c.size;
+        c.size = Math.min(30, c.size + 2 * grow * dt);
+        // benefit-matched growth cost: coralGrowthCostK times the marginal
+        // water-uptake benefit per px (coralUptake * ambient * 0.8 / 30), so
+        // growing pays back over the horizon encoded in coralGrowthCostK and
+        // corals only grow where the water actually feeds them
+        c.energy -= this.config.coralGrowthCostK
+          * this.config.coralUptake
+          * ambientAt(this.ambient, c.x, c.y)
+          * 0.8 / 30
+          * (c.size - before);
+      }
+      if (this.lastOut(c, OUT_CORAL_LARVAE) <= 0.5) continue;
+      if (c.energy <= reproThreshold(c, this.config) || c.cooldown !== 0) continue;
+      // negative density dependence: skip larvae while the neighborhood is
+      // crowded, so the population settles below the cap instead of booming
+      // into the water budget and crashing (dragonfly-rich water made the
+      // boom-bust cycle visible on every seed)
+      let crowd = 0;
+      const crowdR2 = this.config.coralCrowdRadius * this.config.coralCrowdRadius;
+      for (let j = 0; j < this.corals.length; j++) {
+        const o = this.corals[j];
+        if (o === c) continue;
+        const ddx = o.x - c.x;
+        const ddy = o.y - c.y;
+        if (ddx * ddx + ddy * ddy <= crowdR2 && ++crowd >= this.config.coralCrowdLimit) break;
+      }
+      if (crowd >= this.config.coralCrowdLimit) continue;
+      const childX = clamp(c.x + this.rng.float(-LARVA_SPREAD, LARVA_SPREAD), 0, WORLD_W);
+      // settlement gate: newborn corals start near-starved, so a larva may
+      // only settle where its own water cell can feed it and where it will
+      // not immediately share that cell with an established neighbor (both
+      // water-depletion density dependences act at the settlement site, not
+      // the parent's)
+      if (ambientAt(this.ambient, childX, c.y) < this.config.coralWaterMin) continue;
+      let tooClose = false;
+      for (let j = 0; j < this.corals.length; j++) {
+        if (Math.abs(this.corals[j].x - childX) < this.config.coralSpacing) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+      const g = offspringGenome(c.genome, null, this.rng, this.innovation);
+      const child = this.spawnCoral(childX, c.y, g);
+      const provision = this.config.coralLarvaEnergy * this.config.cRepro * c.size * c.size * 0.02;
+      child.energy = provision;
+      c.energy -= provision * 2;
+      c.cooldown = this.config.coralReproCooldown;
+    }
+
+    // 8. food drift/decay (leaks energy into the water grid); worms crawl
+    //    along the floor, dragonflies hover in the top band
+    for (let i = this.foods.length - 1; i >= 0; i--) {
+      const fd = this.foods[i];
+      const prevX = fd.x;
+      fd.x += fd.vx * dt;
+      if (fd.x <= 0 || fd.x >= WORLD_W) {
+        // clamp and reverse at the world edges instead of pinning
+        fd.x = clamp(fd.x, 0, WORLD_W);
+        fd.vx = -fd.vx;
+      }
+      if (fd.foodKind === 'worm') {
+        // benthic crawl: hugs the terrain profile. A manual cursor drop far
+        // above the seabed sinks at a constant speed until it lands; a crawl's
+        // gap is just the terrain descent over the last step, which snaps
+        // (exact terrain hugging, as the food-motion tests pin).
+        const floor = this.groundY(fd.x) - 2;
+        const descent = this.groundY(fd.x) - this.groundY(prevX);
+        if (floor - fd.y > Math.max(WORM_SINK_SPEED * dt, descent)) {
+          fd.y += WORM_SINK_SPEED * dt;
+        } else {
+          fd.y = floor;
+        }
+        fd.vy = 0;
+      } else {
+        // dragonflies fly: a manual cursor spawn below the top water band
+        // first climbs into it, then hovers/bounces inside the band as usual
+        if (fd.y > WORLD_H / 4) {
+          fd.y = Math.max(WORLD_H / 4, fd.y - DRAGONFLY_CLIMB_SPEED * dt);
+        } else {
+          fd.y += fd.vy * dt;
+          if (fd.y <= DRAGONFLY_BAND_TOP || fd.y >= WORLD_H / 4) {
+            fd.y = clamp(fd.y, DRAGONFLY_BAND_TOP, WORLD_H / 4);
+            fd.vy = -fd.vy;
+          }
+        }
+      }
+      fd.age += dt;
+      const leaked = fd.energy * ORGANIC_DECAY_RATE * dt;
+      fd.energy -= leaked;
+      // dragonflies live in the top band, but their nutrients sink: leak and
+      // death energy goes into the bottom water cell under their x
+      const leakY = fd.foodKind === 'dragonfly' ? this.groundY(fd.x) - 2 : fd.y;
+      ambientAdd(this.ambient, fd.x, leakY, leaked);
+      if (fd.energy <= 0 || fd.age > fd.ttl) {
+        if (fd.energy > 0) ambientAdd(this.ambient, fd.x, leakY, fd.energy);
+        this.foods.splice(i, 1);
+      }
+    }
+
+    // 9. corpses sink (visual only); on landing the stored energy splits half
+    //    into the water grid and half into the ground grid at that x
+    for (let i = this.corpses.length - 1; i >= 0; i--) {
+      const c = this.corpses[i];
+      c.age += dt;
+      c.y = Math.min(c.y + CORPSE_SINK_SPEED * dt, this.groundY(c.x) - 1);
+      if (c.y >= this.groundY(c.x) - 1 || c.age > c.ttl) {
+        const half = c.energy * 0.5;
+        if (half > 0) {
+          ambientAdd(this.ambient, c.x, c.y, half);
+          groundAdd(this.ground, c.x, half);
+        }
+        this.corpses.splice(i, 1);
+      }
+    }
+
+    // 10. water grid diffuse + decay, then coral absorption (filter feeding)
+    const { cols, rows, values } = this.ambient;
+    const diff = this.config.ambientDiffuse;
+    const scratch = this.ambientScratch;
+    for (let cy = 0; cy < rows; cy++) {
+      for (let cx = 0; cx < cols; cx++) {
+        const i = cy * cols + cx;
+        const v = values[i];
+        let sum = 0;
+        let n = 0;
+        if (cx > 0) { sum += values[i - 1]; n++; }
+        if (cx < cols - 1) { sum += values[i + 1]; n++; }
+        if (cy > 0) { sum += values[i - cols]; n++; }
+        if (cy < rows - 1) { sum += values[i + cols]; n++; }
+        scratch[i] = Math.max(0, v + diff * (sum - n * v));
+      }
+    }
+    for (let i = 0; i < values.length; i++) values[i] = scratch[i] * this.config.ambientDecay;
+    // settling: nutrients sink — each cell passes waterSettle of its content to
+    // the cell directly below (mass-preserving), but only while that cell is
+    // still water: settling stops at the seabed cell of each column, so water
+    // pools just above the terrain under every column (bottom-heavy,
+    // terrain-following) instead of draining into the cells under the sand
+    const settle = this.config.waterSettle;
+    for (let cx = 0; cx < cols; cx++) {
+      const floorRow = Math.min(
+        rows - 1,
+        Math.floor(this.groundY((cx + 0.5) * this.config.ambientCell) / this.config.ambientCell),
+      );
+      for (let cy = floorRow - 1; cy >= 0; cy--) {
+        const i = cy * cols + cx;
+        const s = values[i] * settle;
+        values[i] -= s;
+        values[i + cols] += s;
+      }
+    }
+    // ground grid: horizontal diffusion + decay
+    const gvals = this.ground.values;
+    const gscratch = this.groundScratch;
+    const gdiff = this.config.groundDiffuse;
+    for (let i = 0; i < gvals.length; i++) {
+      const v = gvals[i];
+      let sum = 0;
+      let n = 0;
+      if (i > 0) { sum += gvals[i - 1]; n++; }
+      if (i < gvals.length - 1) { sum += gvals[i + 1]; n++; }
+      gscratch[i] = Math.max(0, v + gdiff * (sum - n * v));
+    }
+    for (let i = 0; i < gvals.length; i++) gvals[i] = gscratch[i] * this.config.groundDecay;
+    for (const c of this.corals) {
+      // filter feeding: uptake scales with surface area proxy (0.5 + size/30),
+      // so bigger corals draw proportionally more from the water grid
+      const take = this.config.coralUptake * ambientAt(this.ambient, c.x, c.y)
+        * (0.5 + c.size / 30) * dt;
+      if (take > 0) {
+        ambientAdd(this.ambient, c.x, c.y, -take);
+        c.energy = Math.min(c.maxEnergy, c.energy + take * 0.8);
+      }
+    }
+
+    // 11. vents pump water from the ground: 10% straight into the ground,
+    //     90% into a compact water region around the vent mouth near the bed
+    //     (the renderer plume visual stays as the water stream)
+    for (const v of this.vents) {
+      const total = v.strength * dt;
+      groundAdd(this.ground, v.x, total * 0.1);
+      const share = total * 0.9;
+      const cell = this.config.ambientCell;
+      const mouthY = v.y - 8;
+      const c0 = Math.max(0, Math.floor((v.x - v.radius) / cell));
+      const c1 = Math.min(cols - 1, Math.floor((v.x + v.radius) / cell));
+      const r0 = Math.max(0, Math.floor((mouthY - v.radius) / cell));
+      const r1 = Math.min(rows - 1, Math.floor((mouthY + v.radius) / cell));
+      let wsum = 0;
+      for (let cy = r0; cy <= r1; cy++) {
+        for (let cx = c0; cx <= c1; cx++) {
+          const dx = (cx + 0.5) * cell - v.x;
+          const dy = (cy + 0.5) * cell - mouthY;
+          const d = Math.sqrt(dx * dx + dy * dy);
+          if (d >= v.radius) continue;
+          wsum += 1 - d / v.radius;
+        }
+      }
+      if (wsum > 0) {
+        for (let cy = r0; cy <= r1; cy++) {
+          for (let cx = c0; cx <= c1; cx++) {
+            const dx = (cx + 0.5) * cell - v.x;
+            const dy = (cy + 0.5) * cell - mouthY;
+            const d = Math.sqrt(dx * dx + dy * dy);
+            if (d >= v.radius) continue;
+            values[cy * cols + cx] += share * ((1 - d / v.radius) / wsum);
+          }
+        }
+      }
+    }
+
+    // 12. background spawns on intervals with per-kind caps
+    let worms = 0;
+    let flies = 0;
+    for (const fd of this.foods) {
+      if (fd.foodKind === 'worm') worms++;
+      else if (fd.foodKind === 'dragonfly') flies++;
+    }
+    if (this.tick % this.config.wormInterval === 0 && worms < WORM_CAP && this.foods.length < this.config.maxFoods) {
+      this.spawnWorm();
+    }
+    if (this.tick % this.config.dragonflyInterval === 0 && flies < DRAGONFLY_CAP && this.foods.length < this.config.maxFoods) {
+      this.spawnDragonfly();
+    }
+    // anti-extinction maintenance: keep a minimal random-genome breeding
+    // population. The plant/coral floors stay on the 600-tick interval; the
+    // fish floor runs every tick at the END of the step (after step 14's
+    // deaths and the caps), so no post-step snapshot ever reads below MIN_FISH.
+    if (this.tick % MAINTENANCE_INTERVAL === 0) {
+      while (this.plants.length < MIN_PLANTS && this.plants.length < this.config.maxPlants) {
+        this.spawnPlant(this.rng.float(0, WORLD_W), WORLD_H);
+      }
+      while (this.corals.length < MIN_CORALS && this.corals.length < this.config.maxCorals) {
+        // floor reseeds settle only into viable water (same gate as larvae):
+        // a coral dropped into a drained cell dies before it can ever spawn,
+        // so the valve would churn without ever rebuilding the reef
+        const x = this.rng.float(0, WORLD_W);
+        if (ambientAt(this.ambient, x, WORLD_H) < this.config.coralWaterMin) break;
+        this.spawnCoral(x, WORLD_H);
+      }
+    }
+
+    // 13. plant growth, toxin production, foliage + sway updates
+    for (const p of this.plants) {
+      const grow = Math.max(0, this.lastOut(p, OUT_GROW));
+      if (grow > 0 && p.height < p.maxHeight) {
+        const before = p.height;
+        p.height = Math.min(p.maxHeight, p.height + 2 * grow * dt);
+        // benefit-matched growth cost: the same factors as the photosynthesis
+        // rate per px at the crown (light * shade * surface genes), scaled by
+        // growthCostK — growing a px costs roughly what that px earns over the
+        // payback horizon encoded in growthCostK, so no height is strictly
+        // dominant and crowded plants do not grow into their own shade
+        p.energy -= this.config.growthCostK
+          * (0.5 + p.genome.appearance.bushiness)
+          * (0.5 + p.genome.appearance.surface)
+          * lightAt(p.y - p.height, this.config)
+          * shadeFactorOf(this.plants, p, this.config)
+          * (0.5 + p.genome.traits.efficiency)
+          * (p.height - before);
+      }
+      p.foliageRadius = 4 + p.height * 0.25;
+      const toxin = Math.max(0, this.lastOut(p, OUT_PLANT_TOXIN));
+      if (toxin > 0) {
+        // toxin production is free here; its cost is the exponential basal
+        // multiplier applied to the accumulated toxicity in step 5
+        p.toxicity = Math.min(1, p.toxicity + 0.02 * toxin * dt);
+      }
+      p.swayPhase = (p.swayPhase + dt * 2) % TAU;
+    }
+
+    // 14. remove dead: fatally wounded fish always die; the death is credited
+    //     as a predation kill only while the last fish that bit this one is
+    //     still alive within PREDATOR_CREDIT_TICKS of the bite, otherwise it
+    //     is a normal death (falling corpse); then enforce caps
+    for (let i = this.fish.length - 1; i >= 0; i--) {
+      const f = this.fish[i];
+      const fatallyWounded = f.wounds >= healthThreshold(f);
+      let killer: Fish | undefined;
+      if (fatallyWounded && f.lastBiterId >= 0
+        && this.tick - f.lastBiteTick <= PREDATOR_CREDIT_TICKS) {
+        const k = this.fishById.get(f.lastBiterId);
+        if (k !== undefined && k !== f) killer = k;
+      }
+      if (!fatallyWounded && f.energy > 0 && f.age <= f.lifespan) continue;
+      this.fish.splice(i, 1);
+      this.deaths++;
+      if (killer !== undefined) {
+        // killer takes half the carcass value; the rest dissolves into the water
+        const gain = 0.5 * f.maxEnergy + 0.5 * Math.max(0, f.energy);
+        killer.energy = Math.min(killer.maxEnergy, killer.energy + gain);
+        // the remainder dissolves into the bottom water cell under the death
+        // x — mid-water dumps showed up as vertical green columns unrelated
+        // to the vents
+        ambientAdd(this.ambient, f.x, this.groundY(f.x) - 2, 0.5 * Math.max(0, f.energy));
+      } else {
+        this.corpses.push({
+          id: this.nextId++, kind: 'corpse',
+          x: f.x, y: f.y, energy: Math.max(0, f.energy), age: 0, ttl: CORPSE_TTL,
+        });
+      }
+    }
+    for (let i = this.plants.length - 1; i >= 0; i--) {
+      const p = this.plants[i];
+      if (p.energy <= 0 || p.age > p.lifespan) {
+        this.plants.splice(i, 1);
+        this.deaths++;
+        this.corpses.push({
+          id: this.nextId++, kind: 'corpse',
+          x: p.x, y: p.y, energy: Math.max(0, p.energy), age: 0, ttl: CORPSE_TTL,
+        });
+      }
+    }
+    for (let i = this.corals.length - 1; i >= 0; i--) {
+      const c = this.corals[i];
+      if (c.energy <= 0 || c.age > c.lifespan) {
+        this.corals.splice(i, 1);
+        this.deaths++;
+        this.corpses.push({
+          id: this.nextId++, kind: 'corpse',
+          x: c.x, y: c.y, energy: Math.max(0, c.energy), age: 0, ttl: CORPSE_TTL,
+        });
+      }
+    }
+    this.enforceCap(this.fish, this.config.maxFish);
+    this.enforceCap(this.plants, this.config.maxPlants);
+    this.enforceCap(this.corals, this.config.maxCorals);
+    while (this.foods.length > this.config.maxFoods) this.evictOldestFood();
+    this.enforceCap(this.corpses, this.config.maxCorpses);
+    // fish floor (config.minFish, live-editable), every tick, last: a mass
+    // die-off must never leave fewer than that visible for more than a tick
+    // (bootstrapped genomes, fixed rng order, capped by maxFish)
+    while (this.fish.length < this.config.minFish && this.fish.length < this.config.maxFish) {
+      this.spawnImmigrantFish();
+    }
+  }
+
+  private enforceCap(arr: { age: number }[], cap: number): void {
+    while (arr.length > cap) {
+      let oldest = 0;
+      for (let i = 1; i < arr.length; i++) {
+        if (arr[i].age > arr[oldest].age) oldest = i;
+      }
+      arr.splice(oldest, 1);
+    }
+  }
+
+  // ---- perception helpers ----
+  //
+  // Perception is allocation-free: squared distances everywhere, Math.sqrt only
+  // for values that are actually emitted (closeness/bearing), plants/corals/
+  // foods/vents scanned directly (few of them), and exactly ONE fish-grid query
+  // per thinking fish per think covering vision + bite radius. Nearest-selection
+  // breaks exact distance ties by lower entity id so results never depend on
+  // grid-iteration order. Fish think every 2nd tick and plants/corals every 6th,
+  // staggered by id, so per-tick brain cost is divided accordingly.
+
+  /**
+   * Aggregate coverage hiding: a fish is hidden when the summed cover of all
+   * nearby plants and corals reaches 0.6 + size/10. One dense plant can hide a
+   * small fish; several sources together can hide a larger one.
+   */
+  private computeHiding(f: Fish): boolean {
+    const plants = this.plants;
+    const corals = this.corals;
+    let cover = 0;
+    for (let i = 0; i < plants.length; i++) {
+      const p = plants[i];
+      const dx = f.x - p.x;
+      const dy = f.y - (p.y - p.height); // foliage center, not the root
+      const d = Math.sqrt(dx * dx + dy * dy);
+      const contrib = (p.height / 30) * Math.max(0, 1 - d / p.foliageRadius);
+      if (contrib > 0) cover += contrib;
+    }
+    for (let i = 0; i < corals.length; i++) {
+      const c = corals[i];
+      const dx = f.x - c.x;
+      const dy = f.y - c.y;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      const contrib = (c.size / 12) * Math.max(0, 1 - d / (c.size * 2));
+      if (contrib > 0) cover += contrib;
+    }
+    return cover >= 0.6 + f.size / 10;
+  }
+
+  private findEdible(f: Fish): Fish | Plant | Coral | Food | undefined {
+    const range = f.size * 0.8 + 4;
+    const range2 = range * range;
+    let best: Fish | Plant | Coral | Food | undefined;
+    let bestD2 = Infinity;
+    let bestId = 0;
+
+    const foods = this.foods;
+    for (let i = 0; i < foods.length; i++) {
+      const t = foods[i];
+      const dx = t.x - f.x;
+      const dy = t.y - f.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= range2 && (d2 < bestD2 || (d2 === bestD2 && t.id < bestId))) {
+        bestD2 = d2;
+        bestId = t.id;
+        best = t;
+      }
+    }
+    const corals = this.corals;
+    for (let i = 0; i < corals.length; i++) {
+      const t = corals[i];
+      const dx = t.x - f.x;
+      const dy = t.y - f.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= range2 && (d2 < bestD2 || (d2 === bestD2 && t.id < bestId))) {
+        bestD2 = d2;
+        bestId = t.id;
+        best = t;
+      }
+    }
+    // plants are bitten at the stem (squared point-to-segment distance);
+    // only herbivore-leaning fish (diet < DIET_PLANT_MAX) eat plants
+    if (f.genome.traits.diet < DIET_PLANT_MAX) {
+      const plants = this.plants;
+      for (let i = 0; i < plants.length; i++) {
+        const t = plants[i];
+        const d2 = distToSegmentSq(f.x, f.y, t.x, t.y, t.x, t.y - t.height);
+        if (d2 <= range2 && (d2 < bestD2 || (d2 === bestD2 && t.id < bestId))) {
+          bestD2 = d2;
+          bestId = t.id;
+          best = t;
+        }
+      }
+    }
+    const q = this.queryBuf;
+    this.fishHash.query(f.x, f.y, range, q);
+    const fishById = this.fishById;
+    // fish prey needs a carnivore-leaning diet plus the size gate
+    const carnivore = f.genome.traits.diet > DIET_PREY_MIN;
+    for (let i = 0; i < q.length; i++) {
+      const e = fishById.get(q[i]);
+      if (!e || e === f || !carnivore || e.hiding || e.size > PREY_SIZE_FRACTION * f.size) continue;
+      const dx = e.x - f.x;
+      const dy = e.y - f.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= range2 && (d2 < bestD2 || (d2 === bestD2 && e.id < bestId))) {
+        bestD2 = d2;
+        bestId = e.id;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private thinkFish(f: Fish): void {
+    const range = 24 + f.genome.traits.vision * 116;
+    const range2 = range * range;
+    const minCos2 = Math.cos(this.config.theta) ** 2;
+    const cosH = Math.cos(f.heading);
+    const sinH = Math.sin(f.heading);
+    const inp = this.fishInputs;
+    const diet = f.genome.traits.diet;
+    const eatsPlants = diet < DIET_PLANT_MAX;
+    const eatsFish = diet > DIET_PREY_MIN;
+
+    let preyD2 = Infinity; let preyB = 0; let preyId = 0;
+    let predD2 = Infinity; let predB = 0; let predId = 0;
+    let mateD2 = Infinity; let mateB = 0; let mateId = 0;
+    let coverD2 = Infinity; let coverB = 0; let coverId = 0;
+    let coralD2 = Infinity; let coralB = 0; let coralId = 0;
+    let neighbors = 0;
+    let localTox = 0;
+
+    // foods: prey slot
+    const foods = this.foods;
+    for (let i = 0; i < foods.length; i++) {
+      const t = foods[i];
+      const dx = t.x - f.x;
+      const dy = t.y - f.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > range2) continue;
+      const dot = dx * cosH + dy * sinH;
+      if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
+      if (d2 < preyD2 || (d2 === preyD2 && t.id < preyId)) {
+        preyD2 = d2;
+        preyId = t.id;
+        preyB = d2 > 0 ? (dy * cosH - dx * sinH) / Math.sqrt(d2) : 0;
+      }
+    }
+
+    // one grid query for everything fish-related (vision + bite radius)
+    const qRadius = Math.min(Math.max(range, f.size * 0.8 + 4), WORLD_DIAGONAL);
+    const q = this.queryBuf;
+    this.fishHash.query(f.x, f.y, qRadius, q);
+    const fishById = this.fishById;
+    this.simCount = 0;
+    for (let i = 0; i < q.length; i++) {
+      const e = fishById.get(q[i]);
+      if (!e || e === f) continue; // the grid holds fish only
+      const dx = e.x - f.x;
+      const dy = e.y - f.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= range2) neighbors++;
+      if (d2 > range2) continue;
+      // kin/shoal recognition: keep the 5 nearest fish in range regardless of
+      // heading, weighted by closeness after the scan
+      this.trackKin(f, e, d2);
+      const dot = dx * cosH + dy * sinH;
+      if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
+      const inPrey = eatsFish && e.size <= PREY_SIZE_FRACTION * f.size && !e.hiding;
+      const inPred = e.size >= PREDATOR_SIZE_FACTOR * f.size && !e.hiding;
+      const isMate = e.energy / e.maxEnergy > MATE_ENERGY_FRACTION;
+      if (!inPrey && !inPred && !isMate) continue;
+      const bearing = d2 > 0 ? (dy * cosH - dx * sinH) / Math.sqrt(d2) : 0;
+      if (inPrey && (d2 < preyD2 || (d2 === preyD2 && e.id < preyId))) {
+        preyD2 = d2;
+        preyId = e.id;
+        preyB = bearing;
+      }
+      if (inPred && (d2 < predD2 || (d2 === predD2 && e.id < predId))) {
+        predD2 = d2;
+        predId = e.id;
+        predB = bearing;
+      }
+      if (isMate && (d2 < mateD2 || (d2 === mateD2 && e.id < mateId))) {
+        mateD2 = d2;
+        mateId = e.id;
+        mateB = bearing;
+      }
+    }
+
+    // plants: cover slot (foliage center), local toxicity (root distance), seekHide target;
+    // for herbivore-leaning fish the nearest plant is also a prey (food-slot) candidate
+    const plants = this.plants;
+    for (let i = 0; i < plants.length; i++) {
+      const t = plants[i];
+      const rdx = t.x - f.x;
+      const rdy = t.y - f.y;
+      if (t.toxicity > localTox && rdx * rdx + rdy * rdy <= range2) localTox = t.toxicity;
+      const dy = t.y - t.height - f.y;
+      const d2 = rdx * rdx + dy * dy;
+      if (d2 > range2) continue;
+      const dot = rdx * cosH + dy * sinH;
+      if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
+      const bearing = d2 > 0 ? (dy * cosH - rdx * sinH) / Math.sqrt(d2) : 0;
+      if (d2 < coverD2 || (d2 === coverD2 && t.id < coverId)) {
+        coverD2 = d2;
+        coverId = t.id;
+        coverB = bearing;
+      }
+      if (eatsPlants && (d2 < preyD2 || (d2 === preyD2 && t.id < preyId))) {
+        preyD2 = d2;
+        preyId = t.id;
+        preyB = bearing;
+      }
+    }
+
+    // corals: coral slot + local toxicity
+    const corals = this.corals;
+    for (let i = 0; i < corals.length; i++) {
+      const t = corals[i];
+      const dx = t.x - f.x;
+      const dy = t.y - f.y;
+      const d2 = dx * dx + dy * dy;
+      if (t.toxicity > localTox && d2 <= range2) localTox = t.toxicity;
+      if (d2 > range2) continue;
+      const dot = dx * cosH + dy * sinH;
+      if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
+      if (d2 < coralD2 || (d2 === coralD2 && t.id < coralId)) {
+        coralD2 = d2;
+        coralId = t.id;
+        coralB = d2 > 0 ? (dy * cosH - dx * sinH) / Math.sqrt(d2) : 0;
+      }
+    }
+
+    inp[0] = preyD2 === Infinity ? 0 : 1 - Math.sqrt(preyD2) / range;
+    inp[1] = predD2 === Infinity ? 0 : 1 - Math.sqrt(predD2) / range;
+    inp[2] = coverD2 === Infinity ? 0 : 1 - Math.sqrt(coverD2) / range;
+    inp[3] = coralD2 === Infinity ? 0 : 1 - Math.sqrt(coralD2) / range;
+    inp[4] = mateD2 === Infinity ? 0 : 1 - Math.sqrt(mateD2) / range;
+    inp[5] = preyB;
+    inp[6] = predB;
+    inp[7] = coverB;
+    inp[8] = coralB;
+    inp[9] = mateB;
+    inp[10] = f.energy / f.maxEnergy;
+    inp[11] = f.age / f.lifespan;
+    inp[12] = Math.min(1, ambientAt(this.ambient, f.x, f.y) / 2);
+    inp[13] = localTox;
+    inp[14] = Math.min(1, neighbors / NEIGHBOR_DENSITY_NORM);
+    inp[15] = f.hiding ? 1 : 0;
+    // kin similarity: closeness-weighted appearance similarity of the 5
+    // nearest fish in vision range, 0 when no fish is nearby
+    let simSum = 0;
+    let simW = 0;
+    for (let i = 0; i < this.simCount; i++) {
+      const w = 1 - Math.sqrt(this.simD2[i]) / range;
+      simSum += this.simVal[i] * w;
+      simW += w;
+    }
+    inp[16] = simW > 0 ? simSum / simW : 0;
+
+    f.brain.think(inp, f.out);
+    f.lastActivationTick = this.tick;
+  }
+
+  /** Insert `e` into the top-5 kin scratch (nearest first) if it qualifies. */
+  private trackKin(f: Fish, e: Fish, d2: number): void {
+    const d2s = this.simD2;
+    const vals = this.simVal;
+    const n = this.simCount;
+    if (n === 5 && d2 >= d2s[4]) return;
+    const sim = 1 - appearanceDistance(f.genome.appearance, e.genome.appearance);
+    let pos = n < 5 ? n : 4;
+    while (pos > 0 && d2s[pos - 1] > d2) {
+      d2s[pos] = d2s[pos - 1];
+      vals[pos] = vals[pos - 1];
+      pos--;
+    }
+    d2s[pos] = d2;
+    vals[pos] = sim;
+    if (n < 5) this.simCount = n + 1;
+  }
+
+  private thinkPlant(p: Plant): void {
+    const inp = this.plantInputs;
+    let crowding = 0;
+    let ambientTox = p.toxicity;
+    const plants = this.plants;
+    const r2 = PLANT_SENSE_R * PLANT_SENSE_R;
+    for (let i = 0; i < plants.length; i++) {
+      const t = plants[i];
+      if (t === p) continue;
+      const dx = t.x - p.x;
+      const dy = t.y - p.y;
+      if (dx * dx + dy * dy > r2) continue;
+      crowding++;
+      if (t.toxicity > ambientTox) ambientTox = t.toxicity;
+    }
+    inp[0] = lightAt(p.y - p.height, this.config);
+    inp[1] = p.energy / p.maxEnergy;
+    inp[2] = p.height / p.maxHeight;
+    inp[3] = Math.min(1, crowding / CROWDING_NORM);
+    inp[4] = ambientTox;
+    p.brain.think(inp, p.out);
+  }
+
+  private thinkCoral(c: Coral): void {
+    const inp = this.coralInputs;
+    let crowding = 0;
+    let nearbyFish = 0;
+    const corals = this.corals;
+    const r2 = CORAL_SENSE_R * CORAL_SENSE_R;
+    for (let i = 0; i < corals.length; i++) {
+      const t = corals[i];
+      if (t === c) continue;
+      const dx = t.x - c.x;
+      const dy = t.y - c.y;
+      if (dx * dx + dy * dy <= r2) crowding++;
+    }
+    const fish = this.fish;
+    for (let i = 0; i < fish.length; i++) {
+      const dx = fish[i].x - c.x;
+      const dy = fish[i].y - c.y;
+      if (dx * dx + dy * dy <= r2) nearbyFish++;
+    }
+    inp[0] = ambientAt(this.ambient, c.x, c.y);
+    inp[1] = c.energy / c.maxEnergy;
+    inp[2] = c.size / 30;
+    inp[3] = Math.min(1, crowding / CROWDING_NORM);
+    inp[4] = Math.min(1, nearbyFish / CROWDING_NORM);
+    c.brain.think(inp, c.out);
+  }
+
+  /** seekHide: unhidden fish steer toward the highest-cover plant or coral by up to 2 rad/s. */
+  private applySeekHide(f: Fish, dt: number): void {
+    if (f.out[OUT_FISH_SEEK] <= 0.5 || f.hiding) return;
+    const plants = this.plants;
+    const corals = this.corals;
+    let bestContrib = 0;
+    let bestId = 0;
+    let bx = 0;
+    let by = 0;
+    for (let i = 0; i < plants.length; i++) {
+      const p = plants[i];
+      const dx = p.x - f.x;
+      const dy = p.y - p.height - f.y;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      const contrib = (p.height / 30) * Math.max(0, 1 - d / p.foliageRadius);
+      if (contrib > bestContrib || (contrib === bestContrib && contrib > 0 && p.id < bestId)) {
+        bestContrib = contrib;
+        bestId = p.id;
+        bx = p.x;
+        by = p.y - p.height;
+      }
+    }
+    for (let i = 0; i < corals.length; i++) {
+      const c = corals[i];
+      const dx = c.x - f.x;
+      const dy = c.y - f.y;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      const contrib = (c.size / 12) * Math.max(0, 1 - d / (c.size * 2));
+      if (contrib > bestContrib || (contrib === bestContrib && contrib > 0 && c.id < bestId)) {
+        bestContrib = contrib;
+        bestId = c.id;
+        bx = c.x;
+        by = c.y;
+      }
+    }
+    if (bestContrib <= 0) return;
+    const desired = Math.atan2(by - f.y, bx - f.x) - f.heading;
+    f.heading = wrapAngle(f.heading + clamp(desired, -0.8 * dt, 0.8 * dt));
+  }
+}

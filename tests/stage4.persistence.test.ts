@@ -1,0 +1,386 @@
+/**
+ * Stage 4 persistence tests: pure serializeWorld / deserializeWorld round trip
+ * (no DOM) plus the failure modes of the pure function and the loadWorld
+ * DOM wrapper (localStorage is stubbed, Node environment).
+ *
+ * Pinning style: exact observed values (stats objects, hashes, JSON strings)
+ * rather than re-deriving them from the code under test.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WORLD_H, WORLD_W } from '../src/core/config';
+import { World } from '../src/sim/world';
+import type { Coral, Fish, Plant } from '../src/core/types';
+import type { Genome } from '../src/sim/genome';
+import { deserializeWorld, loadWorld, serializeWorld, SAVE_VERSION } from '../src/ui/persistence';
+
+const SEED = 777;
+
+/** Deterministic mixed world: 8 fish, 5 plants, 4 corals, 6 worms, 1 dragonfly, 1 vent. */
+function buildWorld(): World {
+  const w = new World(SEED);
+  for (let i = 0; i < 8; i++) w.spawnFish(w.rng.float(40, WORLD_W - 40), w.rng.float(40, WORLD_H - 40));
+  for (let i = 0; i < 5; i++) w.spawnPlant(w.rng.float(20, WORLD_W - 20), WORLD_H);
+  for (let i = 0; i < 4; i++) w.spawnCoral(w.rng.float(20, WORLD_W - 20), WORLD_H);
+  for (let i = 0; i < 6; i++) w.spawnWorm();
+  w.spawnDragonfly();
+  w.addVent(WORLD_W * 0.5);
+  return w;
+}
+
+function nonzeroCells(world: World): number {
+  let n = 0;
+  for (let i = 0; i < world.ambient.values.length; i++) {
+    if (world.ambient.values[i] > 0) n++;
+  }
+  return n;
+}
+
+function creatureGenomeJson(g: Genome): string {
+  return JSON.stringify({
+    nodes: g.nodes,
+    connections: g.connections,
+    traits: g.traits,
+    appearance: g.appearance,
+  });
+}
+
+describe('stage4: serializeWorld / deserializeWorld round trip', () => {
+  it('restores tick, stats, stateHash, vents and ambient cell occupancy after 300 ticks', { timeout: 60_000 }, () => {
+    const a = buildWorld();
+    for (let i = 0; i < 300; i++) a.step();
+
+    const json = serializeWorld(a);
+    const b = deserializeWorld(json);
+
+    expect(b.tick).toBe(a.tick);
+    expect(b.tick).toBe(300);
+    expect(b.stats()).toEqual(a.stats());
+    expect(b.stateHash()).toBe(a.stateHash());
+
+    // vents survive with identical fields
+    expect(b.vents).toHaveLength(a.vents.length);
+    expect(b.vents).toEqual(a.vents);
+
+    // ambient grid: same occupancy count and identical values (bit-exact float32 round trip)
+    expect(nonzeroCells(b)).toBe(nonzeroCells(a));
+    expect(nonzeroCells(b)).toBeGreaterThan(0); // food decay must have fed the grid
+    expect(b.ambient.cols).toBe(a.ambient.cols);
+    expect(b.ambient.rows).toBe(a.ambient.rows);
+    expect(b.ambient.cell).toBe(a.ambient.cell);
+    expect(b.ambient.values).toEqual(a.ambient.values);
+
+    // ground grid round trips bit-exactly too (round 3)
+    expect(b.ground.cols).toBe(a.ground.cols);
+    expect(b.ground.cell).toBe(a.ground.cell);
+    expect(b.ground.values).toEqual(a.ground.values);
+    const nonzeroGround = (world: World): number =>
+      world.ground.values.reduce((n, v) => n + (v > 0 ? 1 : 0), 0);
+    expect(nonzeroGround(b)).toBe(nonzeroGround(a));
+
+    // entity arrays restored with identical ids and order
+    expect(b.fish.map((f) => f.id)).toEqual(a.fish.map((f) => f.id));
+    expect(b.plants.map((p) => p.id)).toEqual(a.plants.map((p) => p.id));
+    expect(b.corals.map((c) => c.id)).toEqual(a.corals.map((c) => c.id));
+    expect(b.foods.map((f) => f.id)).toEqual(a.foods.map((f) => f.id));
+    expect(b.corpses.map((c) => c.id)).toEqual(a.corpses.map((c) => c.id));
+  });
+
+  it('continues the rng stream bit-identically: 200 more ticks keep the same stateHash', { timeout: 60_000 }, () => {
+    const a = buildWorld();
+    for (let i = 0; i < 300; i++) a.step();
+    const b = deserializeWorld(serializeWorld(a));
+
+    for (let i = 0; i < 200; i++) a.step();
+    for (let i = 0; i < 200; i++) b.step();
+
+    expect(b.tick).toBe(a.tick);
+    expect(b.stateHash()).toBe(a.stateHash());
+    expect(b.stats()).toEqual(a.stats());
+  });
+
+  it('round-trips every creature genome: nodes, connections, traits, appearance', () => {
+    const a = buildWorld();
+    for (let i = 0; i < 300; i++) a.step();
+    const b = deserializeWorld(serializeWorld(a));
+
+    const byId = new Map<number, Fish | Plant | Coral>();
+    for (const e of [...a.fish, ...a.plants, ...a.corals]) byId.set(e.id, e);
+    expect(byId.size).toBeGreaterThan(0);
+
+    for (const r of [...b.fish, ...b.plants, ...b.corals]) {
+      const original = byId.get(r.id);
+      expect(original, `entity ${r.id} missing from source world`).toBeDefined();
+      // speciesId is deliberately re-clustered on load (documented); the four
+      // structural gene blocks must be identical JSON (including biteForce).
+      expect(creatureGenomeJson(r.genome)).toBe(creatureGenomeJson(original!.genome));
+    }
+  });
+
+  it('round-trips fish wounds/lastBiterId/lastBiteTick, excreta and the out vector', () => {
+    const a = buildWorld();
+    for (let i = 0; i < 10; i++) a.step();
+    const f = a.fish[0];
+    f.wounds = 3.25;
+    f.lastBiterId = 42;
+    f.lastBiteTick = 7;
+    f.excreta = 0.5;
+    f.out = Float32Array.from([0.1, -0.2, 0.3, -0.4, 0.5]);
+
+    const b = deserializeWorld(serializeWorld(a));
+    const g = b.fish.find((x) => x.id === f.id)!;
+    expect(g.wounds).toBe(3.25);
+    expect(g.lastBiterId).toBe(42);
+    expect(g.lastBiteTick).toBe(7);
+    expect(g.excreta).toBeCloseTo(0.5, 12);
+    // float32 values, compared against their float32-rounded expectations
+    expect([...g.out]).toEqual([...Float32Array.from([0.1, -0.2, 0.3, -0.4, 0.5])]);
+    // the out vector is load-bearing between think ticks: 20 more ticks keep
+    // the restored world's fish positions in lockstep with the original
+    for (let i = 0; i < 20; i++) { a.step(); b.step(); }
+    expect(b.fish.find((x) => x.id === f.id)!.x).toBeCloseTo(f.x, 9);
+  });
+
+  it('round-trips plant and coral out vectors bit-exactly', () => {
+    const a = buildWorld();
+    for (let i = 0; i < 10; i++) a.step();
+    a.plants[0].out = Float32Array.from([0.25, -0.5, 1]);
+    a.corals[0].out = Float32Array.from([-1, 0.75, 0.125]);
+    const b = deserializeWorld(serializeWorld(a));
+    expect([...b.plants.find((p) => p.id === a.plants[0].id)!.out])
+      .toEqual([...Float32Array.from([0.25, -0.5, 1])]);
+    expect([...b.corals.find((c) => c.id === a.corals[0].id)!.out])
+      .toEqual([...Float32Array.from([-1, 0.75, 0.125])]);
+  });
+});
+
+describe('stage4: persistence failure modes', () => {
+  it('deserializeWorld throws a controlled error on corrupt JSON', () => {
+    expect(() => deserializeWorld('{not valid json')).toThrow();
+    expect(() => deserializeWorld('')).toThrow();
+  });
+
+  it('deserializeWorld throws on an unsupported save version', () => {
+    const doc = JSON.stringify({ version: SAVE_VERSION + 1, seed: 1, tick: 1, rngState: 1 });
+    expect(() => deserializeWorld(doc)).toThrow(/unsupported save version/);
+  });
+
+  it(`saves carry SAVE_VERSION ${SAVE_VERSION} and v1/v2 saves are rejected with a clear message`, () => {
+    const a = buildWorld();
+    for (let i = 0; i < 5; i++) a.step();
+    expect(JSON.parse(serializeWorld(a)).version).toBe(SAVE_VERSION);
+    expect(SAVE_VERSION).toBe(3);
+    for (const old of [1, 2]) {
+      const doc = JSON.stringify({ version: old, seed: 1, tick: 1, rngState: 1 });
+      expect(() => deserializeWorld(doc), `version ${old}`)
+        .toThrow(new RegExp('unsupported save version ' + old));
+    }
+  });
+
+  it('deserializeWorld throws when scalar fields are missing', () => {
+    expect(() => deserializeWorld(JSON.stringify({ version: SAVE_VERSION }))).toThrow(/missing scalar/);
+  });
+
+  it('loadWorld returns null (no unhandled exception) when localStorage holds corrupt JSON', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => '{corrupt',
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    });
+    expect(loadWorld()).toBeNull();
+  });
+
+  it('loadWorld returns null when localStorage.getItem throws', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => {
+        throw new Error('storage unavailable');
+      },
+    });
+    expect(loadWorld()).toBeNull();
+  });
+
+  it('loadWorld returns null when there is no save', () => {
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    expect(loadWorld()).toBeNull();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('stage4: field-level corruption rejection (syntactically valid JSON)', () => {
+  /** Build a valid save, then surgically corrupt one spot via raw JSON text. */
+  function corrupt(transform: (doc: any) => unknown): string {
+    const a = buildWorld();
+    for (let i = 0; i < 10; i++) a.step();
+    const doc = JSON.parse(serializeWorld(a));
+    return JSON.stringify(transform(doc));
+  }
+
+  it('rejects a non-finite (Infinity) fish energy', () => {
+    // raw-JSON surgery embeds the literal 1e999 (parses to Infinity) inside
+    // fish[0] — valid JSON text, invalid energy
+    const a = buildWorld();
+    for (let i = 0; i < 10; i++) a.step();
+    const json = serializeWorld(a);
+    const fishIdx = json.indexOf('"fish":[');
+    const energyIdx = json.indexOf('"energy":', fishIdx);
+    const commaIdx = json.indexOf(',', energyIdx);
+    const corrupted = json.slice(0, energyIdx) + '"energy":1e999' + json.slice(commaIdx);
+    expect(() => deserializeWorld(corrupted)).toThrow(/save corrupt: fish\[0\]\.energy/);
+  });
+
+  it('rejects a NaN energy encoded as a string-typed number field', () => {
+    const json = corrupt((d) => {
+      d.fish[0].mass = 'not-a-number';
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/save corrupt: fish\[0\]\.mass/);
+  });
+
+  it('rejects a dangling genome connection endpoint', () => {
+    const json = corrupt((d) => {
+      d.fish[0].genome.connections.push({ innovation: 4242, from: 777, to: 17, weight: 1, enabled: true });
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/references missing node id 777/);
+  });
+
+  it('rejects a duplicate node id inside a genome', () => {
+    const json = corrupt((d) => {
+      const g = d.fish[0].genome;
+      g.nodes.push({ ...g.nodes[0] });
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/duplicate node id/);
+  });
+
+  it('rejects a non-numeric trait value in a genome', () => {
+    // in-range genes are clamped, but a non-number trait is rejected outright
+    const json = corrupt((d) => {
+      d.fish[0].genome.traits.size = '-0.5'; // string type -> rejected
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/save corrupt: fish\[0\]\.genome\.traits\.size/);
+  });
+
+  it('rejects entity counts above the saved config caps', () => {
+    const json = corrupt((d) => {
+      d.config.maxFoods = 2;
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/foods exceeds maxFoods 2/);
+  });
+
+  it('rejects a corrupt innovation tracker (negative next)', () => {
+    const json = corrupt((d) => {
+      d.innovation.next = -1;
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/save corrupt: innovation\.next/);
+  });
+
+  it('rejects a negative fish wounds value (round-3 field)', () => {
+    const json = corrupt((d) => {
+      d.fish[0].wounds = -1;
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/save corrupt: fish\[0\]\.wounds/);
+  });
+
+  it('rejects a non-integer fish lastBiteTick (round-3 field)', () => {
+    const json = corrupt((d) => {
+      d.fish[0].lastBiteTick = 1.5;
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/save corrupt: fish\[0\]\.lastBiteTick/);
+  });
+
+  it('rejects a fish out vector of the wrong length', () => {
+    const json = corrupt((d) => {
+      d.fish[0].out = [0, 0, 0];
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/fish\[0\]\.out has length 3, expected 5/);
+  });
+
+  it('rejects a non-finite value inside a fish out vector', () => {
+    const json = corrupt((d) => {
+      d.fish[0].out = [0, 0, '1e999', 0, 0];
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/save corrupt: fish\[0\]\.out\[2\]/);
+  });
+
+  it('rejects a ground grid whose values length contradicts its column count', () => {
+    const json = corrupt((d) => {
+      d.ground.values = d.ground.values.slice(1);
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/ground\.values has length/);
+  });
+
+  it('rejects a ground grid inconsistent with groundCell', () => {
+    const json = corrupt((d) => {
+      d.ground.cell = 16;
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/ground\.cols .* inconsistent with ground\.cell/);
+  });
+
+  it('rejects a negative ground grid value', () => {
+    const json = corrupt((d) => {
+      d.ground.values[3] = -0.5;
+      return d;
+    });
+    expect(() => deserializeWorld(json)).toThrow(/save corrupt: ground\.values\[3\]/);
+  });
+});
+
+describe('stage4: nextId continuation across save/load', () => {
+  it('a fresh spawn after load reuses the serialized nextId, keeping ids unique', () => {
+    const a = buildWorld();
+    for (let i = 0; i < 100; i++) a.step();
+    const doc = JSON.parse(serializeWorld(a));
+    const savedNextId = doc.nextId;
+    expect(savedNextId).toBeGreaterThan(0);
+
+    const b = deserializeWorld(JSON.stringify(doc));
+    const allIds = [...b.fish, ...b.plants, ...b.corals, ...b.foods, ...b.vents, ...b.corpses]
+      .map((e) => e.id);
+    expect(Math.max(...allIds)).toBeLessThan(savedNextId);
+
+    b.spawnFish(320, 180);
+    const fresh = Math.max(...b.fish.map((f) => f.id));
+    expect(fresh).toBe(savedNextId);
+    // no duplicate ids anywhere after the spawn
+    const ids = [...b.fish, ...b.plants, ...b.corals, ...b.foods, ...b.vents, ...b.corpses]
+      .map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('an old save without nextId falls back to max-id + 1', () => {
+    const a = buildWorld();
+    for (let i = 0; i < 10; i++) a.step();
+    const doc = JSON.parse(serializeWorld(a));
+    delete doc.nextId;
+    const b = deserializeWorld(JSON.stringify(doc));
+    const allIds = [...b.fish, ...b.plants, ...b.corals, ...b.foods, ...b.vents, ...b.corpses]
+      .map((e) => e.id);
+    b.spawnWorm();
+    expect(Math.max(...b.foods.map((f) => f.id))).toBe(Math.max(...allIds) + 1);
+  });
+});
+
+describe('stage4: old saves default the missing diet gene to 0.5', () => {
+  it('a pre-diet fish genome loads with traits.diet = 0.5', () => {
+    const a = buildWorld();
+    a.spawnFish(320, 180);
+    const doc = JSON.parse(serializeWorld(a));
+    const fish = doc.fish[doc.fish.length - 1];
+    delete fish.genome.traits.diet;
+    const b = deserializeWorld(JSON.stringify(doc));
+    const loaded = b.fish.find((f) => f.id === fish.id)!;
+    expect(loaded.genome.traits.diet).toBe(0.5);
+  });
+});

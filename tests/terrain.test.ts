@@ -1,0 +1,231 @@
+/**
+ * Terrain contract (big-world round): the sea floor is a pure deterministic
+ * function of the world seed — groundY(t, x) stays inside [584, 696] (center
+ * 640 = 81% of the doubled 720 px height, same relative dune band), is
+ * continuous in x (small deltas between adjacent samples), and needs no
+ * persisted state. All grounded entities spawn/rest relative to it:
+ * plants/corals/vents at groundY(x), worms at groundY(x) - 2, corpses sinking
+ * to groundY(x) - 1 (where they land and split 50/50 into the grids), and the
+ * fish bottom bound at groundY(x) - size/2 - 1.
+ */
+import { describe, expect, it } from 'vitest';
+import { WORLD_H, WORLD_W } from '../src/core/config';
+import { World } from '../src/sim/world';
+import { groundY, makeTerrain } from '../src/sim/terrain';
+import { makeFish } from '../src/sim/entities/fish';
+import { makeRng } from '../src/core/rng';
+import { randomGenome } from '../src/sim/genome';
+import type { Genome } from '../src/sim/genome';
+import { DT, DEFAULT_CONFIG } from '../src/core/config';
+import { basalCost, groundAdd, groundAt } from '../src/sim/energy';
+import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
+import type { Corpse, Fish, Plant, Coral } from '../src/core/types';
+
+const SEEDS = [1, 11, 42, 777, 12345, 2024, 424242];
+
+/** A fish genome with no connections and zero biases: a static, non-feeding fish. */
+function staticFishGenome(): Genome {
+  const nodes = [];
+  for (let i = 1; i <= 17; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 18; i <= 22; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  return { type: 'fish', nodes, connections: [], traits: {
+    size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0,
+    diet: 0, biteForce: 0,
+  }, appearance: {
+    hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
+    patternKind: 0, patternHue: 0, eyeSize: 0, plantLeaf: 0, bushiness: 0, coralShape: 0,
+    surface: 0,
+  }, speciesId: 0 };
+}
+
+describe('terrain: groundY is a deterministic pure function of the seed', () => {
+  it('same seed -> identical heights everywhere; independent of call order', () => {
+    for (const seed of SEEDS) {
+      const a = makeTerrain(seed);
+      const b = makeTerrain(seed);
+      for (let x = -640; x <= 1280; x += 7) {
+        expect(groundY(a, x), `seed ${seed} x ${x}`).toBe(groundY(b, x));
+      }
+      // re-reading a sample after scanning elsewhere stays identical
+      expect(groundY(a, 320)).toBe(groundY(b, 320));
+    }
+  });
+
+  it('different seeds produce different floors', () => {
+    let diverged = 0;
+    for (const seed of SEEDS) {
+      const a = makeTerrain(seed);
+      const b = makeTerrain(seed + 1);
+      for (let x = 0; x < WORLD_W; x++) {
+        if (groundY(a, x) !== groundY(b, x)) { diverged++; break; }
+      }
+    }
+    expect(diverged).toBe(SEEDS.length);
+  });
+
+  it('stays inside [584, 696] for many seeds across and beyond the world', () => {
+    for (const seed of SEEDS) {
+      const t = makeTerrain(seed);
+      for (let x = -200; x <= WORLD_W + 200; x += 0.5) {
+        const y = groundY(t, x);
+        expect(y, `seed ${seed} x ${x}`).toBeGreaterThanOrEqual(584);
+        expect(y, `seed ${seed} x ${x}`).toBeLessThanOrEqual(696);
+      }
+    }
+  });
+
+  it('is continuous: adjacent 1 px samples differ by well under the full range', () => {
+    for (const seed of SEEDS) {
+      const t = makeTerrain(seed);
+      let prev = groundY(t, 0);
+      for (let x = 0.5; x <= WORLD_W; x += 0.5) {
+        const y = groundY(t, x);
+        // a discontinuous floor could jump the whole 112 px band; the doubled
+        // wavelengths keep the doubled amplitudes in check: observed max step
+        // across seeds is ~6.4 px (sines + interpolated noise)
+        expect(Math.abs(y - prev), `seed ${seed} step at x=${x}`).toBeLessThan(7);
+        prev = y;
+      }
+    }
+  });
+});
+
+describe('terrain: grounded spawns and resting heights in the World', () => {
+  const w = new World(12345, {
+    wormInterval: 1_000_000_000,
+    dragonflyInterval: 1_000_000_000,
+    maxFish: 1, // keep the fish floor out of these spawn/height assertions
+  });
+
+  it('plants, corals and vents root exactly at groundY(x)', () => {
+    const xs = [40, 160, 320, 500, 620];
+    const plants: Plant[] = [];
+    const corals: Coral[] = [];
+    for (const x of xs) {
+      plants.push(w.spawnPlant(x, WORLD_H));
+      corals.push(w.spawnCoral(x, WORLD_H));
+    }
+    const vent = w.addVent(300);
+    for (let i = 0; i < xs.length; i++) {
+      expect(plants[i].y, `plant at x=${xs[i]}`).toBe(w.groundY(xs[i]));
+      expect(corals[i].y, `coral at x=${xs[i]}`).toBe(w.groundY(xs[i]));
+    }
+    expect(vent.y).toBe(w.groundY(300));
+  });
+
+  it('worms spawn 2 px above the floor and stay there', () => {
+    const fd = w.spawnWorm(480);
+    expect(fd.y).toBe(w.groundY(480) - 2);
+    w.step();
+    const still = w.foods.find((f) => f.id === fd.id)!;
+    expect(still.y).toBe(w.groundY(still.x) - 2);
+  });
+
+  it('corpses sink to groundY(x) - 1 and split 50/50 water/ground on landing', () => {
+    const w2 = new World(4242, {
+      wormInterval: 1_000_000_000,
+      dragonflyInterval: 1_000_000_000,
+      maxFish: 0, // no floor fish: only the corpse may touch the grids
+      // big-world round: the corpse now sinks ~660 ticks (doubled depth), so
+      // the tick-600 plant/coral maintenance would spawn flora whose basal
+      // metabolism pollutes the grid sums mid-sink — disable it
+      maxPlants: 0,
+      maxCorals: 0,
+    });
+    for (const v of [...w2.vents]) w2.removeVent(v.id); // both default vents out
+    // a static genome (no connections, zero biases): no thrust, so the fish's
+    // only energy loss before death is its own basal cost (step 5)
+    const fishGenome = staticFishGenome();
+    const f = w2.spawnFish(400, 200, fishGenome);
+    f.age = f.lifespan + 1; // die this tick with energy left: a non-predated corpse
+    f.energy = 20;
+    w2.step();
+    expect(w2.corpses.length).toBeGreaterThan(0);
+    const corpse: Corpse = w2.corpses[w2.corpses.length - 1];
+    // the fish paid its own basal cost (step 5) before the death sweep (step 14)
+    const stored = 20 - basalCost(f.mass, DT, DEFAULT_CONFIG);
+    expect(corpse.energy).toBeCloseTo(stored, 9);
+    // it sinks at 40 px/s toward groundY(x) - 1
+    expect(corpse.y).toBeLessThanOrEqual(w2.groundY(corpse.x) - 1 + 1e-9);
+    // the corpse holds its energy while sinking (nothing emits in this world:
+    // no plants/corals/foods, the vent is removed), so the split source is
+    // exactly the stored value
+    let ambientSumBefore = 0;
+    let groundSumBefore = 0;
+    // big-world round: the drop from mid-water (~200) to the seabed (~640) is
+    // ~440 px, ~660 ticks at 40 px/s — 600 ticks no longer suffice
+    for (let t = 0; t < 1500 && w2.corpses.length > 0; t++) {
+      ambientSumBefore = w2.ambient.values.reduce((s, v) => s + v, 0);
+      groundSumBefore = w2.ground.values.reduce((s, v) => s + v, 0);
+      w2.step();
+    }
+    // on landing the corpse is removed and its stored energy splits 50/50
+    expect(w2.corpses.length).toBe(0);
+    // the water half is added in step 9 and the whole grid decays x0.9995 in
+    // step 10; the ground half is multiplied by the groundDecay retention
+    // (0.9998) in step 10; diffusion conserves both grid sums away from the
+    // world edges (sums of a few float32 cells: precision absorbs f32 noise)
+    const half = corpse.energy / 2;
+    expect(w2.ambient.values.reduce((s, v) => s + v, 0))
+      .toBeCloseTo((ambientSumBefore + half) * DEFAULT_CONFIG.ambientDecay, 5);
+    expect(w2.ground.values.reduce((s, v) => s + v, 0))
+      .toBeCloseTo(groundSumBefore + half * DEFAULT_CONFIG.groundDecay, 5);
+  });
+
+  it('the ground grid covers the world in groundCell px columns', () => {
+    expect(w.ground.cell).toBe(8);
+    expect(w.ground.cols).toBe(Math.ceil(WORLD_W / 8));
+    expect(w.ground.values.length).toBe(w.ground.cols);
+    for (const v of w.ground.values) expect(v).toBeGreaterThanOrEqual(0);
+  });
+
+  it('ground nutrient energy sits in the column at x and feeds nothing else', () => {
+    // seeded ground energy stays in its column until diffusion spreads it in step()
+    const w2 = new World(77, {
+      wormInterval: 1_000_000_000,
+      dragonflyInterval: 1_000_000_000,
+      maxFish: 0,
+    });
+    for (const v of [...w2.vents]) w2.removeVent(v.id);
+    groundAdd(w2.ground, 200, 6);
+    expect(groundAt(w2.ground, 200)).toBeCloseTo(6, 12);
+    expect(groundAt(w2.ground, 204)).toBeCloseTo(6, 12); // same column
+    expect(groundAt(w2.ground, 192)).toBe(0);            // neighboring column untouched
+    w2.step();
+    // after one step the energy spread to neighbors and decayed slightly
+    expect(groundAt(w2.ground, 200)).toBeGreaterThan(0);
+    expect(groundAt(w2.ground, 200)).toBeLessThan(6);
+    expect(groundAt(w2.ground, 192)).toBeGreaterThan(0);
+    expect(groundAt(w2.ground, 192)).toBeLessThan(groundAt(w2.ground, 200));
+  });
+
+  it('the fish bottom bound rests on the terrain (groundY - size/2 - 1)', () => {
+    const g = randomGenome('fish', makeRng(9), w.innovation);
+    const size = 6 + g.traits.size * 14 + g.traits.biteForce * 4;
+    const f: Fish = makeFish(w.fish.length + 5000, 550, WORLD_H, g, makeRng(3));
+    f.vy = 50; // slam downward
+    w.fish.push(f);
+    for (let t = 0; t < 60; t++) w.step();
+    const bound = w.groundY(f.x) - size / 2 - 1;
+    expect(f.y).toBeLessThanOrEqual(bound + 1e-9);
+    expect(f.y).toBeGreaterThanOrEqual(bound - 2); // resting on, not teleported far above
+  });
+});
+
+describe('terrain: persistence derives the floor from the seed alone', () => {
+  it('a save round trip keeps groundY identical and stores no terrain field', { timeout: 60_000 }, () => {
+    const w = new World(4242);
+    w.spawnFish(320, 180);
+    w.spawnPlant(100, WORLD_H);
+    for (let i = 0; i < 50; i++) w.step();
+
+    const json = serializeWorld(w);
+    expect(JSON.parse(json)).not.toHaveProperty('terrain');
+
+    const b = deserializeWorld(json);
+    for (let x = 0; x <= WORLD_W; x += 13) {
+      expect(b.groundY(x), `x ${x}`).toBe(w.groundY(x));
+      expect(b.groundY(x)).toBe(groundY(makeTerrain(4242), x));
+    }
+  });
+});

@@ -1,0 +1,370 @@
+import { describe, expect, it } from 'vitest';
+import { DT, DEFAULT_CONFIG, WORLD_H, WORLD_W } from '../src/core/config';
+import { World } from '../src/sim/world';
+import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
+import { ambientAdd, ambientAt, basalCost } from '../src/sim/energy';
+
+const ZERO_TRAITS: TraitGenes = {
+  size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
+  biteForce: 0,
+};
+const ZERO_APPEARANCE: AppearanceGenes = {
+  hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
+  patternKind: 0, patternHue: 0, eyeSize: 0, plantLeaf: 0, bushiness: 0, coralShape: 0, surface: 0,
+};
+
+type Conn = [from: number, to: number, weight: number];
+
+/** Fish genome: inputs 1..17, outputs 18..22 (thrust, turn, bite, reproduce, seekHide). */
+function fishGenome(traits: Partial<TraitGenes>, conns: Conn[] = []): Genome {
+  const nodes = [];
+  for (let i = 1; i <= 17; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 18; i <= 22; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  return {
+    type: 'fish',
+    nodes,
+    connections: conns.map(([from, to, weight], i) => ({ innovation: i, from, to, weight, enabled: true })),
+    traits: { ...ZERO_TRAITS, ...traits },
+    appearance: { ...ZERO_APPEARANCE },
+    speciesId: 0,
+  };
+}
+
+/** Plant genome: inputs 1..5, outputs 6..8 (grow, reproduce, toxin). */
+function plantGenome(traits: Partial<TraitGenes>, appearance: Partial<AppearanceGenes>, conns: Conn[] = []): Genome {
+  const nodes = [];
+  for (let i = 1; i <= 5; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 6; i <= 8; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  return {
+    type: 'plant',
+    nodes,
+    connections: conns.map(([from, to, weight], i) => ({ innovation: i, from, to, weight, enabled: true })),
+    traits: { ...ZERO_TRAITS, ...traits },
+    appearance: { ...ZERO_APPEARANCE, ...appearance },
+    speciesId: 0,
+  };
+}
+
+/** Coral genome: inputs 1..5, outputs 6..8 (grow, spawnLarvae, stingPulse). */
+function coralGenome(traits: Partial<TraitGenes>, conns: Conn[] = []): Genome {
+  const nodes = [];
+  for (let i = 1; i <= 5; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 6; i <= 8; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  return {
+    type: 'coral',
+    nodes,
+    connections: conns.map(([from, to, weight], i) => ({ innovation: i, from, to, weight, enabled: true })),
+    traits: { ...ZERO_TRAITS, ...traits },
+    appearance: { ...ZERO_APPEARANCE },
+    speciesId: 0,
+  };
+}
+
+const FAST_CONFIG = {
+  maxFish: 24, maxPlants: 16, maxCorals: 10, maxFoods: 30, maxCorpses: 20,
+  ambientCell: 32,
+};
+
+function checkFinite(v: number, label: string): void {
+  expect(Number.isFinite(v), label).toBe(true);
+}
+
+describe('stage1 world: 10,000-tick integrity run', () => {
+  it('keeps every entity finite, in bounds, energized, and under caps', { timeout: 120_000 }, () => {
+    const w = new World(42, FAST_CONFIG);
+    for (let i = 0; i < 8; i++) w.spawnFish(40 + i * 70, 60 + (i % 3) * 90);
+    for (let i = 0; i < 6; i++) w.spawnPlant(30 + i * 110, WORLD_H);
+    for (let i = 0; i < 4; i++) w.spawnCoral(80 + i * 150, WORLD_H - 6);
+    w.addVent(200);
+    const checkpoints = [1000, 3000, 6000, 10_000];
+    for (let t = 1; t <= 10_000; t++) {
+      w.step();
+      if (checkpoints.includes(t)) {
+        for (const f of w.fish) {
+          checkFinite(f.x, 'fish x'); checkFinite(f.y, 'fish y');
+          checkFinite(f.vx, 'fish vx'); checkFinite(f.vy, 'fish vy');
+          checkFinite(f.heading, 'fish heading'); checkFinite(f.energy, 'fish energy');
+          checkFinite(f.age, 'fish age');
+          expect(f.x).toBeGreaterThanOrEqual(0);
+          expect(f.x).toBeLessThanOrEqual(WORLD_W);
+          expect(f.y).toBeGreaterThanOrEqual(0);
+          expect(f.y).toBeLessThanOrEqual(WORLD_H);
+          expect(f.energy).toBeGreaterThanOrEqual(0);
+          expect(f.energy).toBeLessThanOrEqual(f.maxEnergy + 1e-9);
+        }
+        for (const p of w.plants) {
+          checkFinite(p.x, 'plant x'); checkFinite(p.y, 'plant y');
+          checkFinite(p.height, 'plant height'); checkFinite(p.energy, 'plant energy');
+          expect(p.x).toBeGreaterThanOrEqual(0);
+          expect(p.x).toBeLessThanOrEqual(WORLD_W);
+          expect(p.y).toBeGreaterThanOrEqual(0);
+          expect(p.y).toBeLessThanOrEqual(WORLD_H);
+          expect(p.height).toBeGreaterThanOrEqual(0);
+          expect(p.height).toBeLessThanOrEqual(p.maxHeight);
+          expect(p.energy).toBeGreaterThanOrEqual(0);
+        }
+        for (const c of w.corals) {
+          checkFinite(c.x, 'coral x'); checkFinite(c.y, 'coral y');
+          checkFinite(c.size, 'coral size'); checkFinite(c.energy, 'coral energy');
+          expect(c.x).toBeGreaterThanOrEqual(0);
+          expect(c.x).toBeLessThanOrEqual(WORLD_W);
+          expect(c.y).toBeGreaterThanOrEqual(0);
+          expect(c.y).toBeLessThanOrEqual(WORLD_H);
+          expect(c.size).toBeGreaterThanOrEqual(6);
+          expect(c.size).toBeLessThanOrEqual(30);
+          expect(c.energy).toBeGreaterThanOrEqual(0);
+          expect(c.energy).toBeLessThanOrEqual(c.maxEnergy + 1e-9);
+        }
+        for (const fd of w.foods) {
+          checkFinite(fd.x, 'food x'); checkFinite(fd.y, 'food y');
+          checkFinite(fd.energy, 'food energy');
+          expect(fd.x).toBeGreaterThanOrEqual(0);
+          expect(fd.x).toBeLessThanOrEqual(WORLD_W);
+          expect(fd.y).toBeGreaterThanOrEqual(0);
+          expect(fd.y).toBeLessThanOrEqual(WORLD_H);
+        }
+        for (const v of w.ambient.values) {
+          checkFinite(v, 'ambient value');
+          expect(v).toBeGreaterThanOrEqual(0);
+        }
+        expect(w.fish.length).toBeLessThanOrEqual(FAST_CONFIG.maxFish);
+        expect(w.plants.length).toBeLessThanOrEqual(FAST_CONFIG.maxPlants);
+        expect(w.corals.length).toBeLessThanOrEqual(FAST_CONFIG.maxCorals);
+        expect(w.foods.length).toBeLessThanOrEqual(FAST_CONFIG.maxFoods);
+        expect(w.corpses.length).toBeLessThanOrEqual(FAST_CONFIG.maxCorpses);
+      }
+    }
+    expect(w.tick).toBe(10_000);
+    // background spawns happened (dragonfly interval 240 ticks)
+    expect(w.foods.length + w.corpses.length).toBeGreaterThan(0);
+  });
+});
+
+describe('stage1 world: determinism', () => {
+  const DET_CONFIG = { ...FAST_CONFIG, maxFish: 12, maxPlants: 8, maxCorals: 6 };
+
+  function seededWorld(seed: number): World {
+    const w = new World(seed, DET_CONFIG);
+    for (let i = 0; i < 4; i++) w.spawnFish(60 + i * 120, 80 + (i % 2) * 120);
+    for (let i = 0; i < 3; i++) w.spawnPlant(50 + i * 180, WORLD_H);
+    w.spawnCoral(320, WORLD_H - 6);
+    w.addVent(320);
+    return w;
+  }
+
+  it('two same-seed worlds stepped in lockstep have identical stateHash at checkpoints', { timeout: 90_000 }, () => {
+    const a = seededWorld(4242);
+    const b = seededWorld(4242);
+    for (const cp of [100, 1000, 5000]) {
+      while (a.tick < cp) {
+        a.step();
+        b.step();
+      }
+      expect(a.tick).toBe(cp);
+      expect(b.tick).toBe(cp);
+      expect(a.stateHash()).toBe(b.stateHash());
+    }
+  });
+
+  it('a different seed diverges', { timeout: 90_000 }, () => {
+    const a = seededWorld(4242);
+    const b = seededWorld(999);
+    while (a.tick < 100) {
+      a.step();
+      b.step();
+    }
+    expect(a.stateHash()).not.toBe(b.stateHash());
+  });
+});
+
+describe('stage1 world: stats', () => {
+  it('counts match array lengths, births/deaths non-negative, energy sums', { timeout: 30_000 }, () => {
+    const w = new World(7, FAST_CONFIG);
+    for (let i = 0; i < 3; i++) w.spawnFish(100 + i * 50, 100);
+    w.spawnPlant(300, WORLD_H);
+    w.spawnCoral(500, WORLD_H - 6);
+    for (let t = 0; t < 300; t++) w.step();
+    const s = w.stats();
+    expect(s.tick).toBe(300);
+    expect(s.fish).toBe(w.fish.length);
+    expect(s.plants).toBe(w.plants.length);
+    expect(s.corals).toBe(w.corals.length);
+    expect(s.foods).toBe(w.foods.length);
+    expect(s.corpses).toBe(w.corpses.length);
+    expect(s.births).toBeGreaterThanOrEqual(5); // at least the initial spawns
+    expect(s.deaths).toBeGreaterThanOrEqual(0);
+    let sum = 0;
+    for (const f of w.fish) sum += f.energy;
+    expect(s.totalFishEnergy).toBeCloseTo(sum, 9);
+  });
+});
+
+describe('stage1 world: hiding (aggregate cover)', () => {
+  // Plants root on the terrain: spawnPlant ignores the y argument and plants
+  // at groundY(x). Dense plant: bushiness 1 -> maxHeight 90, height starts
+  // 0.4*90 = 36, foliage center (320, groundY(320) - 36), foliageRadius 13.
+  // Cover at distance 0 = height/30 = 1.2. Threshold = 0.6 + fish.size/10,
+  // so the smallest fish (size 6 -> 1.2) is exactly covered by one dense plant.
+  it('a small fish inside one dense plant is hidden (cover 1.2 >= 0.6 + 6/10)', () => {
+    const w = new World(11, { maxFish: 1 }); // keep the fish floor out of the cover assertions
+    w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 }));
+    const small = w.spawnFish(320, w.groundY(320) - 36, fishGenome({ size: 0 })); // size 6, threshold 1.2
+    // hiding is computed in the staggered perception pass (id % 2 === tick
+    // parity); the two default vents take ids 1 and 2, so this fish (id 3)
+    // first gets its hiding value on the second step.
+    w.step();
+    w.step();
+    expect(small.hiding).toBe(true);
+  });
+
+  it('a large fish is not hidden by that single plant (cover 1.2 < 2.04)', () => {
+    const w = new World(11, { maxFish: 1 });
+    w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 }));
+    const large = w.spawnFish(320, w.groundY(320) - 36, fishGenome({ size: 0.6 })); // size 14.4, threshold 2.04
+    w.step();
+    w.step(); // second step: id-3 fish gets its staggered hiding computation
+    expect(large.hiding).toBe(false);
+  });
+
+  it('a nearby large coral pushes the large fish over the threshold', () => {
+    const w = new World(11, { maxFish: 1 });
+    w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 }));
+    // coral size 30 (6 + 1*24), ~6 px away: cover ~30/12 * (1 - 6/60) = 2.25;
+    // plant cover 1.2 -> total ~3.45 >= 0.6 + 14.4/10 = 2.04
+    w.spawnCoral(326, WORLD_H - 36, coralGenome({ size: 1 }));
+    const large = w.spawnFish(320, w.groundY(320) - 36, fishGenome({ size: 0.6 }));
+    w.step();
+    w.step(); // second step: id-3 fish gets its staggered hiding computation
+    expect(large.hiding).toBe(true);
+  });
+
+  it('a small fish away from any foliage is not hidden', () => {
+    const w = new World(11, { maxFish: 1 });
+    const small = w.spawnFish(100, 100, fishGenome({ size: 0 }));
+    w.step();
+    w.step(); // second step: id-3 fish gets its staggered hiding computation
+    expect(small.hiding).toBe(false);
+  });
+});
+
+describe('stage1 world: reproduction plumbing', () => {
+  /** Static parity dummy: takes id 3 so the fish spawned after it (id 4, even)
+   * thinks on step 1 (the two default vents consume ids 1 and 2). */
+  function spawnParityDummy(w: World): void {
+    w.spawnFish(20, 20, fishGenome({}));
+  }
+
+  it('child is provisioned 0.4 * child.maxEnergy; parent pays provision + cRepro * mass', () => {
+    // maxFish 3 = intended post-birth count (dummy + parent + child): the fish
+    // floor must not fill the world with maintenance fish around the pair
+    const w = new World(13, { maxFish: 3 });
+    spawnParityDummy(w);
+    // input 11 = energyFrac, output 21 = reproduce
+    const parent = w.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0 }, [[11, 21, 10]]));
+    parent.energy = 0.9 * parent.maxEnergy;
+    const energyBefore = parent.energy;
+    w.step();
+    expect(w.fish.length).toBe(3);
+    // the dummy was spawned at full energy; identify the newborn by its
+    // provision (it is the only fish holding exactly 0.4 * its maxEnergy)
+    const newborn = w.fish.find(
+      (f) => f !== parent && f !== w.fish[0] && Math.abs(f.energy - 0.4 * f.maxEnergy) < 1e-9,
+    )!;
+    expect(newborn.id).not.toBe(parent.id);
+    // child genome: every connection references an existing node id
+    const nodeIds = new Set(newborn.genome.nodes.map((n) => n.id));
+    expect(newborn.genome.connections.length).toBeGreaterThan(0);
+    for (const c of newborn.genome.connections) {
+      expect(nodeIds.has(c.from)).toBe(true);
+      expect(nodeIds.has(c.to)).toBe(true);
+    }
+    // child provision = 0.4 * child.maxEnergy, taken from the child's own genome
+    const provision = 0.4 * newborn.maxEnergy;
+    expect(newborn.energy).toBeCloseTo(provision, 9);
+    // parent ledger: basal metabolism first, then provision + cRepro * parent mass
+    const expectedParent = energyBefore
+      - basalCost(parent.mass, DT, DEFAULT_CONFIG)
+      - provision
+      - DEFAULT_CONFIG.cRepro * parent.mass;
+    expect(parent.energy).toBeCloseTo(expectedParent, 6);
+    expect(parent.cooldown).toBe(600);
+  });
+
+  it('repro gene maps to a 0.25..0.6 threshold of maxEnergy (contract)', () => {
+    // big-world round: traits.repro = 0.5 -> threshold 0.25 + 0.5*0.35 = 0.425
+    // of maxEnergy (was 0.4 + 0.5*0.5 = 0.65). maxFish = intended count per
+    // world so the fish floor stays out of the way.
+    const below = new World(13, { maxFish: 2 }); // dummy + parent
+    spawnParityDummy(below);
+    const fLow = below.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0.5 }, [[11, 21, 10]]));
+    fLow.energy = 0.42 * fLow.maxEnergy; // below the mapped threshold (0.425)
+    below.step();
+    expect(below.fish.length).toBe(2); // no child yet
+
+    const above = new World(13, { maxFish: 3 }); // dummy + parent + child
+    spawnParityDummy(above);
+    const fHigh = above.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0.5 }, [[11, 21, 10]]));
+    fHigh.energy = 0.8 * fHigh.maxEnergy; // above threshold and above the afford gate
+    above.step();
+    expect(above.fish.length).toBe(3); // child spawned
+  });
+});
+
+describe('stage1 world: death', () => {
+  it('a fish with zero energy is removed and leaves a corpse', () => {
+    // maxFish 0: a no-floor world, so the death is not masked by floor spawns
+    const w = new World(17, { maxFish: 0 });
+    const f = w.spawnFish(320, 180, fishGenome({}));
+    f.energy = 0;
+    w.step();
+    expect(w.fish.length).toBe(0);
+    expect(w.corpses.length).toBe(1);
+    expect(w.stats().deaths).toBe(1);
+  });
+
+  it('a fish past its lifespan is removed and leaves a corpse', { timeout: 30_000 }, () => {
+    const w = new World(17, { maxFish: 0 }); // no floor: the corpse stays observable
+    const f = w.spawnFish(320, 180, fishGenome({ lifespan: 0 })); // 60 s lifespan
+    f.age = f.lifespan + 1;
+    f.energy = f.maxEnergy;
+    w.step();
+    expect(w.fish.length).toBe(0);
+    expect(w.corpses.length).toBe(1);
+  });
+});
+
+describe('stage1 world: ambient grid', () => {
+  it('ambientAdd raises exactly the sampled cell, the pulse decays away, then maintenance feeding refills the grid', { timeout: 30_000 }, () => {
+    // disable background food spawns: their decay would re-inject ambient energy
+    const w = new World(19, { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 });
+    expect(ambientAt(w.ambient, 100, 100)).toBe(0);
+    expect(ambientAt(w.ambient, 116, 100)).toBe(0); // neighboring cell
+    ambientAdd(w.ambient, 100, 100, 5);
+    expect(ambientAt(w.ambient, 100, 100)).toBe(5);
+    expect(ambientAt(w.ambient, 116, 100)).toBe(0); // diffusion only happens during step()
+    const checkpoints = [500, 1000, 2000];
+    const seen: number[] = [];
+    for (let t = 1; t <= 2000; t++) {
+      w.step();
+      if (checkpoints.includes(t)) seen.push(ambientAt(w.ambient, 100, 100));
+    }
+    expect(seen.length).toBe(3);
+    // the per-tick fish floor keeps this world at MIN_FISH 60 from tick 1 on,
+    // so the pulse decays while fish/plant feeding and corpse dissolution churn
+    // the sampled cell (no fishless phase, no monotonic decay). Re-measured
+    // exact float32 pins on seed 19 (big-world round: 1280x720, two vents, 60
+    // floor fish; food spawns disabled, pulse included in the run; re-measured
+    // after the rng Box-Muller fix and again after the vent/death-water
+    // alignment changed the feeding churn). The doubled world dilutes the
+    // pulse across 4x the cells, so the absolute values are far smaller than
+    // the round-3 pins — they are pinned exactly, not loosely:
+    expect(seen[0]).toBe(8.658309980091872e-7);
+    expect(seen[1]).toBe(6.677857919412666e-12);
+    expect(seen[2]).toBe(7.864418664105952e-22);
+    expect(seen[2]).toBeGreaterThan(0);
+    for (const v of w.ambient.values) {
+      expect(Number.isFinite(v)).toBe(true);
+      expect(v).toBeGreaterThanOrEqual(0);
+    }
+  });
+});
