@@ -40,7 +40,9 @@ Production build: `npm run build` then `npm run preview`.
   green is visible.
 - **Limits panel** (under the top-left stats): population caps for fish, plants, corals, foods,
   corpses and the continuous fish minimum. Inputs are drafts — edit freely, then press
-  `apply new limits`; nothing changes until you apply.
+  `apply new limits`; nothing changes until you apply. An **elite generation** master switch plus
+  per-type `fish` / `plant` / `coral` switches choose whether random spawns come from the elite
+  archive or from fresh random genomes.
 - **Hide UI**: the `hide UI (H)` button (or the `H` key) hides every panel; a small `show UI` corner
   button restores it. The simulation keeps running.
 - **Brain popout**: click the inspector's brain graph to open a large 900×520 live view with labeled
@@ -81,11 +83,11 @@ Production build: `npm run build` then `npm run preview`.
   (≈2× the previous maximum), while neighbors shade each other and growth pays back over time.
 - **Seeds (fish-assisted plant dispersal)**: plants have a fourth brain output, `dropSeed`. A seed
   costs the plant energy; it floats away from the foliage with a small drift. Half its energy is
-  food — fish eat seeds passively on contact (no bite) — and the other half is the new plant's
-  starting energy. A fish that swallows a seed carries it; on its next excretion the seed is
-  planted at the excrement location. Fish also sense the nearest seed (`seedDx`, `seedDy`). Seeds
-  that never meet a fish decay, so seed dispersal is a fish-dependent strategy; spore reproduction
-  still works in a fishless world.
+  food — herbivore/omnivore fish eat seeds passively on contact (no bite; carnivores ignore them) —
+  and the other half is the new plant's starting energy. A fish that swallows a seed carries it;
+  on its next excretion the seed is planted at the excrement location. Fish also sense the nearest
+  seed (`seedDx`, `seedDy`). Seeds that never meet a fish decay, so seed dispersal is a
+  fish-dependent strategy; spore reproduction still works in a fishless world.
 - **Elite archives (open-ended evolution)**: a diverse hall of fame holds up to 20 genomes per fish
   diet (herbivore/omnivore/carnivore) and 20 each of plants and corals, prepopulated with 10
   candidates each. Fish spawns are children of two elites from the same diet bin (crossover, fitter
@@ -103,7 +105,8 @@ Production build: `npm run build` then `npm run preview`.
   tall plants shade lower ones). Two water-stream vents exist by default, each seated in a floor
   valley and at least 25 % of the tank width apart, enriching the water plume (with a little ground
   diffusion). Worms are rare bottom spawns that crawl along the terrain; dragonflies are plentiful
-  high-value meals (cap 10, ~4 s spawn interval) that hover and bounce within the top visual band.
+  high-value meals (200 energy, cap 10, ~4 s spawn interval) that hover and bounce within the top
+  visual band.
   Manual worm/dragonfly spawns appear at the cursor and fall/rise into their habitat.
 - **Hiding**: aggregate cover — nearby plants and corals contribute cover based on size/proximity;
   a fish hides when summed local cover exceeds `0.6 + size/20`, so several organisms together can
@@ -111,8 +114,13 @@ Production build: `npm run build` then `npm run preview`.
   vision and bites.
 - **Brains**: NEAT with innovation numbers, add-node/add-connection mutation, crossover by
   innovation matching, and compatibility-based species clustering for diversity tracking.
-  Per-type I/O: fish 23→5 (five vision slots with bearing + internal state + kin similarity + edge
-  proximity + plant/coral offsets + depth), plants 5→3, corals 5→3. Bootstrap genomes give innate foraging/fleeing priors (fish get a forward-thrust
+  Per-type I/O: fish 25→7 (five vision slots with bearing + internal state + kin similarity + edge
+  proximity + plant/coral offsets + depth + seed offsets; outputs thrust/turn/bite/reproduce/
+  seekHide/`seekDragonfly`/`seekPrey`), plants 5→4 (`dropSeed`), corals 5→3. `seekDragonfly`
+  gives surface feeding a real action: the fish steers and surges at the nearest dragonfly and, while
+  that output is active, swallows it directly without spending a bite; otherwise dragonflies must be
+  bitten. `seekPrey` chases the nearest smaller fish, but wounds/kills still require a bite.
+  Dragonflies are worth 200 energy. Bootstrap genomes give innate foraging/fleeing priors (fish get a forward-thrust
   bias, food-closeness → thrust/bite and bearing → turn, predator avoidance, reproduction), and
   successful bites are net-positive so feeding pays; ecological selection and mutation do the rest.
   The fish population floor is 30, and population caps are 200 fish / 80 plants / 60 corals.
@@ -145,7 +153,7 @@ tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
 
 ```bash
 npm run typecheck
-npm test           # 334 tests: determinism, two-grid nutrients, predation/health/kinship, elites/seeds, fish behavior/food motion/floor, NEAT/diet/terrain, persistence, sprites, perf, soaks
+npm test           # 345 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, fish behavior/food motion/floor, NEAT/diet/terrain, persistence, sprites, perf, soaks
 npm run build
 ```
 

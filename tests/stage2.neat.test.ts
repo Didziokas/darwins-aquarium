@@ -122,10 +122,10 @@ describe('stage2 neat: disabled connections are ignored', () => {
 
 describe('stage2 brain: real IO shapes via createBrain', () => {
   it('a hand-built fish genome (input -> hidden -> thrust output) matches the exact chain value', () => {
-    // fish: inputs 1..25, outputs 26..30 (thrust, turn, bite, reproduce, seekHide).
+    // fish: inputs 1..25, outputs 26..32 (thrust, turn, bite, reproduce, seekHide, seekDragonfly, seekPrey).
     const g = makeGenome('fish', {
       inputs: 25,
-      outputs: 5,
+      outputs: 7,
       hidden: [1000],
       biases: { 1000: 0.3, 26: -0.2 },
       conns: [
@@ -136,7 +136,7 @@ describe('stage2 brain: real IO shapes via createBrain', () => {
     const brain = createBrain(g);
     const inputs = new Float32Array(25);
     inputs[0] = 0.5;
-    const out = new Float32Array(5);
+    const out = new Float32Array(7);
     brain.think(inputs, out);
     const expected = Math.tanh(1.5 * Math.tanh(2 * 0.5 + 0.3) - 0.2);
     expect(out[0]).toBeCloseTo(expected, 6);
@@ -203,9 +203,9 @@ describe('stage2 brain: real IO shapes via createBrain', () => {
     expect([...brain.activationArray].every((v) => Number.isFinite(v))).toBe(true);
   });
 
-  it('all three IO shapes (25/5, 5/4, 5/3) work end to end', () => {
+  it('all three IO shapes (25/7, 5/4, 5/3) work end to end', () => {
     expect(IO.fish.inputs).toBe(25);
-    expect(IO.fish.outputs).toBe(5);
+    expect(IO.fish.outputs).toBe(7);
     expect(IO.plant.inputs).toBe(5);
     expect(IO.plant.outputs).toBe(4);
     expect(IO.coral.inputs).toBe(5);

@@ -42,13 +42,18 @@ const MEDIAN_GATE_MS = 4.5;
 const P95_GATE_MS = 20;
 
 function buildWorld(fishCount: number = FISH): World {
-  const w = new World(SEED, { basal: 0, plantBasal: 0, moveCostK: 0 });
+  // maxCorals capped at the fixture count: since the coral regime round,
+  // corals with energy >= 0.5*max spawn larvae REGARDLESS of the pinned
+  // larvae output, so an uncapped fixture grew 30 -> 59 corals mid-window.
+  // The cap keeps the fixture at the intended 30 (cap-safe reproduction
+  // blocks the spawn attempts cheaply) without touching the timing gates.
+  const w = new World(SEED, { basal: 0, plantBasal: 0, moveCostK: 0, maxCorals: CORALS });
   for (let i = 0; i < fishCount; i++) {
     const g = randomGenome('fish', w.rng, w.innovation);
     // pin the bite (28) and reproduce (29) outputs low so the population is
     // stable across the window: no bite costs, no kills, no birth/cap churn —
     // perception, brains and movement stay fully random and active
-    // (output ids follow IO.fish: 25 inputs -> outputs 26..30)
+    // (output ids follow IO.fish: 25 inputs -> outputs 26..32)
     for (const n of g.nodes) {
       if (n.type === 'output' && (n.id === 28 || n.id === 29)) n.bias = -10;
     }

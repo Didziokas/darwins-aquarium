@@ -29,7 +29,7 @@ export function makeDragonfly(id: number, x: number, y: number, rng: Rng): Food 
     x, y,
     vx: (rng.next() < 0.5 ? -1 : 1) * rng.float(10, 15),
     vy: (rng.next() < 0.5 ? -1 : 1) * rng.float(1, 2),
-    energy: 100,
+    energy: 200,
     age: 0,
     ttl: 1800,
   };

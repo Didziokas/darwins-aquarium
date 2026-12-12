@@ -171,6 +171,40 @@ label {
   width: 100%;
 }
 
+/* Elite-generation switches: a master checkbox over three compact type boxes. */
+.elite-toggles {
+  margin-top: 6px;
+}
+
+.elite-master {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0 0 2px;
+}
+
+.elite-types {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  column-gap: 4px;
+}
+
+.elite-types label {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: 2px 0;
+}
+
+.elite-toggles input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.elite-types.disabled {
+  opacity: 0.45;
+}
+
 /* Floating restore control, appended to <body> so hiding #ui cannot hide it. */
 .ui-restore {
   position: fixed;

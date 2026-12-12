@@ -16,9 +16,9 @@ const ZERO_APPEARANCE: AppearanceGenes = {
 };
 
 describe('stage1 genome: IO contract', () => {
-  it('fish declares exactly 25 inputs / 5 outputs with the contract names', () => {
+  it('fish declares exactly 25 inputs / 7 outputs with the contract names', () => {
     expect(IO.fish.inputs).toBe(25);
-    expect(IO.fish.outputs).toBe(5);
+    expect(IO.fish.outputs).toBe(7);
     expect(IO.fish.inputNames).toEqual([
       'visFood', 'visPredator', 'visCover', 'visCoral', 'visMate',
       'bearFood', 'bearPredator', 'bearCover', 'bearCoral', 'bearMate',
@@ -27,7 +27,7 @@ describe('stage1 genome: IO contract', () => {
       'plantDx', 'plantDy', 'coralDx', 'coralDy', 'depth',
       'seedDx', 'seedDy',
     ]);
-    expect(IO.fish.outputNames).toEqual(['thrust', 'turn', 'bite', 'reproduce', 'seekHide']);
+    expect(IO.fish.outputNames).toEqual(['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey']);
   });
 
   it('plant declares exactly 5 inputs / 4 outputs with the contract names', () => {
@@ -46,14 +46,14 @@ describe('stage1 genome: IO contract', () => {
 });
 
 describe('stage1 genome: randomGenome', () => {
-  it('fish: node ids are inputs 1..25 and outputs 26..30, no hidden nodes', () => {
+  it('fish: node ids are inputs 1..25 and outputs 26..32, no hidden nodes', () => {
     const g = randomGenome('fish', makeRng(3), makeInnovationTracker());
     expect(g.type).toBe('fish');
     expect(g.speciesId).toBe(0);
     const inputs = g.nodes.filter((n) => n.type === 'input');
     const outputs = g.nodes.filter((n) => n.type === 'output');
     expect(inputs.map((n) => n.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
-    expect(outputs.map((n) => n.id)).toEqual([26, 27, 28, 29, 30]);
+    expect(outputs.map((n) => n.id)).toEqual([26, 27, 28, 29, 30, 31, 32]);
     expect(g.nodes.some((n) => n.type === 'hidden')).toBe(false);
   });
 
@@ -65,7 +65,7 @@ describe('stage1 genome: randomGenome', () => {
         expect(c.from).toBeGreaterThanOrEqual(1);
         expect(c.from).toBeLessThanOrEqual(25);
         expect(c.to).toBeGreaterThanOrEqual(26);
-        expect(c.to).toBeLessThanOrEqual(30);
+        expect(c.to).toBeLessThanOrEqual(32);
         expect(c.enabled).toBe(true);
         expect(Math.abs(c.weight)).toBeLessThanOrEqual(4);
         keys.add(c.from + '->' + c.to);
@@ -133,12 +133,12 @@ describe('stage1 genome: innovationFor', () => {
     const t = makeInnovationTracker();
     const ids: number[] = [];
     for (let from = 1; from <= 5; from++) {
-      for (let to = 26; to <= 30; to++) ids.push(innovationFor(t, from, to));
+      for (let to = 26; to <= 32; to++) ids.push(innovationFor(t, from, to));
     }
-    expect(new Set(ids).size).toBe(25);
+    expect(new Set(ids).size).toBe(35);
     expect(innovationFor(t, 1, 26)).toBe(ids[0]);
-    expect(innovationFor(t, 5, 30)).toBe(ids[24]);
-    expect(t.next).toBe(25);
+    expect(innovationFor(t, 5, 32)).toBe(ids[34]);
+    expect(t.next).toBe(35);
   });
 });
 

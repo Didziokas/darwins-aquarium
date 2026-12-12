@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { WORLD_H, WORLD_W } from '../src/core/config';
 import { World } from '../src/sim/world';
+import { bootstrapGenome } from '../src/sim/genetics';
+import { makeRng } from '../src/core/rng';
+import { makeInnovationTracker } from '../src/sim/genome';
 import type { CreatureKind } from '../src/core/types';
 import type { Genome } from '../src/sim/genome';
 
@@ -48,12 +51,25 @@ describe('stage2 bootstrap genomes', () => {
   });
 
   it('a majority of bootstrap fish genomes carry the visFood/energyFrac behaviour priors', () => {
-    const w = new World(103);
+    // NOTE: bootstrapGenome directly, NOT world.spawnFish() — genome-less
+    // spawns are elite-archive recombinants since the evolution round (the
+    // archives are prepopulated), so world-spawned genomes only carry priors
+    // through their elite ancestry. The bootstrap prior contract lives here.
     const N = 60;
-    const fish = [];
-    for (let i = 0; i < N; i++) fish.push(w.spawnFish(60 + i * 8, 80).genome);
-    // priors: visFood(1)->thrust(26), visFood(1)->bite(28), energyFrac(11)->reproduce(29)
-    const withPriors = fish.filter((g) => hasEdge(g, 1, 26) && hasEdge(g, 1, 28) && hasEdge(g, 11, 29));
+    const rng = makeRng(103);
+    const tracker = makeInnovationTracker();
+    const fish: Genome[] = [];
+    for (let i = 0; i < N; i++) fish.push(bootstrapGenome('fish', rng, tracker));
+    // priors (12 in FISH_PRIORS since the seekPrey round): the original
+    // visFood(1)->thrust(26), visFood(1)->bite(28), energyFrac(11)->reproduce(29)
+    // plus the seed steer seedDx(24)->thrust(26) and the surface-feed
+    // visFood(1)->seekDragonfly(31) and the hunt visFood(1)->seekPrey(32).
+    // Every prior-carrying genome (~70%, the
+    // complement of BOOTSTRAP_RANDOM_SHARE 0.3) carries the full set, so the
+    // AND over six edges splits at the prior share.
+    const withPriors = fish.filter((g) =>
+      hasEdge(g, 1, 26) && hasEdge(g, 1, 28) && hasEdge(g, 11, 29)
+      && hasEdge(g, 24, 26) && hasEdge(g, 1, 31) && hasEdge(g, 1, 32));
     expect(withPriors.length).toBeGreaterThan(N / 2);
   });
 
@@ -67,7 +83,7 @@ describe('stage2 bootstrap genomes', () => {
 
 describe('stage2 bootstrap soak: 10,000 ticks, default config', () => {
   it(
-    '40 fish / 15 plants / 8 corals stay finite, reproduce and hold >= 3 species, >= 5 fish, >= 6 plants',
+    '40 fish / 15 plants / 8 corals stay finite, reproduce and hold >= 3 species, >= 5 fish, >= 6 plants, flora floors, fish peak <= 83',
     { timeout: 240_000 },
     () => {
       const w = new World(12345);
@@ -79,17 +95,28 @@ describe('stage2 bootstrap soak: 10,000 ticks, default config', () => {
 
       const checkpoints = [2500, 5000, 7500, 9600];
       let plantsAtLastMaintenance = 0;
+      let maxFish = 0;
       for (let t = 1; t <= 10_000; t++) {
         w.step();
+        if (w.fish.length > maxFish) maxFish = w.fish.length;
         if (checkpoints.includes(t)) {
           for (const e of [...w.fish, ...w.plants, ...w.corals, ...w.foods, ...w.corpses]) {
             expect(Number.isFinite(e.x), `x of entity ${e.id} @tick ${t}`).toBe(true);
             expect(Number.isFinite(e.y), `y of entity ${e.id} @tick ${t}`).toBe(true);
             expect(Number.isFinite(e.energy), `energy of entity ${e.id} @tick ${t}`).toBe(true);
           }
+          // flora floors at the checkpoints (round-8 re-measure, seed 12345:
+          // plants 26/28/26/22 and corals 12/14/18/19 at the four checkpoints
+          // under the final regime — the balance brief's floors 15/7 sit one
+          // comfortable margin below the measured minima)
+          expect(w.plants.length, `plants @tick ${t}`).toBeGreaterThanOrEqual(15);
+          expect(w.corals.length, `corals @tick ${t}`).toBeGreaterThanOrEqual(7);
           if (t === 9600) plantsAtLastMaintenance = w.plants.length;
         }
       }
+      // the fish population peaks well under the maxFish 200 cap (measured 73
+      // on seed 12345; the brief's ceiling 83 pins the boom scale)
+      expect(maxFish, 'fish population peak').toBeLessThanOrEqual(83);
 
       const s = w.stats();
       expect(s.tick).toBe(10_000);

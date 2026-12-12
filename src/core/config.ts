@@ -14,6 +14,14 @@ export interface WorldConfig {
   maxCorpses: number;
   /** Maximum number of drifting plant seeds in flight. */
   maxSeeds: number;
+  /** Master switch for elite-archive spawning (see the per-type toggles). */
+  eliteSpawning: boolean;
+  /** Genome-less fish spawns draw recombined archive elites when on. */
+  eliteFish: boolean;
+  /** Genome-less plant spawns draw recombined archive elites when on. */
+  elitePlants: boolean;
+  /** Genome-less coral spawns draw recombined archive elites when on. */
+  eliteCorals: boolean;
   /** Continuous minimum fish population (top-up floor, live-editable). */
   minFish: number;
   /** Ambient-energy grid cell size in px. */
@@ -122,6 +130,10 @@ export const DEFAULT_CONFIG: WorldConfig = {
   maxFoods: 120,
   maxCorpses: 60,
   maxSeeds: 80,
+  eliteSpawning: true,
+  eliteFish: true,
+  elitePlants: true,
+  eliteCorals: true,
   minFish: 30,
   ambientCell: 16,
   wormInterval: 1200,
@@ -134,16 +146,32 @@ export const DEFAULT_CONFIG: WorldConfig = {
   photo: 17,
   plantReproLo: 0.04,
   plantReproSpan: 0.1,
-  coralReproLo: 0.1,
-  coralReproSpan: 0.2,
+  // coral establishment pass: healthy residents equilibrate at 0.1-0.3 energy
+  // (intake ~= upkeep), right AT the old 0.1..0.3 repro window — the energy
+  // gate rejected them forever and larvae almost never spawned (8 spawns in
+  // 30k). The window moves down, mirroring the plantReproLo treatment.
+  coralReproLo: 0.05,
+  coralReproSpan: 0.1,
   coralCrowdRadius: 64,
-  coralCrowdLimit: 4,
-  coralWaterMin: 0.1,
-  coralGrowthWaterMin: 0.3,
-  coralLarvaEnergy: 4,
+  // raised from 4: with the looser repro window the reef boom-busts
+  // (cCV 0.24) because the crowd valve trips before spawning damps naturally
+  coralCrowdLimit: 6,
+  // establishment pass: the settlement gates floor-rode the fishless reef at
+  // MIN_CORALS (long-lived residents, larvae that never settle) — looser
+  // water/spacing gates let larvae establish into a real stand
+  coralWaterMin: 0.04,
+  // growth gate down too: a settled juvenile in a moderately-fed cell
+  // (0.15..0.3 ambient) must be allowed to grow — intake scales with size,
+  // so growth is how a juvenile escapes the starvation bottleneck
+  coralGrowthWaterMin: 0.15,
+  // provisioning pass: settled larvae start near-starved and die before their
+  // filter intake ramps up — a real provision bank lets juveniles grow through
+  // the bottleneck; the cooldown stays long (1800) because with the lowered
+  // repro window a fast valve boom-busts the water budget (cCV 0.24 at 900)
+  coralLarvaEnergy: 12,
   coralReproCooldown: 1800,
   plantSporeFraction: 0.5,
-  coralSpacing: 24,
+  coralSpacing: 14,
   light: 1,
   cBite: 0.4,
   cRepro: 0.25,
@@ -156,7 +184,11 @@ export const DEFAULT_CONFIG: WorldConfig = {
   excretionFrac: 0.5,
   excretaPerMass: 0.15,
   plantUptake: 0.1,
-  coralUptake: 6,
+  // coral establishment pass: the fishless reef was vent-input-limited at ~3
+  // residents running at 0.01-0.3 energy (starving out after ~100 s) — a
+  // stronger filter intake lifts the water-budget carrying capacity; plants
+  // are untouched (they photosynthesize from light and feed on the ground grid)
+  coralUptake: 14,
   plantShadeRadius: 64,
   plantShadeStrength: 0.57,
   plantMinShade: 0.15,

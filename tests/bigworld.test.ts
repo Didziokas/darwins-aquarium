@@ -16,7 +16,7 @@
  *   groundY - 2, then crawls; a manual dragonfly dropped low climbs at
  *   DRAGONFLY_CLIMB_SPEED into the [6, WORLD_H/4] band and hovers there; the
  *   no-argument (auto/maintenance) spawns keep their native placement.
- * - Food/repro: worm energy 8, dragonfly energy 100, a successful bite
+ * - Food/repro: worm energy 8, dragonfly energy 200, a successful bite
  *   transfers exactly 2x the attempt cost, and the fish repro threshold maps
  *   to (0.25 + 0.35*repro) * maxEnergy — repro 0 reproduces at 0.5*maxEnergy
  *   while repro 1 does not (threshold 0.6), repro 1 does at 0.7*maxEnergy.
@@ -224,7 +224,7 @@ describe('bigworld: cursor entry', () => {
   });
 
   it('a manual dragonfly dropped low climbs into the top band and hovers there', { timeout: 120_000 }, () => {
-    const w = new World(205, QUIET);
+    const w = new World(205, { ...QUIET, maxFish: 0 }); // fishless: prior-carrying floor fish now seek+swallow dragonflies mid-test
     const fly = w.spawnDragonfly(320, 400); // 400 is far below the band (<= 180)
     expect(fly.y).toBe(400);
     let entered = -1;
@@ -259,10 +259,10 @@ describe('bigworld: cursor entry', () => {
 });
 
 describe('bigworld: food energies and the doubled bite transfer', () => {
-  it('worms carry 8 energy and dragonflies 100', () => {
+  it('worms carry 8 energy and dragonflies 200', () => {
     const w = new World(207, { ...QUIET, maxFish: 0 });
     expect(w.spawnWorm(200).energy).toBe(8);
-    expect(w.spawnDragonfly(200).energy).toBe(100);
+    expect(w.spawnDragonfly(200).energy).toBe(200);
   });
 
   it('a successful plant bite transfers exactly 2x the attempt cost (net-positive)', () => {

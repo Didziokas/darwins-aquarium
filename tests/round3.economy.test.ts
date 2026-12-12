@@ -480,11 +480,11 @@ describe('round3 spawns: intervals, caps and bands', () => {
     expect(w.foods.filter((f) => f.foodKind === 'dragonfly')).toHaveLength(10);
   });
 
-  it('every dragonfly hovers in y in [6, WORLD_H/4] with energy 100; worms hug the ground', () => {
+  it('every dragonfly hovers in y in [6, WORLD_H/4] with energy 200; worms hug the ground', () => {
     const w = new World(703, ISOLATED);
     for (let i = 0; i < 8; i++) {
       const fd = w.spawnDragonfly();
-      expect(fd.energy).toBe(100);
+      expect(fd.energy).toBe(200);
       expect(fd.y).toBeGreaterThanOrEqual(6);
       expect(fd.y).toBeLessThanOrEqual(WORLD_H / 4);
     }

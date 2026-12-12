@@ -43,6 +43,15 @@ type LimitKey = (typeof LIMIT_FIELDS)[number]['key'];
 
 const LIMIT_MAX = 5000;
 
+/** Per-type elite-spawn toggles under the master switch. */
+const ELITE_FIELDS = [
+  { key: 'eliteFish', label: 'fish', id: 'elite-fish' },
+  { key: 'elitePlants', label: 'plant', id: 'elite-plants' },
+  { key: 'eliteCorals', label: 'coral', id: 'elite-corals' },
+] as const;
+
+type EliteKey = (typeof ELITE_FIELDS)[number]['key'];
+
 export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelCallbacks): PanelHandle {
   // ---- top-left: stats + seed ----
   const statsPanel = document.createElement('div');
@@ -73,6 +82,13 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
     + LIMIT_FIELDS.map((f) =>
       '<label for="' + f.id + '">' + f.label + '</label>'
       + '<input id="' + f.id + '" type="number" step="1" min="0" max="' + LIMIT_MAX + '" />').join('')
+    + '</div>'
+    + '<div class="elite-toggles">'
+    + '<label class="elite-master"><input id="elite-spawning" type="checkbox" checked /> generate from elite list</label>'
+    + '<div class="elite-types" id="elite-types">'
+    + ELITE_FIELDS.map((f) =>
+      '<label><input id="' + f.id + '" type="checkbox" checked /> ' + f.label + '</label>').join('')
+    + '</div>'
     + '</div>'
     + '<button id="apply-limits-btn" type="button">apply new limits</button>'
     + '<button id="hide-ui-btn" type="button">hide UI (H)</button>';
@@ -167,6 +183,34 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
     }
     syncLimitInputs();
   });
+
+  // ---- elite generation toggles (write through immediately) ----
+  const eliteMaster = $('elite-spawning') as HTMLInputElement;
+  const eliteTypes = $('elite-types');
+  const eliteInputs = new Map<EliteKey, HTMLInputElement>();
+  for (const field of ELITE_FIELDS) {
+    const input = $(field.id) as HTMLInputElement;
+    eliteInputs.set(field.key, input);
+    input.addEventListener('change', () => {
+      getWorld().config[field.key] = input.checked;
+    });
+  }
+
+  /** Per-type boxes stay visible but disabled while the master switch is off. */
+  function syncEliteDisabled(): void {
+    const on = eliteMaster.checked;
+    eliteTypes.classList.toggle('disabled', !on);
+    for (const field of ELITE_FIELDS) {
+      const input = eliteInputs.get(field.key);
+      if (input) input.disabled = !on;
+    }
+  }
+
+  eliteMaster.addEventListener('change', () => {
+    getWorld().config.eliteSpawning = eliteMaster.checked;
+    syncEliteDisabled();
+  });
+  syncEliteDisabled();
 
   // ---- hide-UI overlay toggle ----
   const restoreBtn = document.createElement('button');
@@ -288,6 +332,12 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
         if (!limitDirty.get(field.key)) input.value = String(world.config[field.key]);
         if (field.key === 'minFish') input.max = String(world.config.maxFish);
       }
+      if (document.activeElement !== eliteMaster) eliteMaster.checked = world.config.eliteSpawning;
+      for (const field of ELITE_FIELDS) {
+        const input = eliteInputs.get(field.key);
+        if (input && document.activeElement !== input) input.checked = world.config[field.key];
+      }
+      syncEliteDisabled();
     },
     setSpeed(speed: number): void {
       for (let i = 0; i < SPEEDS.length; i++) {

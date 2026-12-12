@@ -36,7 +36,7 @@ export function offspringGenome(
 // (visFood, visPredator, visCover, visCoral, visMate, bearFood, bearPredator,
 // bearCover, bearCoral, bearMate, energyFrac, ageFrac, ambientDensity,
 // localToxicity, neighborDensity, hiding, visSimilar, edgeProximity,
-// plantDx, plantDy, coralDx, coralDy, depth, seedDx, seedDy), outputs 26..30;
+// plantDx, plantDy, coralDx, coralDy, depth, seedDx, seedDy), outputs 26..32;
 // plant inputs 1..5, outputs 6..9; coral inputs 1..5, outputs 6..8 in IO order.
 
 interface PriorEdge { from: number; to: number; weight: number }
@@ -52,6 +52,12 @@ const FISH_PRIORS: PriorEdge[] = [
   { from: 16, to: 26, weight: -0.8 }, // hiding -> thrust
   { from: 13, to: 26, weight: 0.15 }, // ambientDensity -> thrust (tuned down: was 0.5, pure idle burn)
   { from: 24, to: 26, weight: 1.0 },  // seedDx -> thrust (seeds are food: steer toward them)
+  { from: 1, to: 31, weight: 1.0 },   // visFood -> seekDragonfly (surface feeding is
+  // reachable from the start but stays evolvable: the drive still needs food
+  // sightings and competes with the other outputs)
+  { from: 1, to: 32, weight: 1.0 },   // visFood -> seekPrey (predation chase is
+  // reachable from the start but stays evolvable: actual kills still need the
+  // bite output and compete with the other outputs)
 ];
 const PLANT_PRIORS: PriorEdge[] = [
   { from: 1, to: 6, weight: 2.0 },   // lightCrown -> grow (strong: floor light is

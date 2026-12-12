@@ -24,7 +24,7 @@ import { APPEARANCE_KEYS, IO, TRAIT_KEYS } from '../sim/genome';
 import { createBrain } from '../sim/brain/brain';
 import { World } from '../sim/world';
 
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 8;
 export const STORAGE_KEY = 'darwins-aquarium-save';
 export const AUTOSAVE_MS = 30_000;
 
@@ -32,6 +32,13 @@ const FOOD_KINDS = ['worm', 'dragonfly', 'larva'] as const;
 const SEED_KINDS = ['seed'] as const;
 const GENOME_TYPES = ['fish', 'plant', 'coral'] as const;
 const NODE_TYPES = ['input', 'hidden', 'output'] as const;
+const BOOLEAN_CONFIG_KEYS = ['eliteSpawning', 'eliteFish', 'elitePlants', 'eliteCorals'] as const;
+
+type BooleanConfigKey = (typeof BOOLEAN_CONFIG_KEYS)[number];
+
+function isBooleanConfigKey(key: string): key is BooleanConfigKey {
+  return (BOOLEAN_CONFIG_KEYS as readonly string[]).includes(key);
+}
 
 // ---- validation helpers ----------------------------------------------------
 
@@ -246,6 +253,7 @@ function validateConfig(raw: unknown): WorldConfig {
   const out = {} as WorldConfig;
   for (const [key, value] of Object.entries(o)) {
     if (key === 'seed') out.seed = intNum(value, 'config.seed');
+    else if (isBooleanConfigKey(key)) out[key] = boolVal(value, 'config.' + key);
     else out[key as keyof WorldConfig] = finiteNum(value, 'config.' + String(key)) as never;
   }
   if (out.light !== undefined) out.light = gene01(out.light, 'config.light');

@@ -359,13 +359,14 @@ describe('stage1 world: ambient grid', () => {
     // exact float32 pins on seed 19 (big-world round: 1280x720, two vents,
     // MIN_FISH floor fish; food spawns disabled, pulse included in the run;
     // re-measured after the rng Box-Muller fix, after the vent/death-water
-    // alignment, after the round-5 halving of MIN_FISH to 30, and after the
-    // round-7 balance pass (lean 25% seed decay)). The doubled world dilutes
+    // alignment, after the round-5 halving of MIN_FISH to 30, after the
+    // round-7 balance pass (lean 25% seed decay), and after the round-8
+    // seekPrey/coral-regime round). The doubled world dilutes
     // pulse across 4x the cells, so the absolute values are far smaller than
     // the round-3 pins — they are pinned exactly, not loosely:
     expect(seen[0]).toBe(8.658309980091872e-7);
     expect(seen[1]).toBe(6.677857919412666e-12);
-    expect(seen[2]).toBe(7.863900666481148e-22);
+    expect(seen[2]).toBe(7.863981445837842e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);
