@@ -32,24 +32,26 @@ export function offspringGenome(
 // ---- bootstrap priors ------------------------------------------------------
 //
 // Hand-built "instinct" edges so freshly spawned creatures behave sensibly
-// before evolution shapes them. Node ids follow IO: fish inputs 1..17
+// before evolution shapes them. Node ids follow IO: fish inputs 1..25
 // (visFood, visPredator, visCover, visCoral, visMate, bearFood, bearPredator,
 // bearCover, bearCoral, bearMate, energyFrac, ageFrac, ambientDensity,
-// localToxicity, neighborDensity, hiding, visSimilar), outputs 18..22;
-// plant/coral inputs 1..5, outputs 6..8 in IO order.
+// localToxicity, neighborDensity, hiding, visSimilar, edgeProximity,
+// plantDx, plantDy, coralDx, coralDy, depth, seedDx, seedDy), outputs 26..30;
+// plant inputs 1..5, outputs 6..9; coral inputs 1..5, outputs 6..8 in IO order.
 
 interface PriorEdge { from: number; to: number; weight: number }
 
 const FISH_PRIORS: PriorEdge[] = [
-  { from: 1, to: 19, weight: 2.5 },   // visFood -> thrust
-  { from: 6, to: 20, weight: 2.5 },   // bearFood -> turn
-  { from: 1, to: 21, weight: 3.0 },   // visFood -> bite
-  { from: 2, to: 19, weight: -1.5 },  // visPredator -> thrust
-  { from: 7, to: 20, weight: -1.0 },  // bearPredator -> turn
-  { from: 11, to: 22, weight: 1.5 },  // energyFrac -> reproduce
-  { from: 3, to: 23, weight: 1.0 },   // visCover -> seekHide
-  { from: 16, to: 19, weight: -0.8 }, // hiding -> thrust
-  { from: 13, to: 19, weight: 0.15 }, // ambientDensity -> thrust (tuned down: was 0.5, pure idle burn)
+  { from: 1, to: 26, weight: 2.5 },   // visFood -> thrust
+  { from: 6, to: 27, weight: 2.5 },   // bearFood -> turn
+  { from: 1, to: 28, weight: 3.0 },   // visFood -> bite
+  { from: 2, to: 26, weight: -1.5 },  // visPredator -> thrust
+  { from: 7, to: 27, weight: -1.0 },  // bearPredator -> turn
+  { from: 11, to: 29, weight: 1.5 },  // energyFrac -> reproduce
+  { from: 3, to: 30, weight: 1.0 },   // visCover -> seekHide
+  { from: 16, to: 26, weight: -0.8 }, // hiding -> thrust
+  { from: 13, to: 26, weight: 0.15 }, // ambientDensity -> thrust (tuned down: was 0.5, pure idle burn)
+  { from: 24, to: 26, weight: 1.0 },  // seedDx -> thrust (seeds are food: steer toward them)
 ];
 const PLANT_PRIORS: PriorEdge[] = [
   { from: 1, to: 6, weight: 2.0 },   // lightCrown -> grow (strong: floor light is

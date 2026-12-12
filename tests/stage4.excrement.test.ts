@@ -22,15 +22,15 @@ const ZERO_APPEARANCE: AppearanceGenes = {
 
 type Conn = [from: number, to: number, weight: number];
 
-/** Fish genome: inputs 1..18, outputs 19..23 (thrust, turn, bite, reproduce, seekHide). */
+/** Fish genome: inputs 1..25, outputs 26..30 (thrust, turn, bite, reproduce, seekHide). */
 function fishGenome(
   traits: Partial<TraitGenes>,
   conns: Conn[] = [],
   outputBias: Record<number, number> = {},
 ): Genome {
   const nodes = [];
-  for (let i = 1; i <= 18; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 19; i <= 23; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
+  for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 26; i <= 30; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
   return {
     type: 'fish',
     nodes,

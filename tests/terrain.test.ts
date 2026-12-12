@@ -26,8 +26,8 @@ const SEEDS = [1, 11, 42, 777, 12345, 2024, 424242];
 /** A fish genome with no connections and zero biases: a static, non-feeding fish. */
 function staticFishGenome(): Genome {
   const nodes = [];
-  for (let i = 1; i <= 18; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 19; i <= 23; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 26; i <= 30; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return { type: 'fish', nodes, connections: [], traits: {
     size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0,
     diet: 0, biteForce: 0,

@@ -36,8 +36,8 @@ const ZERO_APPEARANCE: AppearanceGenes = {
 
 function fishGenome(traits: Partial<TraitGenes>, outputBias: Record<number, number> = {}): Genome {
   const nodes = [];
-  for (let i = 1; i <= 18; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 19; i <= 23; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
+  for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 26; i <= 30; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
   return {
     type: 'fish',
     nodes,
@@ -51,7 +51,7 @@ function fishGenome(traits: Partial<TraitGenes>, outputBias: Record<number, numb
 function plantGenome(appearance: Partial<AppearanceGenes>, diet = 0): Genome {
   const nodes = [];
   for (let i = 1; i <= 5; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 6; i <= 8; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  for (let i = 6; i <= 9; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return {
     type: 'plant',
     nodes,
@@ -105,7 +105,7 @@ function runCase(spec: CaseSpec): void {
     const biterY = spec.target === 'worm' || spec.target === 'plant' || spec.target === 'coral'
       ? w.groundY(320) - 5
       : 180;
-    const biter = w.spawnFish(320, biterY, fishGenome(spec.biter, { 21: 5 })); // output 21 = bite
+    const biter = w.spawnFish(320, biterY, fishGenome(spec.biter, { 28: 5 })); // output 28 = bite
     biter.energy = 0.5 * biter.maxEnergy;
     let victim: ReturnType<World['spawnFish']> | undefined;
     if (withTarget) {

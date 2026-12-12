@@ -33,6 +33,49 @@ export interface ToolHandle {
   spawnAt(x: number, y: number): void;
 }
 
+/** World-px tolerance around a plant's stem that still counts as a click on it. */
+const PLANT_HIT_TOLERANCE = 8;
+
+/** Squared distance from a point to the segment (x0,y0)-(x1,y1). */
+function distSqToSegment(
+  px: number, py: number, x0: number, y0: number, x1: number, y1: number,
+): number {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const lenSq = dx * dx + dy * dy;
+  let t = lenSq > 0 ? ((px - x0) * dx + (py - y0) * dy) / lenSq : 0;
+  t = Math.max(0, Math.min(1, t));
+  const cx = x0 + t * dx;
+  const cy = y0 + t * dy;
+  return (px - cx) * (px - cx) + (py - cy) * (py - cy);
+}
+
+/**
+ * Creature under a tank click, or -1 for empty water. Fish and corals use a
+ * point-radius test; a plant is its whole rooted stem, so its root, middle and
+ * crown all select it.
+ */
+export function pickCreatureAt(world: World, x: number, y: number): number {
+  let bestId = -1;
+  let bestD = Infinity;
+  const consider = (id: number, distSq: number, radius: number): void => {
+    if (distSq <= radius * radius && distSq < bestD) {
+      bestD = distSq;
+      bestId = id;
+    }
+  };
+  for (const f of world.fish) {
+    consider(f.id, (x - f.x) ** 2 + (y - f.y) ** 2, f.size);
+  }
+  for (const p of world.plants) {
+    consider(p.id, distSqToSegment(x, y, p.x, p.y, p.x, p.y - p.height), PLANT_HIT_TOLERANCE);
+  }
+  for (const c of world.corals) {
+    consider(c.id, (x - c.x) ** 2 + (y - c.y) ** 2, c.size);
+  }
+  return bestId;
+}
+
 export function mountTools(root: HTMLElement, env: ToolEnv): ToolHandle {
   const panel = document.createElement('div');
   panel.className = 'panel tools-panel';

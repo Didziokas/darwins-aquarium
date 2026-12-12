@@ -23,7 +23,7 @@ const ZERO_APPEARANCE: AppearanceGenes = {
 function plantGenome(traits: Partial<TraitGenes>, appearance: Partial<AppearanceGenes>): Genome {
   const nodes = [];
   for (let i = 1; i <= 5; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 6; i <= 8; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  for (let i = 6; i <= 9; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return {
     type: 'plant',
     nodes,

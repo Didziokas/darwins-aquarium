@@ -25,5 +25,7 @@ export function makeCoral(id: number, x: number, y: number, genome: Genome, rng:
     stingCooldown: 0,
     toxicity: genome.traits.toxicity,
     pulsePhase: rng.float(0, Math.PI * 2),
+    offspring: 0,
+    maxSize: size,
   };
 }

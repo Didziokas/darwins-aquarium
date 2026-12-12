@@ -166,6 +166,13 @@ const plumeCache = new Map<string, HTMLCanvasElement[]>();
 const PLUME_MID = hexToRgba('73bed3');
 const PLUME_SPECK = hexToRgba('cffaff');
 
+// Seeds: pale green/yellow drifting pellets with a soft olive outline —
+// deliberately NOT the overlay's saturated green, and distinct from the tan
+// worms and gray corpses. Strings are precomputed (no per-frame allocation).
+const SEED_OUTLINE_STYLE = 'rgba(96,116,66,0.6)';
+const SEED_BODY_STYLE = css(hexToRgba('b9cf7d'));
+const SEED_HIGHLIGHT_STYLE = css(hexToRgba('eef3c0'));
+
 // Dim neutral-gray glow tones for nutrient-overlay mode: the plume is hidden
 // there so nothing but the green field can read as nutrient data.
 const VENT_DIM_CORE = hexToRgba('9ea2a6');
@@ -552,6 +559,21 @@ export function render(
       ctx.fillStyle = css(LARVA_TONE);
       ctx.fillRect(x, y, 1, 1);
     }
+  }
+
+  // Seeds: small drifting pellets, drawn just before fish so fish pass in
+  // front of them. A 3x3 soft olive outline holds a pale-green cross body
+  // with a pale-yellow highlight center; a gentle per-seed bob sells drift.
+  for (const s of world.seeds) {
+    const x = Math.round(s.x);
+    const y = Math.round(s.y + Math.sin(t * 2 + s.id) * 1.5);
+    ctx.fillStyle = SEED_OUTLINE_STYLE;
+    ctx.fillRect(x - 1, y - 1, 3, 3);
+    ctx.fillStyle = SEED_BODY_STYLE;
+    ctx.fillRect(x, y - 1, 1, 3);
+    ctx.fillRect(x - 1, y, 3, 1);
+    ctx.fillStyle = SEED_HIGHLIGHT_STYLE;
+    ctx.fillRect(x, y, 1, 1);
   }
 
   // Fish, flipped horizontally when heading points left. Hidden fish draw at

@@ -27,6 +27,16 @@ export interface Fish {
   /** Id and tick of the last fish that bit this fish (predation credit). */
   lastBiterId: number;
   lastBiteTick: number;
+  // Lifetime performance stats (elite-archive selection); age stays the
+  // survival clock, these track what the fish did with it.
+  /** Px travelled (summed per-tick displacement). */
+  distance: number;
+  /** Energy gained from successful bites and predation kill rewards. */
+  foodEnergy: number;
+  /** Number of children this fish spawned. */
+  offspring: number;
+  /** Seed currently carried in the gut (eaten whole, planted on excretion). */
+  carriedSeed: CarriedSeed | null;
 }
 export interface Plant {
   id: number; kind: 'plant';
@@ -37,11 +47,19 @@ export interface Plant {
   age: number; lifespan: number;
   foliageRadius: number;            // current hide zone radius
   genome: Genome; brain: Brain;
-  /** Last think outputs, IO order (grow, reproduce, toxin). */
+  /** Last think outputs, IO order (grow, reproduce, toxin, dropSeed). */
   out: Float32Array;
   cooldown: number;
+  /** Ticks until the next seed drop is allowed (separate from repro cooldown). */
+  seedCooldown: number;
   toxicity: number;
   swayPhase: number;                // for animation only
+  // Lifetime stats for the plant elite archive.
+  offspring: number;
+  /** Tallest height ever reached (px). */
+  maxHeightReached: number;
+  /** Seeds released via the dropSeed output. */
+  seedsDropped: number;
 }
 export interface Coral {
   id: number; kind: 'coral';
@@ -55,6 +73,10 @@ export interface Coral {
   cooldown: number; stingCooldown: number;
   toxicity: number;
   pulsePhase: number;
+  /** Lifetime stats for the coral elite archive. */
+  offspring: number;
+  /** Largest size ever reached (px). */
+  maxSize: number;
 }
 export type FoodKind = 'worm' | 'dragonfly' | 'larva';
 export interface Food {
@@ -62,9 +84,25 @@ export interface Food {
   x: number; y: number; vx: number; vy: number;
   energy: number; age: number; ttl: number;
 }
+/** A drifting plant seed: half food for any fish that touches it, half a
+ *  potential plant when a carrier excretes it over the sea floor. */
+export interface Seed {
+  id: number; kind: 'seed';
+  x: number; y: number; vx: number; vy: number;
+  energy: number; age: number; ttl: number;
+  genome: Genome;
+  /** Id of the plant that dropped this seed (offspring credit on planting). */
+  parentId: number;
+}
+/** The half of a seed a fish stores in its gut until its next excretion. */
+export interface CarriedSeed {
+  genome: Genome;
+  energy: number;
+  parentId: number;
+}
 export interface Vent { id: number; kind: 'vent'; x: number; y: number; strength: number; radius: number }
 export interface Corpse { id: number; kind: 'corpse'; x: number; y: number; energy: number; age: number; ttl: number }
-export type Entity = Fish | Plant | Coral | Food | Vent | Corpse;
+export type Entity = Fish | Plant | Coral | Food | Vent | Corpse | Seed;
 
 export interface AmbientGrid { cols: number; rows: number; cell: number; values: Float32Array }
 

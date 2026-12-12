@@ -12,6 +12,8 @@ export interface WorldConfig {
   maxCorals: number;
   maxFoods: number;
   maxCorpses: number;
+  /** Maximum number of drifting plant seeds in flight. */
+  maxSeeds: number;
   /** Continuous minimum fish population (top-up floor, live-editable). */
   minFish: number;
   /** Ambient-energy grid cell size in px. */
@@ -119,6 +121,7 @@ export const DEFAULT_CONFIG: WorldConfig = {
   maxCorals: 60,
   maxFoods: 120,
   maxCorpses: 60,
+  maxSeeds: 80,
   minFish: 30,
   ambientCell: 16,
   wormInterval: 1200,
@@ -129,8 +132,8 @@ export const DEFAULT_CONFIG: WorldConfig = {
   moveCostK: 0.0005,
   drag: 0.9,
   photo: 17,
-  plantReproLo: 0.2,
-  plantReproSpan: 0.3,
+  plantReproLo: 0.04,
+  plantReproSpan: 0.1,
   coralReproLo: 0.1,
   coralReproSpan: 0.2,
   coralCrowdRadius: 64,
@@ -139,7 +142,7 @@ export const DEFAULT_CONFIG: WorldConfig = {
   coralGrowthWaterMin: 0.3,
   coralLarvaEnergy: 4,
   coralReproCooldown: 1800,
-  plantSporeFraction: 0.4,
+  plantSporeFraction: 0.5,
   coralSpacing: 24,
   light: 1,
   cBite: 0.4,

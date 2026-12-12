@@ -22,9 +22,13 @@ export function makePlant(id: number, x: number, y: number, genome: Genome, rng:
     foliageRadius: 4 + height * 0.25,
     genome,
     brain: createBrain(genome),
-    out: new Float32Array(3),
+    out: new Float32Array(4),
     cooldown: 0,
+    seedCooldown: 0,
     toxicity: genome.traits.toxicity,
     swayPhase: rng.float(0, Math.PI * 2),
+    offspring: 0,
+    maxHeightReached: height,
+    seedsDropped: 0,
   };
 }

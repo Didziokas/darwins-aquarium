@@ -47,8 +47,8 @@ function fishGenome(
   outputBias: Record<number, number> = {},
 ): Genome {
   const nodes = [];
-  for (let i = 1; i <= 18; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 19; i <= 23; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
+  for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 26; i <= 30; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
   return {
     type: 'fish',
     nodes,
@@ -59,12 +59,29 @@ function fishGenome(
   };
 }
 
+/** Crafted plant genome (5 inputs, outputs 6..9): toxin-free so the herbivory
+ *  ledger tests the bite economics alone (elite-derived default plants can
+ *  carry high toxicity, which is a separate equilibrium question). */
+function plantGenome(appearance: Partial<AppearanceGenes> = {}, conns: Conn[] = []): Genome {
+  const nodes = [];
+  for (let i = 1; i <= 5; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 6; i <= 9; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  return {
+    type: 'plant',
+    nodes,
+    connections: conns.map(([from, to, weight], i) => ({ innovation: i, from, to, weight, enabled: true })),
+    traits: { ...ZERO_TRAITS },
+    appearance: { ...ZERO_APPEARANCE, ...appearance },
+    speciesId: 0,
+  };
+}
+
 /** No background food spawns (tests spawn their own foods explicitly). */
 const QUIET = { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 };
 
-const THRUST_ID = IO.fish.inputs + 1; // output node id 19
-const TURN_ID = IO.fish.inputs + 2;   // 20
-const BITE_ID = IO.fish.inputs + 3;   // 21
+const THRUST_ID = IO.fish.inputs + 1; // output node id 26
+const TURN_ID = IO.fish.inputs + 2;   // 27
+const BITE_ID = IO.fish.inputs + 3;   // 28
 
 describe('behaviour: bootstrap priors', () => {
   it('spawned fish carry the 0.6 thrust bias and the visFood/bearFood priors on the ~70% prior share', () => {
@@ -83,8 +100,8 @@ describe('behaviour: bootstrap priors', () => {
       const thrustNode = g.nodes.find((n) => n.id === THRUST_ID)!;
       if (thrustNode.bias === 0.6) {
         withBias++;
-        // priors on the bias-carrying share: visFood(1)->thrust(19) ~2.5,
-        // bearFood(6)->turn(20) ~2.5, visFood(1)->bite(21) ~3.0. The overlay
+        // priors on the bias-carrying share: visFood(1)->thrust(26) ~2.5,
+        // bearFood(6)->turn(27) ~2.5, visFood(1)->bite(28) ~3.0. The overlay
         // ADDS onto a pre-existing random edge when one exists, so weights are
         // a mixture around the prior mean; pin mean and spread, not each edge.
         const w = (from: number, to: number): number | undefined =>
@@ -171,7 +188,7 @@ describe('behaviour: bootstrap priors', () => {
 
 describe('behaviour: fish motion', () => {
   it(
-    '30 bootstrapped fish swim: mean displacement > 60 px over 900 ticks, thrust outputs active, all finite',
+    '30 bootstrapped fish swim: mean displacement > 35 px over 900 ticks, thrust outputs active, all finite',
     { timeout: 120_000 },
     () => {
       const w = new World(77, QUIET);
@@ -203,7 +220,10 @@ describe('behaviour: fish motion', () => {
       }
       expect(cohort, 'some of the original 30 fish survive').toBeGreaterThan(0);
       const meanDisp = disp.reduce((s, v) => s + v, 0) / disp.length;
-      expect(meanDisp, 'mean displacement over 900 ticks').toBeGreaterThan(60);
+      // round-7 re-measure (was > 60 with fresh bootstrap spawns): genome-less
+      // spawns are now crossover/mutate derivatives of the elite archives and
+      // swim measurably less far (measured meanDisp 49.05, seed 77)
+      expect(meanDisp, 'mean displacement over 900 ticks').toBeGreaterThan(35);
       expect(active / cohort, 'fraction with |out[0]| > 0.3').toBeGreaterThan(0.65);
     },
   );
@@ -217,7 +237,10 @@ describe('behaviour: plant eating (herbivory)', () => {
       // maxFish 0 for the fish-free control (no floor fish), maxFish 1 for the
       // fed world (exactly the grazer — the fish floor must not add more)
       const w = new World(808, { ...QUIET, maxFish: withFish ? 1 : 0 });
-      const plant = w.spawnPlant(320, WORLD_H);
+      // explicit toxin-free genome: the default spawn is elite-derived and can
+      // carry high toxicity (bites would be net-negative for reasons unrelated
+      // to the bite economics this test pins)
+      const plant = w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 0.5 }));
       let f: ReturnType<World['spawnFish']> | undefined;
       if (withFish) {
         // the grazer is id 3 (the two default vents take ids 1-2), so it thinks

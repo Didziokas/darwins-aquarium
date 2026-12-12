@@ -6,11 +6,11 @@ import { APPEARANCE_KEYS, TRAIT_KEYS } from '../src/sim/genome';
 import { makeRng } from '../src/core/rng';
 import { assertStructurallyValid, firstSeedWhere, makeGenome, ZERO_APPEARANCE, ZERO_TRAITS } from './stage2.helpers';
 
-/** Plant base: inputs 1..5, outputs 6..8, one enabled connection 1->6. */
+/** Plant base: inputs 1..5, outputs 6..9, one enabled connection 1->6. */
 function oneConnGenome(): Genome {
   return makeGenome('plant', {
     inputs: 5,
-    outputs: 3,
+    outputs: 4,
     conns: [{ from: 1, to: 6, weight: 1.0 }],
   });
 }
@@ -187,14 +187,14 @@ describe('stage2 mutation: value ranges', () => {
     for (const k of APPEARANCE_KEYS) appearanceOne[k] = 1;
     const atOne = makeGenome('plant', {
       inputs: 5,
-      outputs: 3,
+      outputs: 4,
       conns: [{ from: 1, to: 6, weight: 0 }],
       traits: traitsOne,
       appearance: appearanceOne,
     });
     const atZero = makeGenome('plant', {
       inputs: 5,
-      outputs: 3,
+      outputs: 4,
       conns: [{ from: 1, to: 6, weight: 0 }],
     });
     for (let seed = 0; seed < 50; seed++) {

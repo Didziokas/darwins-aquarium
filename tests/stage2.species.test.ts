@@ -74,7 +74,7 @@ describe('stage2 compatibilityDistance', () => {
     const fish = loneFish(1, 0.5);
     const plant = makeGenome('plant', {
       inputs: 5,
-      outputs: 3,
+      outputs: 4,
       conns: [{ from: 1, to: 6, weight: 1, innovation: 0 }],
     });
     expect(compatibilityDistance(fish, plant)).toBe(Infinity);
@@ -136,7 +136,7 @@ describe('stage2 SpeciesRegistry.assign', () => {
     const fish = loneFish(1, 0.5);
     const plant = makeGenome('plant', {
       inputs: 5,
-      outputs: 3,
+      outputs: 4,
       conns: [{ from: 1, to: 6, weight: 1, innovation: 0 }],
     });
     const fishId = reg.assign(fish);

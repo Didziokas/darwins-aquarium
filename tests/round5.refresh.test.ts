@@ -1,7 +1,7 @@
 /**
  * Round-5 refresh coverage for the new sim contracts:
  *
- * - edgeProximity: the 18th fish input (node id 18, inputNames last) carries
+ * - edgeProximity: the 18th fish input (0-based slot 17, node id 18) carries
  *   clamp(x / (WORLD_W/2) - 1, -1, 1) — -1 at the left wall, 0 at center,
  *   +1 at/past the right wall.
  * - Parent block: reproduction records child parentId = parent id; manual and
@@ -34,7 +34,7 @@ import { makeFish } from '../src/sim/entities/fish';
 import { makePlant } from '../src/sim/entities/plant';
 import { IO, makeInnovationTracker, randomGenome } from '../src/sim/genome';
 import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
-import type { Fish } from '../src/core/types';
+import type { Coral, Fish, Plant } from '../src/core/types';
 import { bootstrapGenome } from '../src/sim/genetics';
 import { makeRng } from '../src/core/rng';
 
@@ -55,8 +55,8 @@ function fishGenome(
   outputBias: Record<number, number> = {},
 ): Genome {
   const nodes = [];
-  for (let i = 1; i <= 18; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 19; i <= 23; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
+  for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 26; i <= 30; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
   return {
     type: 'fish',
     nodes,
@@ -70,7 +70,7 @@ function fishGenome(
 function plantGenome(traits: Partial<TraitGenes>, appearance: Partial<AppearanceGenes> = {}, conns: Conn[] = []): Genome {
   const nodes = [];
   for (let i = 1; i <= 5; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 6; i <= 8; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  for (let i = 6; i <= 9; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return {
     type: 'plant',
     nodes,
@@ -104,21 +104,23 @@ function spawnParityDummy(w: World): Fish {
   return w.spawnFish(20, 20, fishGenome({}));
 }
 
-/** Fish input slot 17 = edgeProximity (node id 18), read post-think. */
+/** Fish input slot 17 = edgeProximity (node id 18 — the 18th input), read post-think. */
 function edgeProximityOf(f: Fish): number {
   const map = f.brain.activationMap();
   expect(map.has(18), 'edgeProximity node id 18 exists').toBe(true);
-  expect(f.brain.nodeIds[17]).toBe(18); // inputs occupy slots 0..17 in id order
+  expect(f.brain.nodeIds[17]).toBe(18); // inputs occupy slots 0..24 in id order
   return f.brain.activationArray[17];
 }
 
 describe('round5: edgeProximity input', () => {
-  it('is the 18th declared input, named last, with node id 18', () => {
-    expect(IO.fish.inputNames).toHaveLength(18);
+  it('is the 18th input (slot 17, node id 18), no longer last; labels end seedDx/seedDy', () => {
+    expect(IO.fish.inputNames).toHaveLength(25);
     expect(IO.fish.inputNames[17]).toBe('edgeProximity');
+    expect(IO.fish.inputNames.slice(18)).toEqual(['plantDx', 'plantDy', 'coralDx', 'coralDy', 'depth', 'seedDx', 'seedDy']);
     const g = randomGenome('fish', makeRng(11), makeInnovationTracker());
     const inputs = g.nodes.filter((n) => n.type === 'input').map((n) => n.id);
-    expect(inputs[inputs.length - 1]).toBe(18);
+    expect(inputs[17]).toBe(18);
+    expect(inputs[inputs.length - 1]).toBe(25);
   });
 
   /** One step with the actor thinking on step 1; returns its edgeProximity. */
@@ -149,8 +151,8 @@ describe('round5: parent block (parentId)', () => {
   it('a reproducing parent records child parentId = parent id', () => {
     const w = new World(52, { ...QUIET, maxFish: 3 }); // dummy + parent + child
     spawnParityDummy(w);
-    // input 11 = energyFrac -> output 22 = reproduce
-    const parent = w.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0 }, [[11, 22, 10]]));
+    // input 11 = energyFrac -> output 29 = reproduce
+    const parent = w.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0 }, [[11, 29, 10]]));
     parent.energy = 0.9 * parent.maxEnergy;
     w.step();
     expect(w.fish.length).toBe(3);
@@ -180,7 +182,7 @@ describe('round5: parent block (parentId)', () => {
       spawnParityDummy(w);
       // carnivore parent, bite pinned high (output 21), zero thrust
       const parent = w.spawnFish(320, 180, fishGenome(
-        { diet: 0.9, size: 0.5 }, [[1, 21, 5]], { 21: 5 },
+        { diet: 0.9, size: 0.5 }, [[1, 28, 5]], { 28: 5 },
       ));
       parent.energy = 0.9 * parent.maxEnergy;
       const targetGenome = fishGenome({ size: 0 });
@@ -205,7 +207,7 @@ describe('round5: parent block (parentId)', () => {
     const w = new World(55, { ...QUIET, maxFish: 3 });
     spawnParityDummy(w);
     const parent = w.spawnFish(320, 180, fishGenome(
-      { diet: 0.9, size: 1 }, [[1, 21, 5]], { 21: 5 },
+      { diet: 0.9, size: 1 }, [[1, 28, 5]], { 28: 5 },
     ));
     parent.energy = 0.9 * parent.maxEnergy;
     // a "child" far past birth: parentId still links it to the parent. The
@@ -246,7 +248,7 @@ describe('round5: fish toxicity is inert', () => {
       const w = new World(57, { ...QUIET, maxFish: 3 }); // dummy + biter + prey
       spawnParityDummy(w);
       const biter = w.spawnFish(320, 180, fishGenome(
-        { diet: 0.9, size: 1 }, [[1, 21, 5]], { 21: 5 },
+        { diet: 0.9, size: 1 }, [[1, 28, 5]], { 28: 5 },
       ));
       biter.energy = 0.9 * biter.maxEnergy;
       const prey = w.spawnFish(327, 180, fishGenome({ size: 0, toxicity: preyTox }));
@@ -449,3 +451,188 @@ describe('round5: limits in config', () => {
     expect(sawToxinGene, 'the toxin gene still varies in the bootstrap population').toBe(true);
   });
 });
+
+describe('round6: directional plant/coral inputs and depth', () => {
+  /**
+   * Round-6 inputs: plantDx/plantDy (slots 18/19, foliage center offset
+   * normalized by vision range, +x right / +y down), coralDx/coralDy (slots
+   * 20/21, coral center offset), depth (slot 22, y / WORLD_H). Directional
+   * slots ignore the FOV: they scan the closest in-range plant foliage center
+   * / coral center. Vision 0 -> range 24, so targets sit exactly one range
+   * away (d2 == range2 is still in range).
+   */
+
+  /** Reads input `slot` of a fish that thought on step 1. */
+  function inputSlotOf(f: Fish, slot: number): number {
+    return f.brain.activationArray[slot];
+  }
+
+  /** Dummy (id 3) + actor (id 4, thinks on step 1) at the given position. */
+  function actorAt(x: number, y: number): { w: World; f: Fish } {
+    const w = new World(65, { ...QUIET, maxFish: 2, maxPlants: 1, maxCorals: 1 });
+    spawnParityDummy(w);
+    const f = w.spawnFish(x, y, fishGenome({ vision: 0 }));
+    return { w, f };
+  }
+
+  it('plantDx/plantDy point at the closest foliage center: right (+1,0) and above (0,-1)', () => {
+    // plant rooted at x=344, crown height set so the foliage center sits
+    // exactly at (344, 360): one full vision range to the RIGHT of the fish
+    let { w, f } = actorAt(320, 360);
+    const right = w.spawnPlant(344, WORLD_H, plantGenome({}, { bushiness: 0 }));
+    right.height = right.y - 360;
+    w.step();
+    expect(inputSlotOf(f, 18), 'plantDx right').toBeCloseTo(1, 6);
+    expect(inputSlotOf(f, 19), 'plantDy right').toBeCloseTo(0, 6);
+
+    // plant rooted at x=320, foliage center at (320, 336): 24 px ABOVE (y down)
+    ({ w, f } = actorAt(320, 360));
+    const above = w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0 }));
+    above.height = above.y - 336;
+    w.step();
+    expect(inputSlotOf(f, 18), 'plantDx above').toBeCloseTo(0, 6);
+    expect(inputSlotOf(f, 19), 'plantDy above').toBeCloseTo(-1, 6);
+  });
+
+  it('coralDx/coralDy point at the closest coral center: left (-1,0) and below (0,+1)', () => {
+    // corals sit ON the terrain, so the fish is placed at the coral's own
+    // center height for the "left" case (the think happens before movement,
+    // so the spawned y is what the inputs see)
+    const mk = (): World => new World(65, { ...QUIET, maxFish: 2, maxPlants: 1, maxCorals: 1 });
+    const wLeft = mk();
+    spawnParityDummy(wLeft);
+    const fLeft = wLeft.spawnFish(320, wLeft.groundY(296), fishGenome({ vision: 0 }));
+    wLeft.spawnCoral(296, WORLD_H, coralGenome());
+    wLeft.step();
+    expect(inputSlotOf(fLeft, 20), 'coralDx left').toBeCloseTo(-1, 6);
+    expect(inputSlotOf(fLeft, 21), 'coralDy left').toBeCloseTo(0, 6);
+
+    const wBelow = mk();
+    spawnParityDummy(wBelow);
+    const fBelow = wBelow.spawnFish(320, wBelow.groundY(320) - 24, fishGenome({ vision: 0 }));
+    wBelow.spawnCoral(320, WORLD_H, coralGenome());
+    wBelow.step();
+    expect(inputSlotOf(fBelow, 20), 'coralDx below').toBeCloseTo(0, 6);
+    expect(inputSlotOf(fBelow, 21), 'coralDy below').toBeCloseTo(1, 6);
+  });
+
+  it('with no flora in range all four directional inputs are 0', () => {
+    const { w, f } = actorAt(100, 100); // far from any plant or coral
+    w.step();
+    for (const slot of [18, 19, 20, 21]) {
+      expect(inputSlotOf(f, slot), `slot ${slot}`).toBe(0);
+    }
+  });
+
+  it('depth is y / WORLD_H: 0 at the surface, 0.5 mid-water, 1 at the seabed line', () => {
+    for (const [y, expected] of [[0, 0], [360, 0.5], [720, 1]] as const) {
+      const { w, f } = actorAt(320, y);
+      w.step();
+      expect(inputSlotOf(f, 22), `depth at y=${y}`).toBeCloseTo(expected, 9);
+    }
+  });
+});
+
+describe('round6: foliage feeding bypasses FOV and wins over nearer non-fish targets', () => {
+  /** Herbivore inside the foliage of a short plant (bushiness 0: height 16,
+   * foliageRadius 8, center groundY-16), resting on the seabed. Spawn order
+   * plant -> fish -> coral gives the fish id 4 (the two vents take ids 1-2),
+   * so it thinks on tick 0 (id % 2 === tick % 2) and bites on step 1. Thrust
+   * and turn are pinned off so the resting geometry and the energy ledger
+   * survive the movement stage exactly. */
+  function grazerInFoliage(): { w: World; grazer: Fish; plant: Plant; coral: Coral } {
+    const w = new World(66, { ...QUIET, maxFish: 1, maxPlants: 1, maxCorals: 1 });
+    for (const v of [...w.vents]) w.removeVent(v.id);
+    const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0 }));
+    // size gene 1 -> size 20, bite range 20: the fish rests at
+    // groundY - size/2 - 1, 11 px above the coral center and 5 px below the
+    // foliage center (inside the foliage), with stem distance 0
+    const grazer = w.spawnFish(320, w.groundY(320) - 11, fishGenome(
+      { diet: 0.1, size: 1 }, [[1, 28, 5]], { 26: -100, 27: -100, 28: 5 },
+    ));
+    grazer.energy = 0.5 * grazer.maxEnergy;
+    const coral = w.spawnCoral(320, WORLD_H, coralGenome());
+    return { w, grazer, plant, coral };
+  }
+
+  it('a fish inside plant foliage bites the PLANT even though a coral center is nearer', () => {
+    const fed = grazerInFoliage();
+    // fishless control with the same seed: identical plant/coral metabolism
+    const bare = new World(66, { ...QUIET, maxFish: 0, maxPlants: 1, maxCorals: 1 });
+    for (const v of [...bare.vents]) bare.removeVent(v.id);
+    const barePlant = bare.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0 }));
+    const bareCoral = bare.spawnCoral(320, WORLD_H, coralGenome());
+    fed.w.step();
+    bare.step();
+    // the bite transfer is exactly 2x the attempt cost (biteForce 0):
+    // cBite * mass * 2 with mass = 20^2 * 0.02 = 8
+    const transfer = DEFAULT_CONFIG.cBite * 8 * 2;
+    expect(fed.plant.energy, 'the plant was bitten').toBeCloseTo(barePlant.energy - transfer, 9);
+    expect(fed.coral.energy, 'the nearer coral was NOT bitten').toBeCloseTo(bareCoral.energy, 9);
+    // the fish gains the transfer net of basal + attempt cost
+    expect(fed.grazer.energy).toBeCloseTo(
+      0.5 * fed.grazer.maxEnergy
+      - basalCost(fed.grazer.mass, DT, DEFAULT_CONFIG)
+      - DEFAULT_CONFIG.cBite * fed.grazer.mass
+      + transfer,
+      9,
+    );
+  });
+
+  it('visFood sees the foliage plant through the FOV bypass (the crown center is out of FOV)', () => {
+    const { w, grazer } = grazerInFoliage();
+    // factory geometry: the fish rests 11 px above the seabed, the foliage
+    // center (height 16) sits 5 px directly ABOVE it. Heading 0 (+x): the
+    // dot product with the foliage-center offset is 0 -> the FOV gate would
+    // reject the plant; sitting inside the foliage keeps it a food target.
+    w.step();
+    const visFood = grazer.brain.activationArray[0];
+    expect(visFood, 'visFood > 0 through the foliage bypass').toBeGreaterThan(0);
+    // prey distance = the 5 px to the foliage center, range 24
+    expect(visFood).toBeCloseTo(1 - 5 / 24, 6);
+  });
+
+  it('a closer fish prey still wins over the overlapping plant', () => {
+    const w = new World(67, { ...QUIET, maxFish: 3, maxPlants: 1 });
+    for (const v of [...w.vents]) w.removeVent(v.id);
+    const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 })); // height 72
+    // attacker (id 4, even -> thinks on tick 0): omnivore (eats plants AND
+    // fish), big (size 20, bite range 20), bite pinned high and movement
+    // pinned off, positioned inside the foliage ring but 8 px off the stem:
+    // stem distance 8 < bite range, foliage center (320, groundY-72) is
+    // 8*sqrt(2) ~ 11.3 px away -> inside the foliage
+    const attacker = w.spawnFish(328, w.groundY(320) - 64, fishGenome(
+      { diet: 0.5, size: 1 }, [[1, 28, 5]], { 26: -100, 27: -100, 28: 5 },
+    ));
+    attacker.energy = 0.9 * attacker.maxEnergy;
+    // prey (id 5): 6 px to the RIGHT of the attacker -> d2 = 36 < 64 = stem
+    // d2; pinned still so the distances stay exact through the movement stage
+    const prey = w.spawnFish(334, w.groundY(320) - 64, fishGenome(
+      { size: 0 }, [], { 26: -100, 27: -100, 28: -10 },
+    ));
+    prey.energy = 0.5 * prey.maxEnergy;
+    const plantBefore = plant.energy;
+    w.step();
+    expect(prey.wounds, 'the closer fish prey was bitten').toBeGreaterThan(0);
+    expect(plant.energy, 'the overlapping plant was left alone').toBeCloseTo(
+      plantBefore + (photosynthesisOf(plant) - plantBurnCost(plant)),
+      9,
+    );
+  });
+});
+
+/** One-tick photosynthesis minus basal for a lone plant (test-local copies of
+ * the contract formulas, independent of the sim's own accounting). */
+function photosynthesisOf(p: Plant): number {
+  return DEFAULT_CONFIG.photo
+    * (0.5 + p.genome.appearance.bushiness)
+    * (0.5 + p.genome.appearance.surface)
+    * Math.min(2.2, p.height / 90)
+    * Math.exp(-DEFAULT_CONFIG.kLight * (p.y - p.height) / WORLD_H) * DEFAULT_CONFIG.light
+    * (0.5 + p.genome.traits.efficiency)
+    * DT;
+}
+function plantBurnCost(p: Plant): number {
+  return DEFAULT_CONFIG.plantBasal
+    * Math.pow(p.maxHeight * (0.4 + p.genome.appearance.bushiness * 0.6), 0.75) * DT;
+}

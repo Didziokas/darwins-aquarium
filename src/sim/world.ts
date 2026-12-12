@@ -1,15 +1,22 @@
 import { DT, DEFAULT_CONFIG, WORLD_H, WORLD_W } from '../core/config';
 import type { WorldConfig } from '../core/config';
 import type {
-  AmbientGrid, Coral, Corpse, Fish, Food, GroundGrid, Plant, Vent, WorldStats,
+  AmbientGrid, CarriedSeed, Coral, Corpse, Fish, Food, GroundGrid, Plant, Seed, Vent, WorldStats,
 } from '../core/types';
-import { makeRng } from '../core/rng';
+import { hash32, makeRng } from '../core/rng';
 import type { Rng } from '../core/rng';
 import {
   IO, makeInnovationTracker,
 } from './genome';
 import type { AppearanceGenes, Genome, InnovationTracker } from './genome';
-import { bootstrapGenome, offspringGenome } from './genetics';
+import {
+  bootstrapGenome, cloneGenome, crossoverGenomes, mutateGenome, offspringGenome,
+} from './genetics';
+import {
+  DIET_BIN_CENTERS, ELITE_BINS, ELITE_PREPOPULATE,
+  coralEliteScore, dietBin, eliteAdmit, eliteScore, plantEliteScore,
+} from './elites';
+import type { EliteEntry } from './elites';
 import { SpeciesRegistry } from './brain/species';
 import type { SpeciesRosterEntry } from './brain/species';
 import { makeCoral } from './entities/coral';
@@ -32,6 +39,7 @@ const OUT_FISH_REPRO = 3;
 const OUT_FISH_SEEK = 4;
 const OUT_PLANT_REPRO = 1;
 const OUT_PLANT_TOXIN = 2;
+const OUT_PLANT_SEED = 3;
 const OUT_CORAL_LARVAE = 1;
 const OUT_CORAL_STING = 2;
 
@@ -57,7 +65,12 @@ const WORM_SINK_SPEED = 30;       // manual cursor worms sink to the seabed at t
 const DRAGONFLY_CLIMB_SPEED = 20; // manual cursor dragonflies climb into the top band
 const PLANT_SENSE_R = 40;
 const CORAL_SENSE_R = 40;
-const SPORE_SPREAD = 24;
+const SPORE_SPREAD = 120; // wide dispersal: spores must escape the parent's
+// shade shadow (tall canopies clamp neighborhood light to the 0.15 floor)
+const SEED_COOLDOWN = 900;       // ticks between seed drops on one plant
+const SEED_TTL = 30;             // seconds a seed floats before decaying (=1800 ticks)
+const SEED_COST_MIN = 8;         // clamp(0.12 * maxEnergy, 8, 60)
+const SEED_COST_MAX = 60;
 const LARVA_SPREAD = 100; // wide dispersal: larvae do not pile onto the parent's water cells
 // Anti-extinction maintenance: minimum populations and their check interval.
 const MAINTENANCE_INTERVAL = 600;
@@ -181,6 +194,12 @@ export class World {
   innovation: InnovationTracker;
   readonly terrain: Terrain;
   readonly species = new SpeciesRegistry();
+  /** Elite archive, one bin per diet class (herbivore/omnivore/carnivore). */
+  readonly elites: EliteEntry[][] = [[], [], []];
+  /** Flora elite archives (stable, diverse stands / reef builders). */
+  readonly plantElites: EliteEntry[] = [];
+  readonly coralElites: EliteEntry[] = [];
+  seeds: Seed[] = [];
 
   private nextId = 1;
   private births = 0;
@@ -215,6 +234,80 @@ export class World {
     // exactly two default vents, deterministically seated in floor valleys
     const sites = this.defaultVentSites();
     for (const x of sites) this.addVent(x);
+    this.prepopulateElites();
+  }
+
+  /**
+   * Seed every diet bin with ELITE_PREPOPULATE diverse instinct-carrying
+   * candidates (score 0: they have not lived yet, real performers displace
+   * them). Uses a dedicated seed-derived RNG so the world's rng stream is not
+   * disturbed by construction order.
+   */
+  private prepopulateElites(): void {
+    const rng = makeRng(hash32(this.config.seed, 0xe117));
+    for (let bin = 0; bin < ELITE_BINS; bin++) {
+      const diet = DIET_BIN_CENTERS[bin];
+      let admitted = 0;
+      let attempts = 0;
+      // re-roll per slot: random genomes frequently sit within the diversity
+      // distance of an existing member, and the bootstrap random share
+      // produces priorless (helpless) candidates — both are discarded
+      while (admitted < ELITE_PREPOPULATE && attempts < ELITE_PREPOPULATE * 30) {
+        attempts++;
+        let g: Genome | undefined;
+        for (let attempt = 0; attempt < 8 && !g; attempt++) {
+          const cand = bootstrapGenome('fish', rng, this.innovation);
+          if (cand.connections.some((c) => c.from === 1 && c.to === IO.fish.inputs + 1)) g = cand;
+        }
+        if (!g) g = bootstrapGenome('fish', rng, this.innovation);
+        g.traits.diet = clamp(diet + rng.gauss(0, 0.05), 0, 1);
+        g.traits.toxicity = 0;
+        if (bin === 0) {
+          // herbivore: grazer — weak bite, efficient engine, moderate eyes
+          g.traits.biteForce = rng.float(0.1, 0.3);
+          g.traits.efficiency = rng.float(0.6, 0.95);
+          g.traits.vision = rng.float(0.25, 0.7);
+          g.traits.resistance = rng.float(0.2, 0.6);
+        } else if (bin === 1) {
+          // omnivore: middle of every foraging trait
+          g.traits.biteForce = rng.float(0.3, 0.6);
+          g.traits.efficiency = rng.float(0.35, 0.7);
+          g.traits.vision = rng.float(0.3, 0.7);
+          g.traits.resistance = rng.float(0.15, 0.5);
+        } else {
+          // carnivore: hunter — strong bite, good eyes, cheaper engine
+          g.traits.biteForce = rng.float(0.6, 0.95);
+          g.traits.efficiency = rng.float(0.25, 0.6);
+          g.traits.vision = rng.float(0.6, 0.95);
+          g.traits.resistance = rng.float(0.1, 0.4);
+        }
+        if (eliteAdmit(this.elites[bin], g, 0)) admitted++;
+      }
+    }
+    for (const type of ['plant', 'coral'] as const) {
+      const bin = type === 'plant' ? this.plantElites : this.coralElites;
+      let admitted = 0;
+      let attempts = 0;
+      while (admitted < ELITE_PREPOPULATE && attempts < ELITE_PREPOPULATE * 60) {
+        attempts++;
+        // re-roll past the bootstrap random share so candidates carry priors
+        let g: Genome | undefined;
+        for (let attempt = 0; attempt < 8 && !g; attempt++) {
+          const cand = bootstrapGenome(type, rng, this.innovation);
+          if (cand.connections.some((c) => c.from === 1 && c.to === IO[type].inputs + 1)) g = cand;
+        }
+        if (!g) g = bootstrapGenome(type, rng, this.innovation);
+        // small IO makes random plant/coral genomes sit inside the diversity
+        // distance of each other: mutate the candidate until it is far enough
+        for (let m = 0; m < 24; m++) {
+          if (eliteAdmit(bin, g, 0)) {
+            admitted++;
+            break;
+          }
+          mutateGenome(g, rng, this.innovation);
+        }
+      }
+    }
   }
 
   /**
@@ -275,8 +368,95 @@ export class World {
 
   // ---- spawning ----
 
+  /**
+   * Genome for genome-less fish spawns: a sexual recombination of two elites
+   * from one diet bin (rank-biased toward higher archive scores), then a
+   * standard mutation — so spawned fish are recombinants, not clones of one
+   * elite. Bin chosen by random draw over all entries, so bins are represented
+   * roughly in proportion to their archive size; bootstrap fallback only while
+   * every bin is empty. Single-member bins fall back to clone + mutate.
+   */
+  private eliteSpawnGenome(): Genome {
+    let total = 0;
+    for (const b of this.elites) total += b.length;
+    if (total === 0) return bootstrapGenome('fish', this.rng, this.innovation);
+    let pick = Math.floor(this.rng.float(0, total));
+    let bin: EliteEntry[] | undefined;
+    let first = 0;
+    for (const b of this.elites) {
+      if (pick < b.length) {
+        bin = b;
+        first = pick;
+        break;
+      }
+      pick -= b.length;
+    }
+    if (!bin) return bootstrapGenome('fish', this.rng, this.innovation);
+    return this.recombineElitePair(bin, first);
+  }
+
+  /**
+   * Genome for genome-less plant/coral spawns: two rank-biased elites from the
+   * type's archive recombined and mutated (clone+mutate fallback for
+   * single-member archives); bootstrap fallback while the archive is empty.
+   * Plants draw both parents from the archive's lower-toxicity half when there
+   * is one (toxicity stays opt-in for the ecosystem; mutation still explores
+   * the trait afterwards).
+   */
+  private eliteFloraGenome(type: 'plant' | 'coral'): Genome {
+    const bin = type === 'plant' ? this.plantElites : this.coralElites;
+    if (bin.length === 0) return bootstrapGenome(type, this.rng, this.innovation);
+    let pool = bin;
+    if (type === 'plant' && bin.length >= 4) {
+      const sorted = [...bin].sort(
+        (a, b) => a.genome.traits.toxicity - b.genome.traits.toxicity,
+      );
+      pool = sorted.slice(0, Math.ceil(sorted.length / 2));
+    }
+    const first = Math.floor(this.rng.float(0, pool.length));
+    return this.recombineElitePair(pool, first);
+  }
+
+  /** Two distinct (rank-biased) archive members -> crossover (fitter first)
+   *  -> mutate; speciesId 0 so the registry re-clusters the child. */
+  private recombineElitePair(bin: EliteEntry[], first: number): Genome {
+    let child: Genome;
+    if (bin.length >= 2) {
+      const second = this.pickRankBiased(bin, first);
+      // crossoverGenomes treats its first argument as the fitter parent
+      const [fitter, other] = bin[first].score >= bin[second].score
+        ? [bin[first].genome, bin[second].genome]
+        : [bin[second].genome, bin[first].genome];
+      child = crossoverGenomes(fitter, other, this.rng, this.innovation);
+    } else {
+      child = cloneGenome(bin[first].genome);
+    }
+    child.speciesId = 0;
+    mutateGenome(child, this.rng, this.innovation);
+    return child;
+  }
+
+  /** Linear-rank selection among bin members except `exclude`: the best
+   *  member weighs bin.length, the worst 1. */
+  private pickRankBiased(bin: EliteEntry[], exclude: number): number {
+    const order: number[] = [];
+    for (let i = 0; i < bin.length; i++) order.push(i);
+    order.sort((a, b) => bin[b].score - bin[a].score);
+    let total = 0;
+    for (let r = 0; r < order.length; r++) {
+      if (order[r] !== exclude) total += order.length - r;
+    }
+    let pick = this.rng.float(0, total);
+    for (let r = 0; r < order.length; r++) {
+      if (order[r] === exclude) continue;
+      pick -= order.length - r;
+      if (pick < 0) return order[r];
+    }
+    return order.find((i) => i !== exclude) ?? exclude;
+  }
+
   spawnFish(x: number, y: number, genome?: Genome, parentId = -1): Fish {
-    const g = genome ?? bootstrapGenome('fish', this.rng, this.innovation);
+    const g = genome ?? this.eliteSpawnGenome();
     const f = makeFish(this.nextId++, x, y, g, this.rng, parentId);
     this.species.assign(g);
     this.fish.push(f);
@@ -285,7 +465,7 @@ export class World {
   }
 
   spawnPlant(x: number, _y: number, genome?: Genome): Plant {
-    const g = genome ?? bootstrapGenome('plant', this.rng, this.innovation);
+    const g = genome ?? this.eliteFloraGenome('plant');
     // plants root on the sea floor; the y parameter is kept for API compatibility
     const p = makePlant(this.nextId++, x, this.groundY(x), g, this.rng);
     this.species.assign(g);
@@ -295,13 +475,31 @@ export class World {
   }
 
   spawnCoral(x: number, _y: number, genome?: Genome): Coral {
-    const g = genome ?? bootstrapGenome('coral', this.rng, this.innovation);
+    const g = genome ?? this.eliteFloraGenome('coral');
     // corals sit on the sea floor; the y parameter is kept for API compatibility
     const c = makeCoral(this.nextId++, x, this.groundY(x), g, this.rng);
     this.species.assign(g);
     this.corals.push(c);
     this.births++;
     return c;
+  }
+
+  /**
+   * A plant releases a drifting seed at its foliage center: a mutated clone of
+   * the plant's genome with the paid seed energy, drifting horizontally away.
+   */
+  spawnSeed(x: number, y: number, genome: Genome, energy: number, parentId: number): Seed {
+    const dir = this.rng.float(0, 1) < 0.5 ? -1 : 1;
+    const s: Seed = {
+      id: this.nextId++, kind: 'seed',
+      x, y,
+      vx: dir * this.rng.float(6, 14),
+      vy: this.rng.float(-2, 2),
+      energy, age: 0, ttl: SEED_TTL,
+      genome, parentId,
+    };
+    this.seeds.push(s);
+    return s;
   }
 
   /**
@@ -409,6 +607,7 @@ export class World {
     for (const p of this.plants) { mix(p.id); mix(p.x); mix(p.y); mix(p.height); mix(p.energy); }
     for (const c of this.corals) { mix(c.id); mix(c.x); mix(c.y); mix(c.size); mix(c.energy); }
     for (const f of this.foods) { mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.energy); }
+    for (const s of this.seeds) { mix(s.id); mix(s.x); mix(s.y); mix(s.vx); mix(s.vy); mix(s.energy); }
     for (const v of this.vents) { mix(v.id); mix(v.x); mix(v.y); mix(v.strength); }
     for (const c of this.corpses) { mix(c.id); mix(c.x); mix(c.y); mix(c.energy); }
     return h >>> 0;
@@ -465,7 +664,10 @@ export class World {
     // 1. tick++, cooldowns--
     this.tick++;
     for (const f of this.fish) if (f.cooldown > 0) f.cooldown--;
-    for (const p of this.plants) if (p.cooldown > 0) p.cooldown--;
+    for (const p of this.plants) {
+      if (p.cooldown > 0) p.cooldown--;
+      if (p.seedCooldown > 0) p.seedCooldown--;
+    }
     for (const c of this.corals) {
       if (c.cooldown > 0) c.cooldown--;
       if (c.stingCooldown > 0) c.stingCooldown--;
@@ -494,10 +696,13 @@ export class World {
     // 4. movement + drag + bounds every tick, using the last outputs
     //    (seekHide steering happens before integration)
     for (const f of this.fish) {
+      const px = f.x;
+      const py = f.y;
       this.applySeekHide(f, dt);
       integrateFish(f, dt, this.config);
       // sea floor: the fish's lower edge rests on the terrain at its current x
       f.y = Math.min(f.y, this.groundY(f.x) - f.size / 2 - 1);
+      f.distance += Math.sqrt((f.x - px) * (f.x - px) + (f.y - py) * (f.y - py));
     }
 
     // 5. metabolism (basal, scaled by toxin/resistance upkeep, + move); wounds
@@ -513,6 +718,16 @@ export class World {
       // dissolves into the ground grid once the mass-scaled threshold trips
       f.excreta += this.config.excretionFrac * basalCost(f.mass, dt, this.config);
       if (f.excreta >= this.config.excretaPerMass * f.mass) {
+        // seed dispersal: a carried seed is planted here (fish are the gardeners);
+        // at the plant cap the fish keeps carrying (no replacement, no loss)
+        if (f.carriedSeed && this.plants.length < this.config.maxPlants) {
+          const carried: CarriedSeed = f.carriedSeed;
+          f.carriedSeed = null;
+          const child = this.spawnPlant(f.x, 0, carried.genome);
+          child.energy = Math.min(child.maxEnergy, carried.energy);
+          const parent = this.plants.find((p) => p.id === carried.parentId);
+          if (parent) parent.offspring++;
+        }
         groundAdd(this.ground, f.x, f.excreta);
         f.excreta = 0;
       }
@@ -594,6 +809,7 @@ export class World {
         );
         target.energy -= transfer;
         f.energy = Math.min(f.maxEnergy, f.energy + transfer);
+        f.foodEnergy += transfer;
         if ((target.kind === 'plant' || target.kind === 'coral') && target.toxicity > 0) {
           f.energy -= target.toxicity * (1 - f.resistance) * transfer;
         }
@@ -618,9 +834,12 @@ export class World {
       if (stinging) c.energy -= 0.02 * factor * dt;
     }
 
-    // 7. reproduction (brain-gated), coral growth
+    // 7. reproduction (brain-gated), coral growth. Cap-safe: reproduction is
+    //    skipped entirely at the cap — never spawn-then-drop-oldest, never a
+    //    replacement (enforceCap only handles manual/initial over-spawns).
     for (let i = 0, n = this.fish.length; i < n; i++) {
       const f = this.fish[i];
+      if (this.fish.length >= this.config.maxFish) break;
       // cheap gates first; mate/genome allocation only once they pass
       if (this.lastOut(f, OUT_FISH_REPRO) <= 0.5) continue;
       if (f.cooldown !== 0) continue;
@@ -638,9 +857,11 @@ export class World {
       child.energy = provision;
       f.energy -= cost;
       f.cooldown = REPRO_COOLDOWN;
+      f.offspring++;
     }
     for (let i = 0, n = this.plants.length; i < n; i++) {
       const p = this.plants[i];
+      if (this.plants.length >= this.config.maxPlants) break;
       if (this.lastOut(p, OUT_PLANT_REPRO) <= 0.5) continue;
       if (p.energy <= reproThreshold(p, this.config) || p.cooldown !== 0) continue;
       const g = offspringGenome(p.genome, null, this.rng, this.innovation);
@@ -659,6 +880,7 @@ export class World {
       child.energy = provision;
       p.energy -= cost;
       p.cooldown = REPRO_COOLDOWN;
+      p.offspring++;
     }
     for (let i = 0, n = this.corals.length; i < n; i++) {
       const c = this.corals[i];
@@ -669,6 +891,7 @@ export class World {
       if (grow > 0 && c.size < 30 && fed) {
         const before = c.size;
         c.size = Math.min(30, c.size + 2 * grow * dt);
+        if (c.size > c.maxSize) c.maxSize = c.size;
         // benefit-matched growth cost: coralGrowthCostK times the marginal
         // water-uptake benefit per px (coralUptake * ambient * 0.8 / 30), so
         // growing pays back over the horizon encoded in coralGrowthCostK and
@@ -680,6 +903,7 @@ export class World {
           * (c.size - before);
       }
       if (this.lastOut(c, OUT_CORAL_LARVAE) <= 0.5) continue;
+      if (this.corals.length >= this.config.maxCorals) continue; // cap-safe: no spawn-then-drop
       if (c.energy <= reproThreshold(c, this.config) || c.cooldown !== 0) continue;
       // negative density dependence: skip larvae while the neighborhood is
       // crowded, so the population settles below the cap instead of booming
@@ -716,6 +940,7 @@ export class World {
       child.energy = provision;
       c.energy -= provision * 2;
       c.cooldown = this.config.coralReproCooldown;
+      c.offspring++;
     }
 
     // 8. food drift/decay (leaks energy into the water grid); worms crawl
@@ -765,6 +990,50 @@ export class World {
       if (fd.energy <= 0 || fd.age > fd.ttl) {
         if (fd.energy > 0) ambientAdd(this.ambient, fd.x, leakY, fd.energy);
         this.foods.splice(i, 1);
+      }
+    }
+
+    // 8b. seeds drift (no gravity) and are eaten PASSIVELY by overlapping fish
+    //     (no bite output, no bite cost): half the energy is food now, the
+    //     other half rides in the gut until the next excretion plants it.
+    //     Expired seeds decay half/half into the water and ground grids.
+    for (let i = this.seeds.length - 1; i >= 0; i--) {
+      const s = this.seeds[i];
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      if (s.x <= 0 || s.x >= WORLD_W) {
+        s.x = clamp(s.x, 0, WORLD_W);
+        s.vx = -s.vx;
+      }
+      if (s.y <= 0 || s.y >= WORLD_H) {
+        s.y = clamp(s.y, 0, WORLD_H);
+        s.vy = -s.vy;
+      }
+      s.age += dt;
+      let eaten = false;
+      for (const f of this.fish) {
+        const dx = f.x - s.x;
+        const dy = f.y - s.y;
+        if (dx * dx + dy * dy >= f.size * f.size) continue;
+        const half = s.energy * 0.5;
+        f.energy = Math.min(f.maxEnergy, f.energy + half);
+        f.foodEnergy += half;
+        if (!f.carriedSeed) {
+          f.carriedSeed = { genome: s.genome, energy: half, parentId: s.parentId };
+        }
+        eaten = true;
+        break;
+      }
+      if (eaten || s.age > s.ttl || s.energy <= 0) {
+        // fishless decay is deliberately lean (25% of the energy, split
+        // water/ground): seeds are a fish-powered dispersal strategy, and
+        // generous decay was fertilizing ungrazed stands into coral-thugging
+        // monocultures. The eaten path still credits the full half/half.
+        if (!eaten && s.energy > 0) {
+          ambientAdd(this.ambient, s.x, s.y, s.energy * 0.125);
+          groundAdd(this.ground, s.x, s.energy * 0.125);
+        }
+        this.seeds.splice(i, 1);
       }
     }
 
@@ -917,6 +1186,7 @@ export class World {
       if (grow > 0 && p.height < p.maxHeight) {
         const before = p.height;
         p.height = Math.min(p.maxHeight, p.height + 2 * grow * dt);
+        if (p.height > p.maxHeightReached) p.maxHeightReached = p.height;
         // benefit-matched growth cost: the same factors as the photosynthesis
         // rate per px at the crown (light * shade * surface genes), scaled by
         // growthCostK — growing a px costs roughly what that px earns over the
@@ -936,6 +1206,28 @@ export class World {
         // toxin production is free here; its cost is the exponential basal
         // multiplier applied to the accumulated toxicity in step 5
         p.toxicity = Math.min(1, p.toxicity + 0.02 * toxin * dt);
+      } else if (p.toxicity > p.genome.traits.toxicity) {
+        // toxicity is a maintained state, not a ratchet: without sustained
+        // toxin output it decays back toward the genome's baseline, so whole
+        // stands cannot lock at toxicity 1 and starve out herbivory
+        p.toxicity = Math.max(p.genome.traits.toxicity, p.toxicity - 0.02 * dt);
+      }
+      // seed output: drop when the brain says so, the plant can comfortably
+      // afford it, its seed cooldown has elapsed, and a seed slot is free
+      // (cap-safe: no eviction, the plant just keeps its energy and retries)
+      const seedCost = Math.min(SEED_COST_MAX, Math.max(SEED_COST_MIN, 0.12 * p.maxEnergy));
+      if (this.lastOut(p, OUT_PLANT_SEED) > 0.5 && p.seedCooldown === 0
+        && this.seeds.length < this.config.maxSeeds && p.energy >= seedCost * 3) {
+        p.energy -= seedCost;
+        p.seedsDropped++;
+        p.seedCooldown = SEED_COOLDOWN;
+        this.spawnSeed(
+          p.x,
+          p.y - p.height,
+          offspringGenome(p.genome, null, this.rng, this.innovation),
+          seedCost,
+          p.id,
+        );
       }
       p.swayPhase = (p.swayPhase + dt * 2) % TAU;
     }
@@ -956,10 +1248,14 @@ export class World {
       if (!fatallyWounded && f.energy > 0 && f.age <= f.lifespan) continue;
       this.fish.splice(i, 1);
       this.deaths++;
+      // natural deaths (starvation, age, wounds) evaluate for the elite
+      // archive; cap removals and floor churn never enter it
+      this.considerElite(f);
       if (killer !== undefined) {
         // killer takes half the carcass value; the rest dissolves into the water
         const gain = 0.5 * f.maxEnergy + 0.5 * Math.max(0, f.energy);
         killer.energy = Math.min(killer.maxEnergy, killer.energy + gain);
+        killer.foodEnergy += gain;
         // the remainder dissolves into the bottom water cell under the death
         // x — mid-water dumps showed up as vertical green columns unrelated
         // to the vents
@@ -974,6 +1270,12 @@ export class World {
     for (let i = this.plants.length - 1; i >= 0; i--) {
       const p = this.plants[i];
       if (p.energy <= 0 || p.age > p.lifespan) {
+        // natural deaths evaluate for the plant elite archive
+        eliteAdmit(
+          this.plantElites,
+          p.genome,
+          plantEliteScore(p.age, p.offspring, p.maxHeightReached, p.seedsDropped, p.toxicity),
+        );
         this.plants.splice(i, 1);
         this.deaths++;
         this.corpses.push({
@@ -985,6 +1287,8 @@ export class World {
     for (let i = this.corals.length - 1; i >= 0; i--) {
       const c = this.corals[i];
       if (c.energy <= 0 || c.age > c.lifespan) {
+        // natural deaths evaluate for the coral elite archive
+        eliteAdmit(this.coralElites, c.genome, coralEliteScore(c.age, c.offspring, c.maxSize));
         this.corals.splice(i, 1);
         this.deaths++;
         this.corpses.push({
@@ -1000,10 +1304,19 @@ export class World {
     this.enforceCap(this.corpses, this.config.maxCorpses);
     // fish floor (config.minFish, live-editable), every tick, last: a mass
     // die-off must never leave fewer than that visible for more than a tick
-    // (bootstrapped genomes, fixed rng order, capped by maxFish)
+    // (elite-derived genomes, fixed rng order, capped by maxFish)
     while (this.fish.length < this.config.minFish && this.fish.length < this.config.maxFish) {
       this.spawnImmigrantFish();
     }
+  }
+
+  /** Death-bed elite evaluation (natural deaths only — never cap removals). */
+  private considerElite(f: Fish): void {
+    eliteAdmit(
+      this.elites[dietBin(f.genome.traits.diet)],
+      f.genome,
+      eliteScore(f.foodEnergy, f.offspring, f.distance, f.age),
+    );
   }
 
   private enforceCap(arr: { age: number }[], cap: number): void {
@@ -1118,6 +1431,31 @@ export class World {
         best = e;
       }
     }
+    // an overlapping plant is FELT, not just seen: for herbivore-leaning fish,
+    // a plant whose foliage contains the fish and whose stem is in bite range
+    // wins over foods and corals even if those are nearer; a fish prey target
+    // stays only when it is actually closer than that plant's stem
+    if (f.genome.traits.diet < DIET_PLANT_MAX) {
+      const plants = this.plants;
+      let overlap: Plant | undefined;
+      let overlapD2 = Infinity;
+      for (let i = 0; i < plants.length; i++) {
+        const t = plants[i];
+        const cdx = t.x - f.x;
+        const cdy = t.y - t.height - f.y;
+        if (cdx * cdx + cdy * cdy > t.foliageRadius * t.foliageRadius) continue;
+        const d2 = distToSegmentSq(f.x, f.y, t.x, t.y, t.x, t.y - t.height);
+        if (d2 > range2) continue;
+        if (d2 < overlapD2) {
+          overlapD2 = d2;
+          overlap = t;
+        }
+      }
+      if (overlap && !(best && best.kind === 'fish' && bestD2 < overlapD2)) {
+        best = overlap;
+        bestD2 = overlapD2;
+      }
+    }
     return best;
   }
 
@@ -1137,6 +1475,10 @@ export class World {
     let mateD2 = Infinity; let mateB = 0; let mateId = 0;
     let coverD2 = Infinity; let coverB = 0; let coverId = 0;
     let coralD2 = Infinity; let coralB = 0; let coralId = 0;
+    // directional slots: closest plant foliage center / coral center in range
+    let plantDirD2 = Infinity; let plantDx = 0; let plantDy = 0;
+    let coralDirD2 = Infinity; let coralDx = 0; let coralDy = 0;
+    let seedDirD2 = Infinity; let seedDx = 0; let seedDy = 0;
     let neighbors = 0;
     let localTox = 0;
 
@@ -1199,7 +1541,8 @@ export class World {
     }
 
     // plants: cover slot (foliage center), local toxicity (root distance), seekHide target;
-    // for herbivore-leaning fish the nearest plant is also a prey (food-slot) candidate
+    // for herbivore-leaning fish the nearest plant is also a prey (food-slot)
+    // candidate — always when the fish sits inside the foliage, else by FOV
     const plants = this.plants;
     for (let i = 0; i < plants.length; i++) {
       const t = plants[i];
@@ -1209,8 +1552,19 @@ export class World {
       const dy = t.y - t.height - f.y;
       const d2 = rdx * rdx + dy * dy;
       if (d2 > range2) continue;
-      const dot = rdx * cosH + dy * sinH;
-      if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
+      // closest plant in range feeds the plantDx/plantDy directional inputs
+      if (d2 < plantDirD2) {
+        plantDirD2 = d2;
+        plantDx = rdx;
+        plantDy = dy;
+      }
+      // sitting inside the foliage means the plant is felt, not seen: it stays
+      // a food candidate even when its crown center is outside the FOV
+      const insideFoliage = d2 <= t.foliageRadius * t.foliageRadius;
+      if (!insideFoliage) {
+        const dot = rdx * cosH + dy * sinH;
+        if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
+      }
       const bearing = d2 > 0 ? (dy * cosH - rdx * sinH) / Math.sqrt(d2) : 0;
       if (d2 < coverD2 || (d2 === coverD2 && t.id < coverId)) {
         coverD2 = d2;
@@ -1233,12 +1587,33 @@ export class World {
       const d2 = dx * dx + dy * dy;
       if (t.toxicity > localTox && d2 <= range2) localTox = t.toxicity;
       if (d2 > range2) continue;
+      // closest coral in range feeds the coralDx/coralDy directional inputs
+      if (d2 < coralDirD2) {
+        coralDirD2 = d2;
+        coralDx = dx;
+        coralDy = dy;
+      }
       const dot = dx * cosH + dy * sinH;
       if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
       if (d2 < coralD2 || (d2 === coralD2 && t.id < coralId)) {
         coralD2 = d2;
         coralId = t.id;
         coralB = d2 > 0 ? (dy * cosH - dx * sinH) / Math.sqrt(d2) : 0;
+      }
+    }
+
+    // seeds: closest floating seed in range feeds the seedDx/seedDy inputs
+    // (brute force — the seed array is small and capped)
+    for (let i = 0; i < this.seeds.length; i++) {
+      const s = this.seeds[i];
+      const dx = s.x - f.x;
+      const dy = s.y - f.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > range2) continue;
+      if (d2 < seedDirD2) {
+        seedDirD2 = d2;
+        seedDx = dx;
+        seedDy = dy;
       }
     }
 
@@ -1271,6 +1646,18 @@ export class World {
     // edgeProximity: one signed neuron, -1 at the left wall, 0 at center,
     // +1 at the right wall
     inp[17] = clamp(f.x / (WORLD_W / 2) - 1, -1, 1);
+    // directional plant/coral offsets (foliage/coral center relative to the
+    // fish, normalized by vision range; +x right, +y down), 0 when none in range
+    inp[18] = plantDirD2 === Infinity ? 0 : clamp(plantDx / range, -1, 1);
+    inp[19] = plantDirD2 === Infinity ? 0 : clamp(plantDy / range, -1, 1);
+    inp[20] = coralDirD2 === Infinity ? 0 : clamp(coralDx / range, -1, 1);
+    inp[21] = coralDirD2 === Infinity ? 0 : clamp(coralDy / range, -1, 1);
+    // depth: 0 at the surface, 1 at the bottom
+    inp[22] = f.y / WORLD_H;
+    // directional offset to the closest floating seed (normalized by vision
+    // range; +x right, +y down), 0 when no seed is in range
+    inp[23] = seedDirD2 === Infinity ? 0 : clamp(seedDx / range, -1, 1);
+    inp[24] = seedDirD2 === Infinity ? 0 : clamp(seedDy / range, -1, 1);
 
     f.brain.think(inp, f.out);
     f.lastActivationTick = this.tick;

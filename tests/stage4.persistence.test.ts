@@ -143,11 +143,11 @@ describe('stage4: serializeWorld / deserializeWorld round trip', () => {
   it('round-trips plant and coral out vectors bit-exactly', () => {
     const a = buildWorld();
     for (let i = 0; i < 10; i++) a.step();
-    a.plants[0].out = Float32Array.from([0.25, -0.5, 1]);
+    a.plants[0].out = Float32Array.from([0.25, -0.5, 1, 0.75]);
     a.corals[0].out = Float32Array.from([-1, 0.75, 0.125]);
     const b = deserializeWorld(serializeWorld(a));
     expect([...b.plants.find((p) => p.id === a.plants[0].id)!.out])
-      .toEqual([...Float32Array.from([0.25, -0.5, 1])]);
+      .toEqual([...Float32Array.from([0.25, -0.5, 1, 0.75])]);
     expect([...b.corals.find((c) => c.id === a.corals[0].id)!.out])
       .toEqual([...Float32Array.from([-1, 0.75, 0.125])]);
   });
@@ -169,6 +169,98 @@ describe('stage4: serializeWorld / deserializeWorld round trip', () => {
   });
 });
 
+describe('stage4: v6 fields (lifetime stats, carried seed, drifting seeds)', () => {
+  it('round-trips fish lifetime stats (distance, foodEnergy, offspring) and a carried seed', () => {
+    const a = buildWorld();
+    const f = a.spawnFish(320, 180);
+    f.distance = 123.456;
+    f.foodEnergy = 9.875;
+    f.offspring = 3;
+    f.carriedSeed = {
+      genome: a.spawnPlant(320, WORLD_H).genome,
+      energy: 2.5,
+      parentId: 42,
+    };
+    const b = deserializeWorld(serializeWorld(a));
+    const g = b.fish.find((x) => x.id === f.id)!;
+    expect(g.distance).toBeCloseTo(123.456, 12);
+    expect(g.foodEnergy).toBeCloseTo(9.875, 12);
+    expect(g.offspring).toBe(3);
+    expect(g.carriedSeed, 'the carried seed survives the round trip').not.toBeNull();
+    expect(g.carriedSeed!.energy).toBeCloseTo(2.5, 12);
+    expect(g.carriedSeed!.parentId).toBe(42);
+    // the carried genome is the same structural genome (speciesId re-clusters)
+    expect(creatureGenomeJson(g.carriedSeed!.genome))
+      .toBe(creatureGenomeJson(f.carriedSeed!.genome));
+    // a fish without a carried seed stays null
+    const plain = b.fish.find((x) => x.id === a.fish[0].id)!;
+    expect(plain.carriedSeed).toBeNull();
+  });
+
+  it('round-trips plant stats (offspring, maxHeightReached, seedsDropped, seedCooldown) and coral stats (offspring, maxSize)', () => {
+    const a = buildWorld();
+    const p = a.plants[0];
+    p.offspring = 4;
+    p.maxHeightReached = 77.5;
+    p.seedsDropped = 6;
+    p.seedCooldown = 123;
+    const c = a.corals[0];
+    c.offspring = 2;
+    c.maxSize = 21.25;
+    const b = deserializeWorld(serializeWorld(a));
+    const lp = b.plants.find((x) => x.id === p.id)!;
+    expect(lp.offspring).toBe(4);
+    expect(lp.maxHeightReached).toBeCloseTo(77.5, 12);
+    expect(lp.seedsDropped).toBe(6);
+    expect(lp.seedCooldown).toBe(123);
+    const lc = b.corals.find((x) => x.id === c.id)!;
+    expect(lc.offspring).toBe(2);
+    expect(lc.maxSize).toBeCloseTo(21.25, 12);
+  });
+
+  it('round-trips the seeds array (drifting seeds keep genome, parent and motion)', () => {
+    const a = buildWorld();
+    const parent = a.plants[0];
+    const s1 = a.spawnSeed(100, 200, parent.genome, 12.5, parent.id);
+    const s2 = a.spawnSeed(900, 400, parent.genome, 60, parent.id);
+    s2.vx = -s2.vx; // both drift directions represented
+    expect(a.seeds).toHaveLength(2);
+    const b = deserializeWorld(serializeWorld(a));
+    expect(b.seeds).toHaveLength(2);
+    const l1 = b.seeds.find((x) => x.id === s1.id)!;
+    expect(l1.kind).toBe('seed');
+    expect(l1.x).toBeCloseTo(100, 12);
+    expect(l1.y).toBeCloseTo(200, 12);
+    expect(l1.energy).toBeCloseTo(12.5, 12);
+    expect(l1.parentId).toBe(parent.id);
+    expect(l1.ttl).toBe(s1.ttl);
+    expect(creatureGenomeJson(l1.genome)).toBe(creatureGenomeJson(s1.genome));
+    const l2 = b.seeds.find((x) => x.id === s2.id)!;
+    expect(l2.vx).toBe(s2.vx);
+    // seeds count against maxSeeds on load
+    const doc = JSON.parse(serializeWorld(a));
+    doc.config.maxSeeds = 1;
+    expect(() => deserializeWorld(JSON.stringify(doc))).toThrow(/seeds exceeds maxSeeds 1/);
+  });
+
+  it('seeds participate in id continuity: a fresh spawn after load never reuses a seed id', () => {
+    const a = buildWorld();
+    a.spawnSeed(500, 300, a.plants[0].genome, 10, a.plants[0].id);
+    for (let i = 0; i < 5; i++) a.step();
+    const doc = JSON.parse(serializeWorld(a));
+    const savedNextId = doc.nextId;
+    const b = deserializeWorld(JSON.stringify(doc));
+    const allIds = [...b.fish, ...b.plants, ...b.corals, ...b.foods, ...b.vents, ...b.corpses, ...b.seeds]
+      .map((e) => e.id);
+    expect(Math.max(...allIds)).toBeLessThan(savedNextId);
+    b.spawnSeed(600, 300, b.plants[0].genome, 10, b.plants[0].id);
+    const ids = [...b.fish, ...b.plants, ...b.corals, ...b.foods, ...b.vents, ...b.corpses, ...b.seeds]
+      .map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(Math.max(...b.seeds.map((s) => s.id))).toBe(savedNextId);
+  });
+});
+
 describe('stage4: persistence failure modes', () => {
   it('deserializeWorld throws a controlled error on corrupt JSON', () => {
     expect(() => deserializeWorld('{not valid json')).toThrow();
@@ -180,7 +272,7 @@ describe('stage4: persistence failure modes', () => {
     expect(() => deserializeWorld(doc)).toThrow(/unsupported save version/);
   });
 
-  it(`saves carry SAVE_VERSION ${SAVE_VERSION} and older saves are rejected with a clear message`, () => {
+  it(`saves carry SAVE_VERSION ${SAVE_VERSION} and older saves (v1..v5, incl. the pre-seed v5) are rejected with a clear message`, () => {
     const a = buildWorld();
     for (let i = 0; i < 5; i++) a.step();
     expect(JSON.parse(serializeWorld(a)).version).toBe(SAVE_VERSION);

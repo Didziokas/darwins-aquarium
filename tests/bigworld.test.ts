@@ -61,8 +61,8 @@ function fishGenome(
   appearance: Partial<AppearanceGenes> = {},
 ): Genome {
   const nodes = [];
-  for (let i = 1; i <= 18; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 19; i <= 23; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
+  for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 26; i <= 30; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
   return {
     type: 'fish',
     nodes,
@@ -76,7 +76,7 @@ function fishGenome(
 function plantGenome(traits: Partial<TraitGenes>, appearance: Partial<AppearanceGenes> = {}): Genome {
   const nodes = [];
   for (let i = 1; i <= 5; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 6; i <= 8; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  for (let i = 6; i <= 9; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return {
     type: 'plant',
     nodes,
@@ -159,12 +159,12 @@ describe('bigworld: immigrant floor fish', () => {
     const w = new World(202);
     const school: Fish[] = [];
     for (let i = 0; i < 70; i++) {
-      // random genome with the reproduce output (22) pinned low: no school fish
+      // random genome with the reproduce output (29) pinned low: no school fish
       // may breed during the kill step — a mid-water newborn would otherwise
       // masquerade as a "newcomer" that never entered at an edge
       const g = randomGenome('fish', w.rng, w.innovation);
       for (const n of g.nodes) {
-        if (n.type === 'output' && n.id === 22) n.bias = -10;
+        if (n.type === 'output' && n.id === 29) n.bias = -10;
       }
       school.push(w.spawnFish(w.rng.float(30, WORLD_W - 30), w.rng.float(30, WORLD_H - 30), g));
     }
@@ -270,7 +270,7 @@ describe('bigworld: food energies and the doubled bite transfer', () => {
       const w = new World(208, { ...QUIET, maxFish: 2 }); // dummy + biter [+ plant]
       w.spawnFish(20, 20, fishGenome({})); // parity dummy: the biter (id 4) thinks on step 1
       const biter = w.spawnFish(320, w.groundY(320) - 5, fishGenome(
-        { diet: 0.1 }, [[1, 21, 5]], { 21: 5 }, // output 21 = bite, pinned high
+        { diet: 0.1 }, [[1, 28, 5]], { 28: 5 }, // output 28 = bite, pinned high
       ));
       biter.energy = 0.5 * biter.maxEnergy;
       if (withPlant) w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0 }));
@@ -295,7 +295,7 @@ describe('bigworld: food energies and the doubled bite transfer', () => {
       const w = new World(209, { ...QUIET, maxFish });
       w.spawnFish(20, 20, fishGenome({})); // parity dummy: the parent (id 4) thinks on step 1
       const parent = w.spawnFish(320, 180, fishGenome(
-        { size: 1, repro }, [[11, 22, 10]], // input 11 = energyFrac -> output 22 = reproduce
+        { size: 1, repro }, [[11, 29, 10]], // input 11 = energyFrac -> output 29 = reproduce
       ));
       parent.energy = 0.5 * parent.maxEnergy;
       return { world: w, parent };
@@ -451,7 +451,7 @@ describe('bigworld: water settling pools nutrients above the seabed', () => {
 describe('bigworld: roster type labels', () => {
   it('every SpeciesRosterEntry carries the CreatureKind of its representative genome', () => {
     const w = new World(210, { ...QUIET, maxFish: 1 });
-    const f = w.spawnFish(320, 180, fishGenome({}, [[1, 19, 2.5]]));
+    const f = w.spawnFish(320, 180, fishGenome({}, [[1, 26, 2.5]]));
     const p = w.spawnPlant(100, WORLD_H, plantGenome({}));
     const c = w.spawnCoral(200, WORLD_H, coralGenome({}));
     const roster = w.speciesRoster();

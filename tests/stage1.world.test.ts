@@ -15,11 +15,11 @@ const ZERO_APPEARANCE: AppearanceGenes = {
 
 type Conn = [from: number, to: number, weight: number];
 
-/** Fish genome: inputs 1..18, outputs 19..23 (thrust, turn, bite, reproduce, seekHide). */
+/** Fish genome: inputs 1..25, outputs 26..30 (thrust, turn, bite, reproduce, seekHide). */
 function fishGenome(traits: Partial<TraitGenes>, conns: Conn[] = []): Genome {
   const nodes = [];
-  for (let i = 1; i <= 18; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 19; i <= 23; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 26; i <= 30; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return {
     type: 'fish',
     nodes,
@@ -30,11 +30,11 @@ function fishGenome(traits: Partial<TraitGenes>, conns: Conn[] = []): Genome {
   };
 }
 
-/** Plant genome: inputs 1..5, outputs 6..8 (grow, reproduce, toxin). */
+/** Plant genome: inputs 1..5, outputs 6..9 (grow, reproduce, toxin, dropSeed). */
 function plantGenome(traits: Partial<TraitGenes>, appearance: Partial<AppearanceGenes>, conns: Conn[] = []): Genome {
   const nodes = [];
   for (let i = 1; i <= 5; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 6; i <= 8; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  for (let i = 6; i <= 9; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return {
     type: 'plant',
     nodes,
@@ -263,8 +263,8 @@ describe('stage1 world: reproduction plumbing', () => {
     // floor must not fill the world with maintenance fish around the pair
     const w = new World(13, { maxFish: 3 });
     spawnParityDummy(w);
-    // input 11 = energyFrac, output 22 = reproduce
-    const parent = w.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0 }, [[11, 22, 10]]));
+    // input 11 = energyFrac, output 29 = reproduce
+    const parent = w.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0 }, [[11, 29, 10]]));
     parent.energy = 0.9 * parent.maxEnergy;
     const energyBefore = parent.energy;
     w.step();
@@ -300,14 +300,14 @@ describe('stage1 world: reproduction plumbing', () => {
     // world so the fish floor stays out of the way.
     const below = new World(13, { maxFish: 2 }); // dummy + parent
     spawnParityDummy(below);
-    const fLow = below.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0.5 }, [[11, 22, 10]]));
+    const fLow = below.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0.5 }, [[11, 29, 10]]));
     fLow.energy = 0.42 * fLow.maxEnergy; // below the mapped threshold (0.425)
     below.step();
     expect(below.fish.length).toBe(2); // no child yet
 
     const above = new World(13, { maxFish: 3 }); // dummy + parent + child
     spawnParityDummy(above);
-    const fHigh = above.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0.5 }, [[11, 22, 10]]));
+    const fHigh = above.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0.5 }, [[11, 29, 10]]));
     fHigh.energy = 0.8 * fHigh.maxEnergy; // above threshold and above the afford gate
     above.step();
     expect(above.fish.length).toBe(3); // child spawned
@@ -359,13 +359,13 @@ describe('stage1 world: ambient grid', () => {
     // exact float32 pins on seed 19 (big-world round: 1280x720, two vents,
     // MIN_FISH floor fish; food spawns disabled, pulse included in the run;
     // re-measured after the rng Box-Muller fix, after the vent/death-water
-    // alignment, and after the round-5 halving of MIN_FISH to 30). The doubled
-    // world dilutes the
+    // alignment, after the round-5 halving of MIN_FISH to 30, and after the
+    // round-7 balance pass (lean 25% seed decay)). The doubled world dilutes
     // pulse across 4x the cells, so the absolute values are far smaller than
     // the round-3 pins — they are pinned exactly, not loosely:
     expect(seen[0]).toBe(8.658309980091872e-7);
     expect(seen[1]).toBe(6.677857919412666e-12);
-    expect(seen[2]).toBe(7.8638981421262509e-22);
+    expect(seen[2]).toBe(7.863900666481148e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

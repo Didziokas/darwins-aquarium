@@ -15,7 +15,7 @@
  */
 import { DEFAULT_CONFIG, WORLD_H, WORLD_W } from '../core/config';
 import type { WorldConfig } from '../core/config';
-import type { Coral, Corpse, Entity, Fish, Food, Plant, Vent } from '../core/types';
+import type { CarriedSeed, Coral, Corpse, Entity, Fish, Food, Plant, Seed, Vent } from '../core/types';
 import type { Rng } from '../core/rng';
 import { makeRng } from '../core/rng';
 import { makeInnovationTracker } from '../sim/genome';
@@ -24,11 +24,12 @@ import { APPEARANCE_KEYS, IO, TRAIT_KEYS } from '../sim/genome';
 import { createBrain } from '../sim/brain/brain';
 import { World } from '../sim/world';
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 6;
 export const STORAGE_KEY = 'darwins-aquarium-save';
 export const AUTOSAVE_MS = 30_000;
 
 const FOOD_KINDS = ['worm', 'dragonfly', 'larva'] as const;
+const SEED_KINDS = ['seed'] as const;
 const GENOME_TYPES = ['fish', 'plant', 'coral'] as const;
 const NODE_TYPES = ['input', 'hidden', 'output'] as const;
 
@@ -145,6 +146,12 @@ export function serializeWorld(world: World): string {
       age: f.age, lifespan: f.lifespan, cooldown: f.cooldown,
       toxicity: f.toxicity, resistance: f.resistance, hiding: f.hiding,
       parentId: f.parentId,
+      distance: f.distance, foodEnergy: f.foodEnergy, offspring: f.offspring,
+      carriedSeed: f.carriedSeed === null ? null : {
+        genome: serializeGenome(f.carriedSeed.genome),
+        energy: f.carriedSeed.energy,
+        parentId: f.carriedSeed.parentId,
+      },
       lastActivationTick: f.lastActivationTick, excreta: f.excreta,
       wounds: f.wounds, lastBiterId: f.lastBiterId, lastBiteTick: f.lastBiteTick,
       // Last think outputs: fish that skip their next think tick (think gating)
@@ -156,6 +163,8 @@ export function serializeWorld(world: World): string {
       id: p.id, x: p.x, y: p.y, height: p.height, maxHeight: p.maxHeight,
       energy: p.energy, maxEnergy: p.maxEnergy, age: p.age, lifespan: p.lifespan,
       foliageRadius: p.foliageRadius, cooldown: p.cooldown, toxicity: p.toxicity,
+      seedCooldown: p.seedCooldown, offspring: p.offspring,
+      maxHeightReached: p.maxHeightReached, seedsDropped: p.seedsDropped,
       swayPhase: p.swayPhase, out: Array.from(p.out),
       genome: serializeGenome(p.genome),
     })),
@@ -163,8 +172,14 @@ export function serializeWorld(world: World): string {
       id: c.id, x: c.x, y: c.y, size: c.size, energy: c.energy,
       maxEnergy: c.maxEnergy, age: c.age, lifespan: c.lifespan,
       cooldown: c.cooldown, stingCooldown: c.stingCooldown, toxicity: c.toxicity,
-      pulsePhase: c.pulsePhase, out: Array.from(c.out),
+      pulsePhase: c.pulsePhase, offspring: c.offspring, maxSize: c.maxSize,
+      out: Array.from(c.out),
       genome: serializeGenome(c.genome),
+    })),
+    seeds: world.seeds.map((s) => ({
+      id: s.id, kind: s.kind, x: s.x, y: s.y, vx: s.vx, vy: s.vy,
+      energy: s.energy, genome: serializeGenome(s.genome), parentId: s.parentId,
+      age: s.age, ttl: s.ttl,
     })),
   };
   return JSON.stringify(doc);
@@ -285,6 +300,37 @@ function validateOut(raw: unknown, n: number, what: string): Float32Array {
   return Float32Array.from(arr.map((v, j) => finiteNum(v, what + '[' + j + ']')));
 }
 
+function validateCarriedSeed(raw: unknown, what: string): CarriedSeed | null {
+  if (raw === undefined || raw === null) return null;
+  const o = asObject(raw, what);
+  const parentId = o.parentId === undefined ? -1 : intNum(o.parentId, what + '.parentId');
+  if (parentId < -1) fail(what + '.parentId must be >= -1');
+  return {
+    genome: validateGenome(o.genome, what + '.genome'),
+    energy: nonNegNum(o.energy, what + '.energy'),
+    parentId,
+  };
+}
+
+function validateSeed(raw: unknown, i: number): Seed {
+  const o = asObject(raw, 'seeds[' + i + ']');
+  const parentId = o.parentId === undefined ? -1 : intNum(o.parentId, 'seeds[' + i + '].parentId');
+  if (parentId < -1) fail('seeds[' + i + '].parentId must be >= -1');
+  return {
+    id: intNum(o.id, 'seeds[' + i + '].id'),
+    kind: enumVal(o.kind, SEED_KINDS, 'seeds[' + i + '].kind'),
+    x: finiteNum(o.x, 'seeds[' + i + '].x'),
+    y: finiteNum(o.y, 'seeds[' + i + '].y'),
+    vx: finiteNum(o.vx, 'seeds[' + i + '].vx'),
+    vy: finiteNum(o.vy, 'seeds[' + i + '].vy'),
+    energy: nonNegNum(o.energy, 'seeds[' + i + '].energy'),
+    genome: validateGenome(o.genome, 'seeds[' + i + '].genome'),
+    parentId,
+    age: nonNegNum(o.age, 'seeds[' + i + '].age'),
+    ttl: nonNegNum(o.ttl, 'seeds[' + i + '].ttl'),
+  };
+}
+
 function validateFish(raw: unknown, i: number): Fish {
   const o = asObject(raw, 'fish[' + i + ']');
   const genome = validateGenome(o.genome, 'fish[' + i + '].genome');
@@ -318,6 +364,11 @@ function validateFish(raw: unknown, i: number): Fish {
     wounds: nonNegNum(o.wounds, 'fish[' + i + '].wounds'),
     lastBiterId: intNum(o.lastBiterId, 'fish[' + i + '].lastBiterId'),
     lastBiteTick: nonNegInt(o.lastBiteTick, 'fish[' + i + '].lastBiteTick'),
+    // Lifetime perf stats postdate v5 saves; default them to a clean slate.
+    distance: o.distance === undefined ? 0 : nonNegNum(o.distance, 'fish[' + i + '].distance'),
+    foodEnergy: o.foodEnergy === undefined ? 0 : nonNegNum(o.foodEnergy, 'fish[' + i + '].foodEnergy'),
+    offspring: o.offspring === undefined ? 0 : nonNegInt(o.offspring, 'fish[' + i + '].offspring'),
+    carriedSeed: validateCarriedSeed(o.carriedSeed, 'fish[' + i + '].carriedSeed'),
     out: validateOut(o.out, IO.fish.outputs, 'fish[' + i + '].out'),
   };
 }
@@ -340,7 +391,11 @@ function validatePlant(raw: unknown, i: number): Plant {
     genome,
     brain: createBrain(genome),
     cooldown: nonNegInt(o.cooldown, 'plants[' + i + '].cooldown'),
+    seedCooldown: nonNegInt(o.seedCooldown, 'plants[' + i + '].seedCooldown'),
     toxicity: gene01(o.toxicity, 'plants[' + i + '].toxicity'),
+    offspring: nonNegInt(o.offspring, 'plants[' + i + '].offspring'),
+    maxHeightReached: nonNegNum(o.maxHeightReached, 'plants[' + i + '].maxHeightReached'),
+    seedsDropped: nonNegInt(o.seedsDropped, 'plants[' + i + '].seedsDropped'),
     swayPhase: finiteNum(o.swayPhase, 'plants[' + i + '].swayPhase'),
     out: validateOut(o.out, IO.plant.outputs, 'plants[' + i + '].out'),
   };
@@ -365,6 +420,8 @@ function validateCoral(raw: unknown, i: number): Coral {
     stingCooldown: nonNegInt(o.stingCooldown, 'corals[' + i + '].stingCooldown'),
     toxicity: gene01(o.toxicity, 'corals[' + i + '].toxicity'),
     pulsePhase: finiteNum(o.pulsePhase, 'corals[' + i + '].pulsePhase'),
+    offspring: nonNegInt(o.offspring, 'corals[' + i + '].offspring'),
+    maxSize: nonNegNum(o.maxSize, 'corals[' + i + '].maxSize'),
     out: validateOut(o.out, IO.coral.outputs, 'corals[' + i + '].out'),
   };
 }
@@ -391,7 +448,7 @@ export function deserializeWorld(json: string): World {
   const rngState = intNum(d.rngState, 'rngState');
 
   const cfg = validateConfig(d.config);
-  const capOf = (key: 'maxFish' | 'maxPlants' | 'maxCorals' | 'maxFoods' | 'maxCorpses'): number =>
+  const capOf = (key: 'maxFish' | 'maxPlants' | 'maxCorals' | 'maxFoods' | 'maxCorpses' | 'maxSeeds'): number =>
     typeof cfg[key] === 'number' && Number.isFinite(cfg[key]) ? cfg[key] : DEFAULT_CONFIG[key];
 
   const fish = asArray(d.fish, 'fish').map(validateFish);
@@ -399,12 +456,14 @@ export function deserializeWorld(json: string): World {
   const corals = asArray(d.corals, 'corals').map(validateCoral);
   const foods = asArray(d.foods, 'foods').map(validateFood);
   const corpses = asArray(d.corpses, 'corpses').map(validateCorpse);
+  const seeds = asArray(d.seeds, 'seeds').map(validateSeed);
   const vents = asArray(d.vents, 'vents').map(validateVent);
   if (fish.length > capOf('maxFish')) fail(fish.length + ' fish exceeds maxFish ' + capOf('maxFish'));
   if (plants.length > capOf('maxPlants')) fail(plants.length + ' plants exceeds maxPlants ' + capOf('maxPlants'));
   if (corals.length > capOf('maxCorals')) fail(corals.length + ' corals exceeds maxCorals ' + capOf('maxCorals'));
   if (foods.length > capOf('maxFoods')) fail(foods.length + ' foods exceeds maxFoods ' + capOf('maxFoods'));
   if (corpses.length > capOf('maxCorpses')) fail(corpses.length + ' corpses exceeds maxCorpses ' + capOf('maxCorpses'));
+  if (seeds.length > capOf('maxSeeds')) fail(seeds.length + ' seeds exceeds maxSeeds ' + capOf('maxSeeds'));
 
   const ambRaw = asObject(d.ambient, 'ambient');
   const cols = intNum(ambRaw.cols, 'ambient.cols');
@@ -449,7 +508,7 @@ export function deserializeWorld(json: string): World {
   // Fallback for old saves without a serialized nextId: derived from the
   // validated arrays here (not from the world's arrays) so ordering cannot
   // matter.
-  const savedMaxId = Math.max(0, ...[fish, plants, corals, foods, corpses, vents]
+  const savedMaxId = Math.max(0, ...[fish, plants, corals, foods, corpses, seeds, vents]
     .flat()
     .map((e) => e.id));
 
@@ -481,6 +540,7 @@ export function deserializeWorld(json: string): World {
   for (const v of vents) world.vents.push(v);
   for (const c of corpses) world.corpses.push(c);
   for (const fd of foods) world.foods.push(fd);
+  for (const s of seeds) world.seeds.push(s);
   for (const f of fish) world.fish.push(f);
   for (const p of plants) world.plants.push(p);
   for (const c of corals) world.corals.push(c);

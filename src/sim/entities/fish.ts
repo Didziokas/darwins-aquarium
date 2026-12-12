@@ -40,5 +40,9 @@ export function makeFish(id: number, x: number, y: number, genome: Genome, rng: 
     wounds: 0,
     lastBiterId: 0,
     lastBiteTick: 0,
+    distance: 0,
+    foodEnergy: 0,
+    offspring: 0,
+    carriedSeed: null,
   };
 }

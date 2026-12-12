@@ -10,7 +10,7 @@ import type { Genome } from './sim/genome';
 import { render } from './render/renderer';
 import { mountPanels } from './ui/panels';
 import type { PanelHandle } from './ui/panels';
-import { mountTools } from './ui/tools';
+import { mountTools, pickCreatureAt } from './ui/tools';
 import type { ToolHandle } from './ui/tools';
 import { findCreature, mountInspector } from './ui/inspector';
 import type { InspectorHandle } from './ui/inspector';
@@ -135,33 +135,11 @@ canvas.addEventListener('pointerdown', (ev: PointerEvent) => {
   const x = (ev.clientX - rect.left) / scale;
   const y = (ev.clientY - rect.top) / scale;
   if (tools.getMode() === 'select') {
-    selectionId = pickEntity(x, y);
+    selectionId = pickCreatureAt(world, x, y);
   } else {
     tools.spawnAt(x, y);
   }
 });
-
-/** Nearest fish/plant/coral within its own radius, or -1 to clear. */
-function pickEntity(x: number, y: number): number {
-  let bestId = -1;
-  let bestD = Infinity;
-  const consider = (id: number, cx: number, cy: number, radius: number): void => {
-    const d = Math.hypot(x - cx, y - cy);
-    if (d <= radius && d < bestD) {
-      bestD = d;
-      bestId = id;
-    }
-  };
-  for (const f of world.fish) consider(f.id, f.x, f.y, f.size);
-  // Plants are rooted at the floor with foliage up top: test both anchor points.
-  for (const p of world.plants) {
-    const r = Math.max(10, p.foliageRadius + 4);
-    consider(p.id, p.x, p.y, r);
-    consider(p.id, p.x, p.y - p.height, r);
-  }
-  for (const c of world.corals) consider(c.id, c.x, c.y, c.size);
-  return bestId;
-}
 
 // ---- main loop -------------------------------------------------------------
 

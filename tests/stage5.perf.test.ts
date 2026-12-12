@@ -45,11 +45,12 @@ function buildWorld(fishCount: number = FISH): World {
   const w = new World(SEED, { basal: 0, plantBasal: 0, moveCostK: 0 });
   for (let i = 0; i < fishCount; i++) {
     const g = randomGenome('fish', w.rng, w.innovation);
-    // pin the bite (20) and reproduce (21) outputs low so the population is
+    // pin the bite (28) and reproduce (29) outputs low so the population is
     // stable across the window: no bite costs, no kills, no birth/cap churn —
     // perception, brains and movement stay fully random and active
+    // (output ids follow IO.fish: 25 inputs -> outputs 26..30)
     for (const n of g.nodes) {
-      if (n.type === 'output' && (n.id === 21 || n.id === 22)) n.bias = -10;
+      if (n.type === 'output' && (n.id === 28 || n.id === 29)) n.bias = -10;
     }
     w.spawnFish(
       w.rng.float(20, WORLD_W - 20),

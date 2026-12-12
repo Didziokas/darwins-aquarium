@@ -63,6 +63,7 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
     + '<canvas id="sprite-preview"></canvas>'
     + '<div id="ins-kind" class="ins-kind"></div>'
     + '<div id="ins-status" class="ins-status"></div>'
+    + '<div id="ins-perf" class="ins-status ins-perf"></div>'
     + '<div class="energy-bar"><div id="energy-fill" class="energy-fill"></div></div>'
     + '<div id="gene-grid" class="gene-grid"></div>'
     + '<label>brain</label>'
@@ -107,9 +108,10 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
 
   const kindEl = panel.querySelector<HTMLElement>('#ins-kind');
   const statusEl = panel.querySelector<HTMLElement>('#ins-status');
+  const perfEl = panel.querySelector<HTMLElement>('#ins-perf');
   const energyFill = panel.querySelector<HTMLElement>('#energy-fill');
   const geneGrid = panel.querySelector<HTMLElement>('#gene-grid');
-  if (!kindEl || !energyFill || !geneGrid || !statusEl) throw new Error('inspector elements missing');
+  if (!kindEl || !energyFill || !geneGrid || !statusEl || !perfEl) throw new Error('inspector elements missing');
 
   // Build the gene rows once; values update in place each frame. The fish-only
   // rows (diet, biteForce) are hidden for plants/corals, which have no diet or
@@ -220,6 +222,21 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
     for (const key of APPEARANCE_ROWS) {
       geneValues.get(key)!.textContent = genome.appearance[key].toFixed(2);
     }
+  }
+
+  /** Fish lifetime performance, shown only for fields the sim actually adds. */
+  function fishPerfText(e: Fish): string {
+    const perf = e as unknown as { distance?: unknown; foodEnergy?: unknown; offspring?: unknown };
+    const num = (v: unknown): number | null =>
+      typeof v === 'number' && Number.isFinite(v) ? v : null;
+    const parts: string[] = [];
+    const distance = num(perf.distance);
+    const food = num(perf.foodEnergy);
+    const offspring = num(perf.offspring);
+    if (distance !== null) parts.push('dist ' + Math.round(distance) + ' px');
+    if (food !== null) parts.push('food ' + Math.round(food) + ' E');
+    if (offspring !== null) parts.push('offspring ' + Math.round(offspring));
+    return parts.join(' \u00b7 ');
   }
 
   // ---- brain graph ---------------------------------------------------------
@@ -454,13 +471,21 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       // Fish-only status; plants/corals have neither flag, excreta nor wounds.
       if (e.kind === 'fish') {
         statusEl.style.display = '';
-        // Two compact rows so neither line can overflow the panel width.
+        // Compact rows so no line overflows the panel width.
+        const carried = (e as unknown as { carriedSeed?: unknown }).carriedSeed;
+        const seedLine = carried === undefined ? '' : '\ncarrying seed: ' + (carried ? 'yes' : 'no');
         statusEl.textContent = 'hiding: ' + (e.hiding ? 'yes' : 'no')
           + ' \u00b7 excreta: ' + e.excreta.toFixed(2) + ' E'
-          + '\nwounds: ' + e.wounds.toFixed(2);
+          + '\nwounds: ' + e.wounds.toFixed(2)
+          + seedLine;
+        const perf = fishPerfText(e);
+        perfEl.textContent = perf;
+        perfEl.style.display = perf ? '' : 'none';
       } else {
         statusEl.style.display = 'none';
         statusEl.textContent = '';
+        perfEl.style.display = 'none';
+        perfEl.textContent = '';
       }
       energyFill.style.width = (Math.max(0, Math.min(1, e.energy / e.maxEnergy)) * 100).toFixed(1) + '%';
       drawGenes(e.genome, e.kind === 'fish');
