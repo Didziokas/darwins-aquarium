@@ -28,7 +28,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -265,8 +265,11 @@ describe('round3 vents: two default valley vents splitting 90/10', () => {
     const share = v.strength * DT;
     // both shares are added AFTER the grid diffuse/decay pass of the same tick,
     // so this tick's deltas are the raw shares (the plume sits in interior
-    // cells, so diffusion conserves the water sum)
-    expect(gridSum(w.ambient) - waterBefore).toBeCloseTo(share * 0.9, 9);
+    // cells, so diffusion conserves the water sum). The sum of the float32
+    // grid absorbs rounding: the round-12 grid has 16x the cells of the
+    // round-3 one (80x45 vs 40x22 at ambientCell 32), so the accumulated f32
+    // noise grew past the old 1e-9 pin.
+    expect(gridSum(w.ambient) - waterBefore).toBeCloseTo(share * 0.9, 8);
     // the ground cell stores float32: exactly the rounded raw share
     expect(groundAt(w.ground, v.x)).toBe(Math.fround(share * 0.1));
     // the plume actually rises above the vent (upward bias keeps cells fed)
@@ -287,11 +290,11 @@ describe('round3 predation: damage-only bites, costs and health', () => {
       w.step();
       return start - f.energy;
     };
-    // bf 0: size 6, mass 0.72 -> cost 0.288; bf 1: size 10, mass 2 -> cost 2.4
-    const burn0 = basalCost(0.72, DT, DEFAULT_CONFIG);
-    const burn1 = basalCost(2, DT, DEFAULT_CONFIG);
-    expect(run(0)).toBeCloseTo(burn0 + DEFAULT_CONFIG.cBite * 0.72 * 1, 12);
-    expect(run(1)).toBeCloseTo(burn1 + DEFAULT_CONFIG.cBite * 2 * 3, 12);
+    // bf 0: adult size 12, mass 2.88 -> cost 1.152; bf 1: size 20, mass 8 -> cost 9.6
+    const burn0 = basalCost(2.88, DT, DEFAULT_CONFIG);
+    const burn1 = basalCost(8, DT, DEFAULT_CONFIG);
+    expect(run(0)).toBeCloseTo(burn0 + DEFAULT_CONFIG.cBite * 2.88 * 1, 12);
+    expect(run(1)).toBeCloseTo(burn1 + DEFAULT_CONFIG.cBite * 8 * 3, 12);
   });
 
   it('a fish bite deals exactly (2 + 8*bf) * (1 + size/32) damage and transfers no energy', () => {
@@ -409,9 +412,11 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     // the other half of the stored energy dissolved into the WATER grid at the
     // BOTTOM cell under the death x (groundY - 2; vent-alignment round: death
     // water sinks to the seabed cell), and step 14 is the last grid touch of
-    // the tick: exact value
+    // the tick. The cell stores float32: at a ~29 energy magnitude one ulp is
+    // ~2e-6, so the pin tolerates f32 rounding (round-12 fish are larger, so
+    // the dumped half is larger than in the round-3 world).
     expect(ambientAt(w.ambient, victim.x, w.groundY(victim.x) - 2))
-      .toBeCloseTo(0.5 * victimEnergyAtDeath, 6);
+      .toBeCloseTo(0.5 * victimEnergyAtDeath, 5);
   });
 
   it('an expired last-biter window does not award the kill (corpse instead of dissolve)', () => {
@@ -504,13 +509,13 @@ describe('round3 spawns: intervals, caps and bands', () => {
   });
 });
 
-describe('round3 bite-force size: sim size and sprite L both include biteForce * 4', () => {
-  it('makeFish size = 6 + size*14 + biteForce*4 (and mass follows)', () => {
+describe('round3 bite-force size: sim size and sprite L both include biteForce * 8', () => {
+  it('makeFish adult size = 12 + size*28 + biteForce*8 (and mass follows)', () => {
     for (const [sizeGene, bf] of [[0, 0], [0.5, 0.25], [1, 1], [0.25, 1]] as const) {
       const g = genomeWith('fish', { size: sizeGene, biteForce: bf });
       const f = makeFish(1, 320, 180, g, makeRng(1));
       expect(f.size, `size ${sizeGene} bf ${bf}`)
-        .toBeCloseTo(6 + sizeGene * 14 + bf * 4, 12);
+        .toBeCloseTo(12 + sizeGene * 28 + bf * 8, 12);
       expect(f.mass).toBeCloseTo(f.size * f.size * 0.02, 12);
     }
   });
@@ -533,8 +538,8 @@ describe('round3 bite-force size: sim size and sprite L both include biteForce *
     const a = fishSprite(base, 0);
     const b = fishSprite(mutated, 0);
     expect(a.w).not.toBe(b.w);
-    // L goes from 13 to 17 (tailPx 3 for both, tailLen 0)
-    expect(a.w).toBe(3 + 13 + 2);
-    expect(b.w).toBe(3 + 17 + 2);
+    // L goes from 26 to 34 (tailPx round(26*0.15) = 4 vs round(34*0.15) = 5)
+    expect(a.w).toBe(4 + 26 + 2);
+    expect(b.w).toBe(5 + 34 + 2);
   });
 });

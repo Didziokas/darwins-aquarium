@@ -1,5 +1,5 @@
 /**
- * Big-world round coverage (1280x720, caps 200/80/60/120/60, two valley
+ * Big-world round coverage (round 12 world: 2560x1440, caps 200/80/60/120/60, two valley
  * vents, 10x lifespans, per-tick fish floor MIN_FISH 30, edge-entry immigrant
  * fish, cursor worm/dragonfly entry, richer food energies, lower fish repro
  * thresholds, trapezoid tails, roster type labels):
@@ -45,7 +45,7 @@ import type { Fish } from '../src/core/types';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -105,9 +105,9 @@ function coralGenome(traits: Partial<TraitGenes>): Genome {
 const QUIET = { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 };
 
 describe('bigworld: dimensions, caps and the per-tick fish floor', () => {
-  it('the world is 1280x720 and the caps are 200/80/60/120/60', () => {
-    expect(WORLD_W).toBe(1280);
-    expect(WORLD_H).toBe(720);
+  it('the world is 2560x1440 and the caps are 200/80/60/120/60', () => {
+    expect(WORLD_W).toBe(2560);
+    expect(WORLD_H).toBe(1440);
     expect(DEFAULT_CONFIG.maxFish).toBe(200);
     expect(DEFAULT_CONFIG.maxPlants).toBe(80);
     expect(DEFAULT_CONFIG.maxCorals).toBe(60);
@@ -201,19 +201,29 @@ describe('bigworld: immigrant floor fish', () => {
 describe('bigworld: cursor entry', () => {
   it('a manual worm dropped mid-water sinks to groundY - 2, then crawls', { timeout: 120_000 }, () => {
     const w = new World(204, QUIET);
-    const worm = w.spawnWorm(320, 100); // 100 is far above the seabed (~640)
+    const worm = w.spawnWorm(320, 100); // 100 is far above the seabed (~1363 on seed 204)
     expect(worm.y).toBe(100); // placed at the cursor, not at the floor
+    // Sink straight down: a sinking worm keeps its benthic crawl vx (8..12
+    // px/s), and on an ascending stretch of terrain the exact terrain-hugging
+    // snap legitimately lifts the worm back to the floor mid-descent. That is
+    // crawl behavior, pinned by the terrain-hugging assertions below — freeze
+    // vx for the sink so the constant-speed descent is isolated.
+    const crawlVx = worm.vx;
+    worm.vx = 0;
     let landed = -1;
     let prevY = worm.y;
-    for (let t = 0; t < 1500 && landed < 0; t++) {
+    for (let t = 0; t < 2800 && landed < 0; t++) {
       w.step();
       expect(worm.y, `sinking tick ${t}`).toBeGreaterThanOrEqual(prevY - 1e-9); // never rises
-      if (Math.abs(worm.y - (groundY(w.terrain, worm.x) - 2)) < 1e-9) landed = t;
+      if (Math.abs(worm.y - (groundY(w.terrain, worm.x) - 2)) < 1e-9) {
+        landed = t;
+        worm.vx = crawlVx; // landed: hand the crawl its speed back
+      }
       prevY = worm.y;
     }
     expect(landed, 'worm reaches the seabed').toBeGreaterThanOrEqual(0);
-    // sink speed: 30 px/s = 0.5 px/tick; the drop is ~540 px so ~1080 ticks
-    expect(landed, 'sink takes the WORM_SINK_SPEED travel time').toBeGreaterThan(900);
+    // sink speed: 30 px/s = 0.5 px/tick; the drop is ~1260 px so ~2520 ticks
+    expect(landed, 'sink takes the WORM_SINK_SPEED travel time').toBeGreaterThan(2100);
     // then it crawls along the terrain
     const x0 = worm.x;
     for (let t = 0; t < 300; t++) {
@@ -225,19 +235,19 @@ describe('bigworld: cursor entry', () => {
 
   it('a manual dragonfly dropped low climbs into the top band and hovers there', { timeout: 120_000 }, () => {
     const w = new World(205, { ...QUIET, maxFish: 0 }); // fishless: prior-carrying floor fish now seek+swallow dragonflies mid-test
-    const fly = w.spawnDragonfly(320, 400); // 400 is far below the band (<= 180)
-    expect(fly.y).toBe(400);
+    const fly = w.spawnDragonfly(320, 800); // 800 is far below the band (<= 360)
+    expect(fly.y).toBe(800);
     let entered = -1;
     let prevY = fly.y;
-    for (let t = 0; t < 1500 && entered < 0; t++) {
+    for (let t = 0; t < 1800 && entered < 0; t++) {
       w.step();
       expect(fly.y, `climbing tick ${t}`).toBeLessThanOrEqual(prevY + 1e-9); // never sinks
       if (fly.y <= WORLD_H / 4) entered = t;
       prevY = fly.y;
     }
     expect(entered, 'dragonfly reaches the top band').toBeGreaterThanOrEqual(0);
-    // climb speed: 20 px/s over ~220 px -> ~660 ticks
-    expect(entered, 'climb takes the DRAGONFLY_CLIMB_SPEED travel time').toBeGreaterThan(500);
+    // climb speed: 20 px/s over ~440 px -> ~1320 ticks
+    expect(entered, 'climb takes the DRAGONFLY_CLIMB_SPEED travel time').toBeGreaterThan(1000);
     // and it hovers inside the band afterwards
     for (let t = 0; t < 300; t++) {
       w.step();
@@ -269,9 +279,13 @@ describe('bigworld: food energies and the doubled bite transfer', () => {
     const run = (withPlant: boolean): { energy: number; mass: number; maxEnergy: number } => {
       const w = new World(208, { ...QUIET, maxFish: 2 }); // dummy + biter [+ plant]
       w.spawnFish(20, 20, fishGenome({})); // parity dummy: the biter (id 4) thinks on step 1
-      const biter = w.spawnFish(320, w.groundY(320) - 5, fishGenome(
+      const biter = w.spawnFish(320, w.groundY(320) - 12, fishGenome(
         { diet: 0.1 }, [[1, 28, 5]], { 28: 5 }, // output 28 = bite, pinned high
       ));
+      // round-12 adult size 12: spawning at groundY - 5 would put the fish's
+      // bottom (size/2) through the seabed bound (groundY - size/2 - 1), so
+      // the floor clamp would displace it every tick and moveCost would bill
+      // that synthetic 120 px/s speed on top of basal + the bite attempt
       biter.energy = 0.5 * biter.maxEnergy;
       if (withPlant) w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0 }));
       w.step();
@@ -347,15 +361,13 @@ describe('bigworld: trapezoid tail geometry', () => {
       const g = fishGenome({ size: sizeGene }, [], {}, { tailLen, tailKind: 0.5 });
       const { rootHH, tipHH } = tailProfile(g);
       expect(tipHH, `size ${sizeGene} tailLen ${tailLen} tip`).toBeGreaterThanOrEqual(2);
-      if (tipHH >= 3) {
-        // rootHH = round(tipHH * 0.35): the ratio sits in 0.30..0.40
-        expect(rootHH / tipHH, `size ${sizeGene} tailLen ${tailLen} ratio`)
-          .toBeGreaterThanOrEqual(0.30);
-        expect(rootHH / tipHH, `size ${sizeGene} tailLen ${tailLen} ratio`)
-          .toBeLessThanOrEqual(0.40);
-      } else {
-        expect(rootHH, 'tiny tails clamp at the 1 px root floor').toBe(1);
-      }
+      // Exact source contract: rootHH = max(1, min(tipHH-1, round(tipHH*0.35))).
+      // (The old 0.30..0.40 ratio band was a rounding-dependent approximation:
+      // at round-12 sizes tipHH 4 gives round(1.4) = 1, a 0.25 ratio that the
+      // documented clamp legitimately produces — pinning the exact formula is
+      // strictly stronger and catches any change of the 0.35 constant.)
+      expect(rootHH, `size ${sizeGene} tailLen ${tailLen} exact root formula`)
+        .toBe(Math.max(1, Math.min(tipHH - 1, Math.round(tipHH * 0.35))));
       expect(rootHH, 'root is narrower than the free edge').toBeLessThan(tipHH);
     }
   });
@@ -372,11 +384,18 @@ describe('bigworld: trapezoid tail geometry', () => {
     };
     // the tail occupies the leftmost columns 0..tailX (tip at x = 0); a fan
     // tail has no notch, so each column is one solid run whose height grows
-    // toward the tip
+    // toward the tip. The outer <=2 px are corner-softened (softD = tipHH >= 4
+    // ? 2 : 1 for fan/rounded tails — documented edge trim), so the strict
+    // monotonic run is asserted from the first unsoftened column inward, and
+    // the softened tip column keeps at least its span minus the two corners.
+    const tipHH = (t.tipY1 - t.tipY0 + 2) / 2;
+    const softD = tipHH >= 4 ? 2 : 1;
     const rootCount = solidCount(t.tailX);
     const tipCount = solidCount(0);
     expect(tipCount, 'free edge wider than the root').toBeGreaterThan(rootCount);
-    for (let x = 1; x < t.tailX; x++) {
+    expect(tipCount, 'softened tip keeps its span minus the trimmed corners')
+      .toBeGreaterThanOrEqual(2 * tipHH - 3);
+    for (let x = softD; x < t.tailX; x++) {
       expect(solidCount(x), `column ${x} at least as wide as the column to its right`)
         .toBeGreaterThanOrEqual(solidCount(x + 1));
     }

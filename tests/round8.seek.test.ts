@@ -11,21 +11,28 @@
  *   in stage2.bootstrap).
  * - ALL seeks are gated by config.seekRange (200 px): a target beyond it
  *   produces no lock, no steering, no surge.
- * - seekDragonfly ACTIVE: a dragonfly inside consumption range (size*0.8+4)
- *   is swallowed DIRECTLY in the movement stage — full remaining energy into
- *   energy/foodEnergy, no bite output, no bite cost, no cooldown. INACTIVE:
- *   dragonflies go through the normal bite path (2x-attempt transfers,
- *   cooldown, food removed only when ground down to 0).
- * - seekPrey ACTIVE (diet > 0.33): strong steering + chase surge toward the
- *   nearest valid prey (size <= 0.75x, not hiding, not own child) but NEVER
- *   auto-wounds — kills still need the bite output. Inert for herbivores
- *   (diet <= 0.33) and when no valid prey exists (no surge without a lock).
+ * - seekDragonfly ACTIVE (requires canEatFood, diet > 0.33): a dragonfly
+ *   inside consumption range (size*0.8+4) is swallowed DIRECTLY in the
+ *   movement stage — full remaining energy into energy/foodEnergy, no bite
+ *   output, no bite cost, no cooldown. For a herbivore (diet <= 0.33) the
+ *   output is inert: no lock, no surge, no swallow. INACTIVE: dragonflies go
+ *   through the normal bite path (2x-attempt transfers, cooldown, food
+ *   removed only when ground down to 0).
+ * - seekPrey ACTIVE (every diet since round 12): strong steering + chase
+ *   surge toward the nearest valid prey (size <= 0.75x, not own child;
+ *   HIDING prey is still attacked) and AUTO-BITES inside the normal bite
+ *   range: full bite cost, normal wounds and lastBiter bookkeeping, no bite
+ *   output needed. The diet semantics apply at the reward: a herbivore kill
+ *   pays nothing (corpse path), an omnivore kill pays half (pinned in
+ *   round12.feeding).
  * - seekPlant (diet < 0.67): steers at the nearest plant FOLIAGE CENTER,
  *   never auto-bites. seekSeed (diet <= 0.67): steers at the nearest seed;
  *   seeds are eaten passively on overlap without any output.
- * - Carnivores (diet > 0.67) cannot passively eat seeds; herbivores and
- *   omnivores (diet <= 0.67) consume an overlapping seed: +half energy,
- *   foodEnergy += half, gut carries {genome, half, parentId}.
+ * - Carnivores (diet > 0.67) cannot passively eat seeds; herbivores
+ *   (diet <= 0.33) consume an overlapping seed at the full half, omnivores
+ *   (0.33 < diet < 0.67) at half of that (the round-12 omnivore foraging
+ *   penalty; the seed gate itself is diet < 0.67, strict): gut carries
+ *   {genome, scaled half, parentId}.
  * - Elite toggles: eliteSpawning (master) and eliteFish/elitePlants/
  *   eliteCorals (per type) gate the genome-less spawn paths; off-path spawns
  *   fall back to bootstrapGenome.
@@ -41,7 +48,7 @@ import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -122,16 +129,25 @@ describe('round9: the seed diet gate (passive seed eating)', () => {
     return { w, f, seed, energyBefore };
   }
 
-  it('herbivores and omnivores (diet <= 0.67) passively eat an overlapping seed: +half energy, gut carries the genome', () => {
-    for (const diet of [0, 0.5, 0.67]) {
+  it('herbivores (diet <= 0.33) passively eat an overlapping seed at the full half; omnivores (0.33 < diet < 0.67) at half of that', () => {
+    // seed energy 10: herbivores bank 5 now + 5 in the gut; omnivores take
+    // the round-12 foraging penalty on every source, so 2.5 + 2.5
+    for (const [diet, credit] of [[0, 5], [0.33, 5], [0.5, 2.5]] as const) {
       const { w, f, seed } = overlapSeed(diet);
       expect(w.seeds, `diet ${diet} eats the seed`).toHaveLength(0);
-      expect(f.foodEnergy, `diet ${diet} credits half of 10`).toBe(5);
+      expect(f.foodEnergy, `diet ${diet} credits ${credit}`).toBe(credit);
       expect(f.carriedSeed, `diet ${diet} carries the gut seed`).not.toBeNull();
-      expect(f.carriedSeed!.energy).toBe(5);
+      expect(f.carriedSeed!.energy).toBe(credit);
       expect(f.carriedSeed!.parentId).toBe(999);
       expect(genomeJson(f.carriedSeed!.genome)).toBe(genomeJson(seed.genome));
     }
+  });
+
+  it('diet exactly 0.67 is the first refused seed: the passive seed gate is diet < 0.67, strict', () => {
+    const { w, f } = overlapSeed(0.67);
+    expect(w.seeds).toHaveLength(1);
+    expect(f.foodEnergy).toBe(0);
+    expect(f.carriedSeed).toBeNull();
   });
 
   it('carnivores (diet > 0.67) leave an overlapping seed untouched', () => {
@@ -191,47 +207,125 @@ describe('round9: seekDragonfly — direct swallow vs the normal bite path', () 
     expect(w.foods.some((x) => x.id === fly.id), 'the fly survives the bite').toBe(true);
     expect(f.cooldown, 'the bite path pays its cooldown').toBeGreaterThan(0);
   });
+
+  it('seekDragonfly is inert for a herbivore (the swallow needs canEatFood, diet > 0.33): no lock, no swallow', () => {
+    for (const diet of [0.2, 0.33]) {
+      const w = new World(83, { ...QUIET, maxFish: 1 });
+      const f = w.spawnFish(600, 100, fishGenome(
+        { diet },
+        [],
+        { 26: 0, 27: 0, 28: 0, 29: 0, 30: 0, 31: 5, 32: 0, 33: 0, 34: 0 },
+      ));
+      f.out[5] = 1; // pre-seed the seek output: the gate, not the output, refuses
+      const fly = w.spawnDragonfly(605, 100); // d = 5, well inside consumption range
+      fly.vx = 0;
+      fly.vy = 0;
+      w.step();
+      expect(w.foods.some((x) => x.id === fly.id), `diet ${diet} leaves the fly alone`).toBe(true);
+      expect(f.foodEnergy, `diet ${diet} gains nothing`).toBe(0);
+      expect(f.x, `diet ${diet} never locked (no surge)`).toBe(600);
+    }
+  });
 });
 
-describe('round9: seekPrey — chase without the kill', () => {
+describe('round12: seekPrey — chase, auto-bite, kill (no bite output)', () => {
   function chaseSetup(seekerDiet: number): { w: World; seeker: ReturnType<World['spawnFish']>; prey: ReturnType<World['spawnFish']> } {
     const w = new World(85, { ...QUIET, maxFish: 2 });
-    // seeker size trait 1 -> size 20 so the small fish passes the 0.75x gate
+    // seeker size trait 1 -> size 40 (12 + 28): bite range 36, prey cap 30
     const seeker = w.spawnFish(300, 100, fishGenome(
       { diet: seekerDiet, size: 1 },
       [],
-      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: 5 },
+      { 26: 0, 27: 0, 28: 0, 29: 0, 30: 0, 31: 0, 32: 5, 33: 0, 34: 0 },
     ));
     seeker.out[6] = 1; // pre-seed seekPrey
-    const prey = w.spawnFish(330, 100, fishGenome(
+    // prey 100 px away: inside seek range (200), outside bite range (36), so
+    // the first ticks are a pure chase; zero biases keep it stationary
+    // (outputs tanh(0) = 0) for deterministic pursuit geometry
+    const prey = w.spawnFish(400, 100, fishGenome(
       { diet: 0.2 },
       [],
-      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: -100 },
+      { 26: 0, 27: 0, 28: 0, 29: 0, 30: 0, 31: 0, 32: 0, 33: 0, 34: 0 },
     ));
     return { w, seeker, prey };
   }
 
-  it('an ACTIVE carnivore closes on the prey (steer + surge) but never wounds it — the bite is still required', () => {
+  it('an ACTIVE carnivore locks, closes and AUTO-BITES in range: wounds, kill, full reward — the bite output never fires', () => {
     const { w, seeker, prey } = chaseSetup(0.8);
     const d0 = Math.hypot(prey.x - seeker.x, prey.y - seeker.y);
     let minD = d0;
-    for (let t = 0; t < 90; t++) {
+    let killed = -1;
+    for (let t = 0; t < 900; t++) {
+      if (!w.fish.includes(prey)) { killed = t; break; }
       w.step();
-      expect(prey.wounds, `prey unwounded at tick ${t}`).toBe(0);
-      expect(w.fish.some((x) => x.id === prey.id), `prey alive at tick ${t}`).toBe(true);
+      expect(seeker.out[2], `bite output stays off at tick ${t}`).toBeLessThan(0.5);
       minD = Math.min(minD, Math.hypot(prey.x - seeker.x, prey.y - seeker.y));
     }
-    expect(minD, 'the chase closed the gap').toBeLessThan(8);
-    expect(seeker.foodEnergy, 'no kill, no reward').toBe(0);
+    expect(killed, 'the auto-bite killed the prey inside the window').toBeGreaterThanOrEqual(0);
+    expect(minD, 'the chase closed the gap').toBeLessThan(10);
+    expect(prey.wounds, 'the prey was wounded before dying').toBeGreaterThan(0);
+    expect(seeker.foodEnergy, 'the kill reward landed without any bite output').toBeGreaterThan(0);
+    expect(w.corpses.length, 'a predation kill dissolves (no corpse)').toBe(0);
   });
 
-  it('seekPrey is inert for a herbivore: no chase, no surge, no wound', () => {
+  it('a herbivore seekPrey also locks and auto-bites now: wounds without the bite output but never gains fish energy', () => {
     const { w, seeker, prey } = chaseSetup(0.2);
-    const d0 = Math.hypot(prey.x - seeker.x, prey.y - seeker.y);
-    for (let t = 0; t < 30; t++) w.step();
-    const d1 = Math.hypot(prey.x - seeker.x, prey.y - seeker.y);
-    expect(d1, 'no chase happened').toBeCloseTo(d0, 6);
-    expect(prey.wounds).toBe(0);
+    let killed = -1;
+    for (let t = 0; t < 900; t++) {
+      if (!w.fish.includes(prey)) { killed = t; break; }
+      w.step();
+      expect(seeker.foodEnergy, `no fish energy at tick ${t}`).toBe(0);
+      expect(seeker.out[2], `bite output stays off at tick ${t}`).toBeLessThan(0.5);
+    }
+    expect(killed, 'the herbivore auto-bite killed the prey inside the window').toBeGreaterThanOrEqual(0);
+    expect(prey.wounds, 'the prey was wounded before dying').toBeGreaterThan(0);
+    expect(seeker.foodEnergy, 'a herbivore kill pays nothing (corpse path)').toBe(0);
+    expect(w.corpses.length, 'the herbivore kill leaves a normal corpse').toBeGreaterThanOrEqual(1);
+  });
+
+  it('a prey standing hidden in a plant is auto-bitten anyway and the plant pays diet-scaled collateral (carnivore 0, omni 25%, herbivore 50%)', () => {
+    // bushiness 1 -> height 72, foliage radius 22: a size-12 fish at the
+    // foliage center is hidden (cover 2.4 >= 0.6 + 1.2); the seeker rests
+    // 30 px away at the same height, inside its 36 px bite range
+    const setup = (diet: number): { w: World; plant: ReturnType<World['spawnPlant']>; seeker: ReturnType<World['spawnFish']>; prey: ReturnType<World['spawnFish']> } => {
+      const w = new World(97, { ...QUIET, maxFish: 2, maxPlants: 2 });
+      const plant = w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
+      const crownY = w.groundY(320) - 72;
+      const seeker = w.spawnFish(290, crownY, fishGenome(
+        { diet, size: 1 },
+        [],
+        { 26: 0, 27: 0, 28: 0, 29: 0, 30: 0, 31: 0, 32: 5, 33: 0, 34: 0 },
+      ));
+      seeker.out[6] = 1;
+      const prey = w.spawnFish(320, crownY, fishGenome(
+        { size: 0 },
+        [],
+        { 26: 0, 27: 0, 28: 0, 29: 0, 30: 0, 31: 0, 32: 0, 33: 0, 34: 0 },
+      ));
+      // two steps: the prey (id 5, odd) only computes hiding on tick 1; the
+      // seeker's bite cooldown (20) spans both ticks, so exactly ONE
+      // auto-bite + collateral event happens across the pair
+      w.step();
+      w.step();
+      return { w, plant, seeker, prey };
+    };
+    // plant-only control: the plant's own two-tick economy, subtracted out
+    const plantOnly = (): number => {
+      const w = new World(97, { ...QUIET, maxFish: 0, maxPlants: 2 });
+      const plant = w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
+      w.step();
+      w.step();
+      return plant.energy;
+    };
+    const bare = plantOnly();
+    const base = DEFAULT_CONFIG.cBite * (40 * 40 * 0.02) * (1 + 2 * 0) * 2; // 25.6
+    for (const [diet, factor] of [[0.9, 0], [0.5, 0.25], [0.2, 0.5]] as const) {
+      const { plant, seeker, prey } = setup(diet);
+      expect(prey.hiding, `diet ${diet}: the prey really is hidden`).toBe(true);
+      expect(prey.wounds, `diet ${diet}: the hidden prey is auto-bitten anyway`).toBeGreaterThan(0);
+      const loss = bare - plant.energy;
+      expect(loss, `diet ${diet}: collateral = ${factor} of the plant-bite transfer`).toBeCloseTo(base * factor, 9);
+      expect(seeker.foodEnergy, `diet ${diet}: the biter banks exactly the collateral`).toBeCloseTo(base * factor, 9);
+    }
   });
 });
 

@@ -6,7 +6,7 @@ import { ambientAdd, ambientAt, basalCost } from '../src/sim/energy';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -205,10 +205,10 @@ describe('stage1 world: hiding (aggregate cover)', () => {
   // Dense plant: bushiness 1 -> height 72, foliage center (320, groundY(320) -
   // 72), foliageRadius 4 + 72*0.25 = 22. Cover at the foliage center =
   // height/30 = 2.4. Threshold = 0.6 + fish.size/10.
-  it('a small fish inside one dense plant is hidden (cover 2.4 >= 0.6 + 6/10)', () => {
+  it('a small fish inside one dense plant is hidden (cover 2.4 >= 0.6 + 12/10)', () => {
     const w = new World(11, { maxFish: 1 }); // keep the fish floor out of the cover assertions
     w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 }));
-    const small = w.spawnFish(320, w.groundY(320) - 72, fishGenome({ size: 0 })); // size 6, threshold 1.2
+    const small = w.spawnFish(320, w.groundY(320) - 72, fishGenome({ size: 0 })); // size 12, threshold 1.8
     // hiding is computed in the staggered perception pass (id % 2 === tick
     // parity); the two default vents take ids 1 and 2, so this fish (id 3)
     // first gets its hiding value on the second step.
@@ -217,13 +217,13 @@ describe('stage1 world: hiding (aggregate cover)', () => {
     expect(small.hiding).toBe(true);
   });
 
-  it('a large fish is not hidden by a single mid plant (cover ~1.47 < 2.04)', () => {
-    // Mid plant: bushiness 0.5 -> height 0.4*(40+70) = 44, foliageRadius 15,
-    // cover at the foliage center = 44/30 ≈ 1.47, below the size-14.4 fish's
-    // threshold 0.6 + 14.4/10 = 2.04.
+  it('a large fish is not hidden by a single mid plant (cover ~1.47 < 3.48)', () => {
+    // Mid plant: bushiness 0.5 -> height 0.4*(40+140*0.5) = 44, foliageRadius 15,
+    // cover at the foliage center = 44/30 ≈ 1.47, below the size-28.8 fish's
+    // threshold 0.6 + 28.8/10 = 3.48 (round-12 adult size 12 + 0.6*28).
     const w = new World(11, { maxFish: 1 });
     w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0.5 }));
-    const large = w.spawnFish(320, w.groundY(320) - 44, fishGenome({ size: 0.6 })); // size 14.4, threshold 2.04
+    const large = w.spawnFish(320, w.groundY(320) - 44, fishGenome({ size: 0.6 })); // size 28.8, threshold 3.48
     w.step();
     w.step(); // second step: id-3 fish gets its staggered hiding computation
     expect(large.hiding).toBe(false);
@@ -232,14 +232,15 @@ describe('stage1 world: hiding (aggregate cover)', () => {
   it('a nearby coral pushes a mid fish over the threshold (aggregate cover)', () => {
     // Mid plant (cover 44/30 ≈ 1.47 at its center) plus a size-30 coral:
     // the flora anchor gap (2 px, plants+corals cross-type) walks the coral
-    // to x+2 = 322, and the terrain there sits ~8 px lower, so the coral
-    // contributes 2.5 * (1 - d/60) ≈ 0.32 for the fish at 44 px up. The
-    // fish is size 11.6 (threshold 1.62): plant alone 1.47 and coral alone
-    // 0.32 both stay below it — only the SUM ≈ 1.79 crosses.
+    // to x+2. Site x=1852 on seed 11: the round-12 terrain there rises ~24 px
+    // from x to x+2, so the size-20.4 fish (threshold 0.6 + 20.4/10 = 2.64)
+    // sits only ~20 px from the coral center and the coral contributes
+    // 2.5 * (1 - d/60) ≈ 1.67. Plant alone 1.47 and coral alone 1.67 both
+    // stay below the threshold — only the SUM ≈ 3.13 crosses.
     const w = new World(11, { maxFish: 1 });
-    w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0.5 }));
-    w.spawnCoral(320, WORLD_H - 36, coralGenome({ size: 1 }));
-    const mid = w.spawnFish(320, w.groundY(320) - 44, fishGenome({ size: 0.3 }));
+    w.spawnPlant(1852, WORLD_H, plantGenome({}, { bushiness: 0.5 }));
+    w.spawnCoral(1852, WORLD_H - 36, coralGenome({ size: 1 }));
+    const mid = w.spawnFish(1852, w.groundY(1852) - 44, fishGenome({ size: 0.3 }));
     w.step();
     w.step(); // second step: id-3 fish gets its staggered hiding computation
     expect(mid.hiding).toBe(true);
@@ -261,22 +262,24 @@ describe('stage1 world: reproduction plumbing', () => {
     w.spawnFish(20, 20, fishGenome({}));
   }
 
-  it('child is provisioned 0.4 * child.maxEnergy; parent pays provision + cRepro * mass', () => {
+  it('child is provisioned 0.9 * invest (split over the litter); parent pays invest + cRepro * mass; born at half the parent size', () => {
     // maxFish 3 = intended post-birth count (dummy + parent + child): the fish
     // floor must not fill the world with maintenance fish around the pair
     const w = new World(13, { maxFish: 3 });
     spawnParityDummy(w);
-    // input 11 = energyFrac, output 29 = reproduce
-    const parent = w.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0 }, [[11, 29, 10]]));
+    // input 11 = energyFrac, output 29 = reproduce; young 0 -> litter 1,
+    // reproEnergy 0.5 (the trait default) -> invest = 0.4 * ADULT maxEnergy
+    const parent = w.spawnFish(320, 180, fishGenome(
+      { size: 0.5, repro: 0, young: 0, reproEnergy: 0.5 }, [[11, 29, 10]],
+    ));
     parent.energy = 0.9 * parent.maxEnergy;
     const energyBefore = parent.energy;
+    const parentMass = parent.mass;
     w.step();
     expect(w.fish.length).toBe(3);
-    // the dummy was spawned at full energy; identify the newborn by its
-    // provision (it is the only fish holding exactly 0.4 * its maxEnergy)
-    const newborn = w.fish.find(
-      (f) => f !== parent && f !== w.fish[0] && Math.abs(f.energy - 0.4 * f.maxEnergy) < 1e-9,
-    )!;
+    // identify the newborn by its parent link
+    const newborn = w.fish.find((f) => f.parentId === parent.id)!;
+    expect(newborn).toBeDefined();
     expect(newborn.id).not.toBe(parent.id);
     // child genome: every connection references an existing node id
     const nodeIds = new Set(newborn.genome.nodes.map((n) => n.id));
@@ -285,16 +288,26 @@ describe('stage1 world: reproduction plumbing', () => {
       expect(nodeIds.has(c.from)).toBe(true);
       expect(nodeIds.has(c.to)).toBe(true);
     }
-    // child provision = 0.4 * child.maxEnergy, taken from the child's own genome
-    const provision = 0.4 * newborn.maxEnergy;
-    expect(newborn.energy).toBeCloseTo(provision, 9);
-    // parent ledger: basal metabolism first, then provision + cRepro * parent mass
+    // round-12 contract: invest = maxEnergy * (0.2 + 0.4 * reproEnergy) on the
+    // ADULT capacity; the litter splits 0.9 * invest, clamped only by the
+    // child's own (adult) maxEnergy
+    const invest = 0.4 * parent.maxEnergy;
+    const endowment = 0.9 * invest;
+    expect(newborn.energy).toBeCloseTo(Math.min(newborn.maxEnergy, endowment), 9);
+    // newborns are born at half the parent's CURRENT size and have not grown
+    // yet (the birth happens in step 7, after this tick's growth pass)
+    expect(newborn.birthSize).toBeCloseTo(0.5 * parent.size, 12);
+    expect(newborn.size).toBeCloseTo(newborn.birthSize, 12);
+    // maxEnergy is the ADULT capacity from birth, not the newborn's mass
+    expect(newborn.maxEnergy).toBeCloseTo(DEFAULT_CONFIG.storagePerMass * newborn.adultSize * newborn.adultSize * 0.02, 9);
+    // parent ledger: basal metabolism first, then invest + cRepro * parent mass
     const expectedParent = energyBefore
-      - basalCost(parent.mass, DT, DEFAULT_CONFIG)
-      - provision
-      - DEFAULT_CONFIG.cRepro * parent.mass;
+      - basalCost(parentMass, DT, DEFAULT_CONFIG)
+      - invest
+      - DEFAULT_CONFIG.cRepro * parentMass;
     expect(parent.energy).toBeCloseTo(expectedParent, 6);
     expect(parent.cooldown).toBe(600);
+    expect(parent.offspring).toBe(1); // one child in the litter
   });
 
   it('repro gene maps to a 0.25..0.6 threshold of maxEnergy (contract)', () => {
@@ -345,10 +358,10 @@ describe('stage1 world: ambient grid', () => {
     // disable background food spawns: their decay would re-inject ambient energy
     const w = new World(19, { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 });
     expect(ambientAt(w.ambient, 100, 100)).toBe(0);
-    expect(ambientAt(w.ambient, 116, 100)).toBe(0); // neighboring cell
+    expect(ambientAt(w.ambient, 132, 100)).toBe(0); // neighboring cell (ambientCell 32: 100 and 116 share a cell now)
     ambientAdd(w.ambient, 100, 100, 5);
     expect(ambientAt(w.ambient, 100, 100)).toBe(5);
-    expect(ambientAt(w.ambient, 116, 100)).toBe(0); // diffusion only happens during step()
+    expect(ambientAt(w.ambient, 132, 100)).toBe(0); // diffusion only happens during step()
     const checkpoints = [500, 1000, 2000];
     const seen: number[] = [];
     for (let t = 1; t <= 2000; t++) {
@@ -359,20 +372,19 @@ describe('stage1 world: ambient grid', () => {
     // the per-tick fish floor keeps this world at MIN_FISH 30 from tick 1 on,
     // so the pulse decays while fish/plant feeding and corpse dissolution churn
     // the sampled cell (no fishless phase, no monotonic decay). Re-measured
-    // exact float32 pins on seed 19 (big-world round: 1280x720, two vents,
-    // MIN_FISH floor fish; food spawns disabled, pulse included in the run;
-    // re-measured after the rng Box-Muller fix, after the vent/death-water
-    // alignment, after the round-5 halving of MIN_FISH to 30, after the
-    // round-7 balance pass (lean 25% seed decay), after the round-8
-    // seekPrey/coral-regime round, the round-9 final sweep, and the round-11
-    // plant-floor raise (MIN_PLANTS 6 -> 18 per the round-11 source comment:
-    // more maintenance plant spawns feed the grid earlier, which perturbs the
-    // churned cell at the far checkpoint only). The doubled world dilutes
-    // pulse across 4x the cells, so the absolute values are far smaller than
-    // the round-3 pins — they are pinned exactly, not loosely:
-    expect(seen[0]).toBe(8.658309980091872e-7);
-    expect(seen[1]).toBe(6.677857919412666e-12);
-    expect(seen[2]).toBe(7.8639077346748584e-22);
+    // exact float32 pins on seed 19 (round 12: 2560x1440, ambientCell 32 -> an
+    // 80x45 grid, two vents, MIN_FISH floor fish; food spawns disabled, pulse
+    // included in the run; re-measured after the rng Box-Muller fix, after the
+    // vent/death-water alignment, after the round-5 halving of MIN_FISH to 30,
+    // after the round-7 balance pass (lean 25% seed decay), after the round-8
+    // seekPrey/coral-regime round, the round-9 final sweep, the round-11
+    // plant-floor raise (MIN_PLANTS 6 -> 18), and the round-12 world doubling).
+    // The 4x-linear-larger world dilutes the pulse across 16x the cells, so
+    // the absolute values are far smaller than the round-3 pins — they are
+    // pinned exactly, not loosely:
+    expect(seen[0]).toBe(7.885872150836803e-7);
+    expect(seen[1]).toBe(5.483753642149258e-12);
+    expect(seen[2]).toBe(5.541918758004115e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

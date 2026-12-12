@@ -1,7 +1,7 @@
 /** World and simulation tunables. All distances in source pixels. */
 
-export const WORLD_W = 1280;
-export const WORLD_H = 720;
+export const WORLD_W = 2560;
+export const WORLD_H = 1440;
 export const TICK_HZ = 60;
 export const DT = 1 / TICK_HZ;
 
@@ -146,7 +146,7 @@ export const DEFAULT_CONFIG: WorldConfig = {
   idleDeathSeconds: 20,
   idleSpeedThreshold: 1,
   minFish: 30,
-  ambientCell: 16,
+  ambientCell: 32,
   wormInterval: 1200,
   dragonflyInterval: 240,
   basal: 0.05,
@@ -212,7 +212,7 @@ export const DEFAULT_CONFIG: WorldConfig = {
   resBasalScale: 0.25,
   groundDiffuse: 0.02,
   groundDecay: 0.9998,
-  groundCell: 8,
+  groundCell: 16,
 };
 
 /**

@@ -522,22 +522,22 @@ describe('stage3 sprites: tuned palette + size mapping', () => {
     expect(pat).not.toEqual(fam.accent);
   });
 
-  it('fish body length maps L = max(6, round(6 + size*14 + biteForce*4)) into the raster width', () => {
+  it('fish body length maps L = max(6, round(12 + size*28 + biteForce*8)) into the raster width', () => {
     // with tailLen 0 the tail is its 3 px minimum, and the sprite raster is
     // exactly tailPx + L + 2 columns wide (documented layout in fishGeometry)
     for (const [sizeGene, biteForce, L] of [
-      [0, 0, 6], [0.5, 0, 13], [1, 0, 20], [0.5, 1, 17], [1, 1, 24],
+      [0, 0, 12], [0.5, 0, 26], [1, 0, 40], [0.5, 1, 34], [1, 1, 48],
     ] as const) {
       const g = fishWith({ size: sizeGene, biteForce, tailLen: 0 });
       const s = fishSprite(g, 0);
       const tailPx = Math.max(3, Math.round(L * 0.15));
       expect(s.w, `size ${sizeGene} biteForce ${biteForce} -> L ${L}`).toBe(tailPx + L + 2);
-      expect(L).toBeGreaterThanOrEqual(6);
-      expect(L).toBeLessThanOrEqual(24);
+      expect(L).toBeGreaterThanOrEqual(12);
+      expect(L).toBeLessThanOrEqual(48);
     }
   });
 
-  it('the eye is present at the minimum length L=6 (compact eye block)', () => {
+  it('the eye is present at the minimum gene length L=12 (compact eye block)', () => {
     const g = fishWith({ size: 0 });
     const s = fishSprite(g, 0);
     const anchor = fishEyeAnchor(g);
@@ -557,8 +557,8 @@ describe('stage3 sprites: tuned palette + size mapping', () => {
         if (sameColor(c, EYE_HIGHLIGHT)) highlight++;
       }
     }
-    expect(pupil, 'pupil pixels near the anchor at L=6').toBeGreaterThan(0);
-    expect(highlight, 'highlight pixels near the anchor at L=6').toBeGreaterThan(0);
+    expect(pupil, 'pupil pixels near the anchor at L=12').toBeGreaterThan(0);
+    expect(highlight, 'highlight pixels near the anchor at L=12').toBeGreaterThan(0);
   });
 });
 

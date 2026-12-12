@@ -34,10 +34,10 @@ Production build: `npm run build` then `npm run preview`.
 - **Speed**: pause / 1× / 2× / 4× / 8× / 16× / 32× (fixed 60 Hz simulation; 8×–32× run eight to thirty-two
   steps per frame). 32× is a target ceiling, not a guarantee: each frame spends at most 25 ms stepping and
   then drops the unmet backlog, so the app degrades to the machine's sustainable speed instead of freezing.
-  On the dev laptop the live starter tank measures ~6–12× effective at the 32× setting in headless Edge
-  (sim-only ~1.2 ms/step), while the synthetic 120-fish fixture reaches ~13–25× in Node and the
-  synthetic full 800-fish fixture ~1.5× (a live 800-fish tank is slower still). A faster desktop raises
-  these numbers, but full 4x caps at a true 32× remains CPU-bound.
+  On the dev laptop the live starter tank measures ~8–13× effective at the 32× setting in headless Edge
+  (sim-only ~1.3–1.6 ms/step on the 2× tank), while the synthetic 120-fish fixture reaches ~13–15× in
+  Node and the synthetic full 800-fish fixture ~1.1–1.2× (a live 800-fish tank is slower still). A
+  faster desktop raises these numbers, but full 4x caps at a true 32× remains CPU-bound.
 - **Light**: global light slider — dimming slows photosynthesis and changes the tank mood.
 - **Seed / reseed**: reproducible worlds; the seed is shown in the stats panel.
 - **Nutrients**: the `nutrients` button toggles a data-only overlay — flat dark water, a continuous
@@ -72,13 +72,27 @@ Production build: `npm run build` then `npm run preview`.
   defense and raises their basal metabolism **exponentially** (≈1.8×/4.5×/20× at 0.2/0.5/1.0), so it
   is only worth evolving when the protection really pays. Fish resistance (vs plant/coral toxins)
   has its own, gentler cost curve.
-- **Diet / carnivory (fish only)**: a heritable `diet` gene splits fish into herbivores (plants and
-  food items), omnivores (everything edible), and carnivores (prey fish and food items only);
-  plants and corals have no diet semantics. Fish bites on fish deal damage only — carnivores are
-  paid only on a full kill, with 50 % of the victim's size-contained energy + 50 % of its stored
-  energy, while the other half of the stored energy dissolves into the water. Health scales with
-  size and current energy, and a heritable `biteForce` gene raises damage and bite cost while making
-  the fish bigger — bigger fish are harder to kill, starving ones die easily.
+- **Diet / carnivory (fish only)**: a heritable `diet` gene splits fish into three classes with
+  hard food-source gates — herbivores (diet ≤ 0.33: plants, corals and seeds), omnivores
+  (0.33 < diet ≤ 0.67: everything edible) and carnivores (diet > 0.67: prey fish, worms and
+  dragonflies). Omnivores pay a **50 % gain penalty on every source** (the target loses exactly
+  what the omnivore gains — energy stays conserved). Fish bites on fish deal damage only —
+  fish-eaters are paid only on a full kill, with 50 % of the victim's size-contained energy +
+  50 % of its stored energy (omnivores: half of that), while the other half of the stored energy
+  dissolves into the water; a herbivore kill (possible via `seekPrey`) pays nothing. Health scales
+  with size and current energy, and a heritable `biteForce` gene raises damage and bite cost while
+  making the fish bigger — bigger fish are harder to kill, starving ones die easily.
+- **Reproduction (fish)**: two heritable genes shape it — `reproEnergy` scales the invested energy
+  from 20 % to 60 % of the parent's adult `maxEnergy`, and `young` sets the litter size 1–4.
+  A parent above its `repro` energy threshold pays `invest + cRepro·mass` and spawns its litter at
+  its own position; the children split **90 % of the invest** evenly as their starting energy
+  (capped by each child's adult storage capacity). Every child is born at **half the parent's
+  current size** and grows linearly to its adult size (12–48 px, from the `size`/`biteForce`
+  genes) over its first 10 s. Hand-edited save files missing these traits default to
+  `reproEnergy = 0.5` and `young = 0` (single-child litters); saves from before the 2x-tank
+  round (format v9) are rejected by version, not silently migrated.
+- **Tank scale**: the world is 2560×1440 (2× the original 1280×720; the canvas CSS-scales to the
+  viewport), with adult fish 12–48 px long.
 - **Kin and edge sensing**: fish brains have an evolvable `visSimilar` input — a closeness-weighted
   measure of how visually similar nearby fish look to themselves — plus `edgeProximity` (−1 left
   wall, 0 center, +1 right wall), signed offsets to the closest plant (`plantDx`, `plantDy`) and
@@ -134,7 +148,12 @@ Production build: `npm run build` then `npm run preview`.
   seekHide/`seekDragonfly`/`seekPrey`/`seekPlant`/`seekSeed`), plants 5→4 (`dropSeed`), corals 5→3.
   All seek outputs are range-gated (200 px). `seekDragonfly` steers and surges at the nearest
   dragonfly and, while active, swallows it directly without spending a bite; otherwise dragonflies
-  must be bitten. `seekPrey` chases smaller fish but wounds/kills still require a bite;
+  must be bitten (fish-eaters only). `seekPrey` (all diets) locks onto the nearest small-enough
+  fish — hidden prey included — and **auto-bites** it inside the normal bite range without the
+  bite output: full bite cost, normal wounds, normal cooldown. If the prey stands inside a plant's
+  foliage, that plant takes collateral energy damage — 50 % (herbivore), 25 % (omnivore) or 0 %
+  (carnivore) of the regular plant-bite transfer, credited to the biter with the usual plant-toxin
+  cost.
   `seekPlant`/`seekSeed` approach plants/seed without auto-biting. The chase surge (35 px/s) pays
   the same quadratic movement energy as ordinary swimming (≈6.2 E/s vs 0.9 cruising).
   Dragonflies are worth 200 energy. A fish that stays below 1 px/s for 20 s while not hiding dies.
@@ -151,7 +170,9 @@ Production build: `npm run build` then `npm run preview`.
   fish swimming in from a random screen edge.
 - **Sprites**: pure, DOM-free procedural generators (Bollinger-style mirrored masks plus asymmetric
   fins), 1 px hue-shifted outlines, high-contrast eyes, 3–4 frame tail-sway/sway/pulse animation.
-  Fish are 6–20 px long; plants and corals are similarly small relative to the tank. Colors are
+  Fish are 12–48 px long (newborns start at half their parent's size and grow over 10 s, and the
+  renderer regenerates their sprite per 2 px size bucket as they grow); plants and corals are
+  similarly small relative to the 2560×1440 tank. Colors are
   genome-driven from meaningful per-type palettes — 6 fish families, 4 aquatic-plant families
   (kelp green, deep forest, red aquatic, olive gold), 5 coral families (pink, orange, purple, teal,
   gold) — and `patternKind`/`patternHue` paint genome-defined pixel patterns (stripes, spots, veins,
@@ -175,22 +196,23 @@ tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
 
 ```bash
 npm run typecheck
-npm test           # 388 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, fish behavior/food motion/floor, NEAT/diet/terrain, persistence, sprites, perf, soaks
+npm test           # 435 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite, reproduction/growth, NEAT/diet/terrain, persistence, sprites, perf, soaks
 npm run build
 ```
 
 - Perf gate: 200 fish + 60 plants + 30 corals + 120 foods, median step < 4.5 ms (measured
   ~1.4–4.6 ms depending on host load; a 400-fish probe runs ~5 ms; the pre-rework sim was
   ~29 ms/tick). The 4x-cap probe (800/320/240/480) has a loose 60 ms median ceiling plus a
-  load-resistant best-step gate < 25 ms (measured ~8–14 ms median on a quiet/loaded dev
-  machine, best step ~7.8 ms).
+  load-resistant best-step gate < 25 ms (measured ~14–15 ms median on the 2× world, best step
+  ~8.8–9.5 ms; the 120-fish fixture runs ~1.1–1.3 ms and the live starter ~1.3–1.6 ms).
 - Visual gates: sprite galleries and full-app screenshots were judged by a vision-model reader;
   fish (all sizes, 1×), corals, plants, palette variety, the vent plume/tank scene, and the
   inspector all pass.
-- Independent verifier: PASS — 32 files/388 tests, tsc/build clean; live UI shows the 4x limits and
-  32× control; delta-input/removal/efficiency probes, delta-memory save/load, cap/floor enforcement,
-  same-seed determinism, a 10k-tick finite soak, browser QA (32× effective ~6–12×, paused tick
-  frozen, selection/inspector works), and zero console errors. The verifier confirmed the README's
-  32× ceiling/full-cap caveat rather than a true 32× at 800 fish.
+- Independent verifier: PASS — 34 files/435 tests, tsc/build clean; 2560×1440 world, 12–48 fish
+  growth, diet gates/omnivore half-gain, seekPrey auto-bite + 0/25/50% plant collateral, 20–60%
+  reproduction investment with 1–4 young and 90% endowment, floors, and v10-vs-v9 save rejection
+  all verified; 10k-tick soak finite/stable; browser QA shows the 4x limits, 32× control (10.3×
+  effective), frozen pause, selection/inspector, and zero console errors. The README's 32× ceiling
+  caveat is accurate rather than a true 32× at full caps.
 - Screenshots and galleries live in `tmp/visual-eval/`; verifier screenshots in `tmp/verify-final/`;
   the build plan and settle records are in `PLAN.md`.

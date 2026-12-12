@@ -40,7 +40,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -132,18 +132,18 @@ describe('round5: edgeProximity input', () => {
     return edgeProximityOf(f);
   }
 
-  it('reads -1 at the left wall, -0.5 at x=320, 0 at the center', () => {
+  it('reads -1 at the left wall, -0.5 at the quarter mark, 0 at the center', () => {
     expect(readAt(0)).toBe(-1);
-    expect(readAt(320)).toBeCloseTo(-0.5, 12);
+    expect(readAt(WORLD_W / 4)).toBeCloseTo(-0.5, 12);
     expect(readAt(WORLD_W / 2)).toBeCloseTo(0, 12);
   });
 
   it('clamps at +1 for a fish at/beyond the right wall', () => {
     // a fish placed at the right edge sits within a body length of x=WORLD_W,
     // where the raw value approaches 1; a fish forced past the wall (spawned
-    // at x=2000, clamped back only AFTER the think) reads exactly +1
+    // at x=WORLD_W+200, clamped back only AFTER the think) reads exactly +1
     expect(readAt(WORLD_W - 4)).toBeGreaterThan(0.98);
-    expect(readAt(2000)).toBe(1);
+    expect(readAt(WORLD_W + 200)).toBe(1);
   });
 });
 
@@ -529,7 +529,7 @@ describe('round6: directional plant/coral inputs and depth', () => {
   });
 
   it('depth is y / WORLD_H: 0 at the surface, 0.5 mid-water, 1 at the seabed line', () => {
-    for (const [y, expected] of [[0, 0], [360, 0.5], [720, 1]] as const) {
+    for (const [y, expected] of [[0, 0], [WORLD_H / 2, 0.5], [WORLD_H, 1]] as const) {
       const { w, f } = actorAt(320, y);
       w.step();
       expect(inputSlotOf(f, 22), `depth at y=${y}`).toBeCloseTo(expected, 9);
@@ -548,10 +548,10 @@ describe('round6: foliage feeding bypasses FOV and wins over nearer non-fish tar
     const w = new World(66, { ...QUIET, maxFish: 1, maxPlants: 1, maxCorals: 1 });
     for (const v of [...w.vents]) w.removeVent(v.id);
     const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0 }));
-    // size gene 1 -> size 20, bite range 20: the fish rests at
-    // groundY - size/2 - 1, 11 px above the coral center and 5 px below the
-    // foliage center (inside the foliage), with stem distance 0
-    const grazer = w.spawnFish(320, w.groundY(320) - 11, fishGenome(
+    // size gene 1 -> adult size 40, bite range 40*0.8+4 = 36: the fish rests
+    // at groundY - size/2 - 1 = groundY - 21, 21 px above the coral center
+    // and 5 px below the foliage center (inside the foliage), stem distance 0
+    const grazer = w.spawnFish(320, w.groundY(320) - 21, fishGenome(
       { diet: 0.1, size: 1 }, [[1, 28, 5]], { 26: -100, 27: -100, 28: 5 },
     ));
     grazer.energy = 0.5 * grazer.maxEnergy;
@@ -569,8 +569,8 @@ describe('round6: foliage feeding bypasses FOV and wins over nearer non-fish tar
     fed.w.step();
     bare.step();
     // the bite transfer is exactly 2x the attempt cost (biteForce 0):
-    // cBite * mass * 2 with mass = 20^2 * 0.02 = 8
-    const transfer = DEFAULT_CONFIG.cBite * 8 * 2;
+    // cBite * mass * 2 with mass = 40^2 * 0.02 = 32
+    const transfer = DEFAULT_CONFIG.cBite * 32 * 2;
     expect(fed.plant.energy, 'the plant was bitten').toBeCloseTo(barePlant.energy - transfer, 9);
     expect(fed.coral.energy, 'the nearer coral was NOT bitten').toBeCloseTo(bareCoral.energy, 9);
     // the fish gains the transfer net of basal + attempt cost
@@ -585,7 +585,7 @@ describe('round6: foliage feeding bypasses FOV and wins over nearer non-fish tar
 
   it('visFood sees the foliage plant through the FOV bypass (the crown center is out of FOV)', () => {
     const { w, grazer } = grazerInFoliage();
-    // factory geometry: the fish rests 11 px above the seabed, the foliage
+    // factory geometry: the fish rests 21 px above the seabed, the foliage
     // center (height 16) sits 5 px directly ABOVE it. Heading 0 (+x): the
     // dot product with the foliage-center offset is 0 -> the FOV gate would
     // reject the plant; sitting inside the foliage keeps it a food target.
@@ -601,7 +601,7 @@ describe('round6: foliage feeding bypasses FOV and wins over nearer non-fish tar
     for (const v of [...w.vents]) w.removeVent(v.id);
     const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 })); // height 72
     // attacker (id 4, even -> thinks on tick 0): omnivore (eats plants AND
-    // fish), big (size 20, bite range 20), bite pinned high and movement
+    // fish), big (adult size 40, bite range 36), bite pinned high and movement
     // pinned off, positioned inside the foliage ring but 8 px off the stem:
     // stem distance 8 < bite range, foliage center (320, groundY-72) is
     // 8*sqrt(2) ~ 11.3 px away -> inside the foliage

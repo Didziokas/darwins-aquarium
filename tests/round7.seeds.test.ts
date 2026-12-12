@@ -7,7 +7,10 @@
  * the water/ground grids when they expire fishless, and are capped by
  * maxSeeds with no eviction (a full seed list simply blocks the drop).
  * Also: seedDx/seedDy sensing (the last two fish inputs, slots 23/24) and the
- * plant brain's 4th output (node id 9, dropSeed).
+ * plant brain's 4th output (node id 9, dropSeed). Round-12 diet gating:
+ * carnivores leave seeds untouched entirely, omnivores gain exactly half of
+ * each half (eaten and gut-carried), herbivores gain the full halves; the
+ * fish-assisted planting path is unchanged.
  */
 import { describe, expect, it } from 'vitest';
 import { DT, DEFAULT_CONFIG, WORLD_H } from '../src/core/config';
@@ -19,7 +22,7 @@ import type { Fish, Plant, Seed } from '../src/core/types';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -322,6 +325,58 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     expect(plant.seedsDropped, 'no drop happened under the cap').toBe(0);
     // the plant only moved by photo/burn — it never paid a seed cost
     expect(plant.energy).toBeGreaterThan(energyBefore);
+  });
+});
+
+describe('round12 seeds: diet gating on seed eating', () => {
+  it('a carnivore leaves an overlapping seed untouched (no food, no carry)', () => {
+    const w = new World(103, { ...QUIET, maxFish: 1, maxPlants: 1 });
+    for (const v of [...w.vents]) w.removeVent(v.id);
+    const parent = w.spawnPlant(100, WORLD_H, plantGenome());
+    const f = w.spawnFish(640, 360, fishGenome({ diet: 0.9 }, [], { 26: -100, 27: -100 }));
+    f.energy = 0.5 * f.maxEnergy;
+    const e0 = f.energy;
+    w.spawnSeed(640, 360, parent.genome, 10, parent.id);
+    w.step();
+    expect(w.seeds, 'the carnivore did not eat the seed').toHaveLength(1);
+    expect(w.seeds[0].energy).toBe(10); // the seed is not even nibbled
+    expect(f.energy, 'basal only — no seed energy moved').toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG), 9);
+    expect(f.foodEnergy).toBe(0);
+    expect(f.carriedSeed, 'nothing rides in the gut').toBeNull();
+  });
+
+  it('an omnivore gains exactly half of each half: quarter eaten, quarter carried', () => {
+    const w = new World(104, { ...QUIET, maxFish: 1, maxPlants: 1 });
+    for (const v of [...w.vents]) w.removeVent(v.id);
+    const parent = w.spawnPlant(100, WORLD_H, plantGenome());
+    const f = w.spawnFish(640, 360, fishGenome({ diet: 0.5 }, [], { 26: -100, 27: -100 }));
+    f.energy = 0.5 * f.maxEnergy;
+    const e0 = f.energy;
+    w.spawnSeed(640, 360, parent.genome, 10, parent.id);
+    w.step();
+    expect(w.seeds, 'the omnivore ate the seed').toHaveLength(0);
+    const quarter = 2.5; // 10 * 0.5 (eaten half) * 0.5 (omnivore scale)
+    expect(f.energy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + quarter, 9);
+    expect(f.foodEnergy).toBeCloseTo(quarter, 9);
+    expect(f.carriedSeed, 'the gut carries the omnivore share').not.toBeNull();
+    expect(f.carriedSeed!.energy).toBeCloseTo(quarter, 9);
+    expect(f.carriedSeed!.parentId).toBe(parent.id);
+  });
+
+  it('a herbivore gains the full half of each half (eaten and carried)', () => {
+    const w = new World(105, { ...QUIET, maxFish: 1, maxPlants: 1 });
+    for (const v of [...w.vents]) w.removeVent(v.id);
+    const parent = w.spawnPlant(100, WORLD_H, plantGenome());
+    const f = w.spawnFish(640, 360, fishGenome({ diet: 0.1 }, [], { 26: -100, 27: -100 }));
+    f.energy = 0.5 * f.maxEnergy;
+    const e0 = f.energy;
+    w.spawnSeed(640, 360, parent.genome, 10, parent.id);
+    w.step();
+    expect(w.seeds).toHaveLength(0);
+    const half = 5; // 10 * 0.5 * 1 (herbivores pay no foraging penalty)
+    expect(f.energy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + half, 9);
+    expect(f.foodEnergy).toBeCloseTo(half, 9);
+    expect(f.carriedSeed!.energy).toBeCloseTo(half, 9);
   });
 });
 

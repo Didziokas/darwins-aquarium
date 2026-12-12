@@ -230,11 +230,15 @@ interface FishGeo {
  * for snout asymmetry, plus the gene-seeded rng positioned right after the
  * rough-edge decisions.
  */
-function fishGeometry(genome: Genome): { geo: FishGeo; rng: Rng } {
+function fishGeometry(genome: Genome, sizePx?: number): { geo: FishGeo; rng: Rng } {
   const a = genome.appearance;
   const t = genome.traits;
 
-  const L = Math.max(6, Math.round(6 + t.size * 14 + t.biteForce * 4)); // body length 6..24 px, matches sim size
+  // Body length: an explicit sizePx (clamped 6..48, caller-quantized) or the
+  // adult sim size formula.
+  const L = sizePx !== undefined
+    ? clampInt(sizePx, 6, 48)
+    : Math.max(6, Math.round(12 + t.size * 28 + t.biteForce * 8)); // body length 12..48 px, matches sim size
   const depthH = Math.max(3, Math.round(L * (0.4 + 0.35 * a.bodyDepth))); // 0.4..0.75 x L
   const maxHH = Math.max(1, (depthH + 1) >> 1); // half-height in rows
 
@@ -380,10 +384,10 @@ export function fishTailRoot(genome: Genome): {
  * clean notch, fan/rounded tails soften the outer edge; dorsal/pectoral
  * fins overlap their base by 1 px.
  */
-export function fishSprite(genome: Genome, frame: number): Sprite {
+export function fishSprite(genome: Genome, frame: number, sizePx?: number): Sprite {
   const f = wrap(frame, 4);
   const fam = fishFamily(genome.appearance.hue);
-  const { geo, rng } = fishGeometry(genome);
+  const { geo, rng } = fishGeometry(genome, sizePx);
   const {
     L, tailPx, tailTipHH, tailRootHH, tailKind,
     dorsalH, dorsalW, pecH, pecW, pattern, patternColor, shear,

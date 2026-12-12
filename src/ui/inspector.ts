@@ -118,9 +118,12 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
   // bite semantics.
   const geneValues = new Map<string, HTMLElement>();
   const geneNameEls = new Map<string, HTMLElement>();
-  const FISH_ONLY_ROWS: readonly (keyof Genome['traits'])[] = ['biteForce', 'diet'];
+  const FISH_ONLY_ROWS: readonly (keyof Genome['traits'])[] = ['biteForce', 'diet', 'reproEnergy', 'young'];
   const FISH_HIDDEN_ROWS: readonly (keyof Genome['traits'])[] = ['toxicity'];
-  const FISH_ROW_LABELS: Readonly<Record<string, string>> = { biteForce: 'bite force' };
+  const FISH_ROW_LABELS: Readonly<Record<string, string>> = {
+    biteForce: 'bite force',
+    reproEnergy: 'repro energy',
+  };
   for (const key of [...TRAIT_ROWS, ...FISH_ONLY_ROWS, ...APPEARANCE_ROWS]) {
     const name = document.createElement('span');
     name.textContent = FISH_ROW_LABELS[key] ?? key;
@@ -161,8 +164,11 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
     let make: () => Sprite;
     if (e.kind === 'fish') {
       const frame = fishFrame(t, 0);
-      key = spriteKey('fish', e.genome, frame);
-      make = () => fishSprite(e.genome, frame);
+      // Same quantized bucket in key and factory (mirrors the renderer), so a
+      // growing fish previews at its current size, not the adult sprite.
+      const bucket = Math.round(e.size / 2) * 2;
+      key = spriteKey('fish', e.genome, frame, bucket);
+      make = () => fishSprite(e.genome, frame, bucket);
     } else if (e.kind === 'plant') {
       const frame = plantFrame(t, e.swayPhase);
       // Same quantized bucket in key and factory, so the cached canvas always
@@ -218,6 +224,10 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       geneValues.get('diet')!.textContent = diet.toFixed(2) + ' ('
         + (diet < 0.33 ? 'herbivore' : diet <= 0.67 ? 'omnivore' : 'carnivore') + ')';
       geneValues.get('biteForce')!.textContent = genome.traits.biteForce.toFixed(2);
+      geneValues.get('reproEnergy')!.textContent = genome.traits.reproEnergy.toFixed(2);
+      // the young gene reads as its litter-size meaning: 1..4 children
+      const young = genome.traits.young;
+      geneValues.get('young')!.textContent = (1 + Math.round(young * 3)) + ' (' + young.toFixed(2) + ')';
     }
     for (const key of APPEARANCE_ROWS) {
       geneValues.get(key)!.textContent = genome.appearance[key].toFixed(2);

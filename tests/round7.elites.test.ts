@@ -11,7 +11,12 @@
  *   crossover+mutate child of TWO archive members, not a single-parent clone.
  * - Cap-safe reproduction: at maxFish/maxPlants/maxCorals the brain-gated
  *   birth paths are skipped entirely — nobody is born, nobody is removed, no
- *   cost is paid, and enforceCap never performs birth-time replacement.
+ *   cost is paid, and enforceCap never performs birth-time replacement (even
+ *   a maximum-litter young=1 reproducer).
+ * - Round-12 litter contract: a wired reproducer spawns its whole litter
+ *   (young gene 1..4) in one step, offspring increments by the litter, the
+ *   children split 0.9 * invest (invest = reproEnergy-mapped fraction of the
+ *   ADULT maxEnergy) and are born at half the parent's current size.
  * - Lifetime performance stats accumulate (fish distance/foodEnergy/offspring,
  *   plant maxHeightReached/seedsDropped, coral maxSize) and natural deaths
  *   enter the archive with the documented score formulas while cap removals
@@ -35,7 +40,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -210,7 +215,11 @@ describe('round7 elites: cap-safe reproduction', () => {
   it('at maxFish a reproduce-ready fish spawns no child and removes nobody', () => {
     const w = new World(59, { ...QUIET, maxFish: 1, maxPlants: 2, maxCorals: 2 });
     for (const v of [...w.vents]) w.removeVent(v.id);
-    const f = w.spawnFish(640, 360, fishGenome({ diet: 0.5 }, [], { 26: -100, 27: -100, 29: 5 }));
+    // a MAXIMUM litter (young 1 -> 4) reproducer: even a litter-4 breeder is
+    // skipped entirely at the cap — nobody is born, nobody is removed
+    const f = w.spawnFish(640, 360, fishGenome(
+      { diet: 0.5, reproEnergy: 0.5, young: 1 }, [], { 26: -100, 27: -100, 29: 5 },
+    ));
     f.energy = 0.9 * f.maxEnergy; // far above any repro threshold
     const e0 = f.energy;
     for (let t = 0; t < 5; t++) w.step();
@@ -331,17 +340,29 @@ describe('round7 elites: performance stats accumulate', () => {
     expect(predator.foodEnergy).toBeGreaterThan(0);
   });
 
-  it('offspring counts children at birth; plant maxHeightReached and coral maxSize track growth', () => {
-    // fish: a wired reproducer with energy above the threshold births a child
+  it('offspring counts the whole litter at birth; newborns split 0.9*invest; plant maxHeightReached and coral maxSize track growth', () => {
+    // fish: a wired reproducer with a MAXIMUM litter (young 1 -> 4) births all
+    // four children in one step; offspring increments by the litter, not by 1
     const w = new World(67, { ...QUIET, maxPlants: 2, maxCorals: 2 });
     const parent = w.spawnFish(320, 180, fishGenome(
-      { size: 0.5, repro: 0 }, [[11, 29, 10]], { 26: -100, 27: -100, 29: 5 },
+      { size: 0.5, repro: 0, reproEnergy: 0.5, young: 1 }, [[11, 29, 10]], { 26: -100, 27: -100, 29: 5 },
     ));
     parent.energy = 0.9 * parent.maxEnergy;
     for (let t = 0; t < 30 && parent.offspring === 0; t++) w.step();
-    expect(parent.offspring, 'the birth was counted on the parent').toBe(1);
-    const child = w.fish.find((x) => x.parentId === parent.id);
-    expect(child, 'the child carries the parent link').toBeDefined();
+    // litter = 1 + round(young * 3) = 4: offspring jumped by the whole litter
+    expect(parent.offspring, 'offspring counts the whole litter').toBe(4);
+    const children = w.fish.filter((x) => x.parentId === parent.id);
+    expect(children, 'every child carries the parent link').toHaveLength(4);
+    // round-12 contract: invest = 0.4 * ADULT maxEnergy (reproEnergy 0.5), the
+    // litter splits 0.9 * invest total (no per-child shrinkage beyond the
+    // child maxEnergy clamp), each newborn at half the parent's current size
+    const invest = 0.4 * parent.maxEnergy;
+    const endowmentSum = children.reduce((s, c) => s + c.energy, 0);
+    expect(endowmentSum, 'the children split exactly 0.9 * invest').toBeCloseTo(0.9 * invest, 6);
+    for (const c of children) {
+      expect(c.birthSize, 'newborns are born at half the parent size').toBeCloseTo(0.5 * parent.size, 9);
+      expect(c.energy).toBeLessThanOrEqual(c.maxEnergy + 1e-9);
+    }
 
     // plant: grow pinned -> height rises and maxHeightReached follows
     const pw = new World(68, { ...QUIET, maxFish: 0, maxPlants: 2 });

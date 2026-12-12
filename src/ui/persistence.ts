@@ -20,12 +20,12 @@ import type { Rng } from '../core/rng';
 import { makeRng } from '../core/rng';
 import { makeInnovationTracker } from '../sim/genome';
 import type { Genome, InnovationTracker, NodeGene } from '../sim/genome';
-import { APPEARANCE_KEYS, IO, TRAIT_KEYS } from '../sim/genome';
+import { APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } from '../sim/genome';
 import { createBrain } from '../sim/brain/brain';
 import type { Brain } from '../sim/brain/brain';
 import { World } from '../sim/world';
 
-export const SAVE_VERSION = 9;
+export const SAVE_VERSION = 10;
 export const STORAGE_KEY = 'darwins-aquarium-save';
 export const AUTOSAVE_MS = 30_000;
 
@@ -161,7 +161,8 @@ export function serializeWorld(world: World): string {
     corpses: world.corpses.map((c) => ({ ...c })),
     fish: world.fish.map((f) => ({
       id: f.id, x: f.x, y: f.y, vx: f.vx, vy: f.vy, heading: f.heading,
-      size: f.size, mass: f.mass, energy: f.energy, maxEnergy: f.maxEnergy,
+      size: f.size, birthSize: f.birthSize, adultSize: f.adultSize,
+      mass: f.mass, energy: f.energy, maxEnergy: f.maxEnergy,
       age: f.age, lifespan: f.lifespan, cooldown: f.cooldown,
       toxicity: f.toxicity, resistance: f.resistance, hiding: f.hiding,
       parentId: f.parentId,
@@ -249,9 +250,11 @@ function validateGenome(raw: unknown, what: string): Genome {
   const traits = {} as Genome['traits'];
   for (const key of TRAIT_KEYS) {
     if (!(key in traitsRaw)) {
-      // saves written before the diet gene default to dietary neutrality
-      if (key === 'diet') {
-        traits.diet = 0.5;
+      // saves written before a gene existed default it (diet neutrality,
+      // reproEnergy invest midpoint, single-child young litter)
+      const dflt = TRAIT_DEFAULTS[key];
+      if (dflt !== undefined) {
+        traits[key] = dflt;
         continue;
       }
       fail(what + '.traits is missing ' + String(key));
@@ -401,6 +404,7 @@ function validateFish(raw: unknown, i: number): Fish {
   // Saves predating parent links (and founders) carry -1.
   const parentId = o.parentId === undefined ? -1 : intNum(o.parentId, 'fish[' + i + '].parentId');
   if (parentId < -1) fail('fish[' + i + '].parentId must be >= -1');
+  const size = nonNegNum(o.size, 'fish[' + i + '].size');
   return {
     id: intNum(o.id, 'fish[' + i + '].id'),
     kind: 'fish',
@@ -410,7 +414,11 @@ function validateFish(raw: unknown, i: number): Fish {
     vx: finiteNum(o.vx, 'fish[' + i + '].vx'),
     vy: finiteNum(o.vy, 'fish[' + i + '].vy'),
     heading: finiteNum(o.heading, 'fish[' + i + '].heading'),
-    size: nonNegNum(o.size, 'fish[' + i + '].size'),
+    size,
+    // Growth fields postdate the growth feature; old saves default both to
+    // the saved size so loaded adults never grow.
+    birthSize: o.birthSize === undefined ? size : nonNegNum(o.birthSize, 'fish[' + i + '].birthSize'),
+    adultSize: o.adultSize === undefined ? size : nonNegNum(o.adultSize, 'fish[' + i + '].adultSize'),
     mass: nonNegNum(o.mass, 'fish[' + i + '].mass'),
     energy: nonNegNum(o.energy, 'fish[' + i + '].energy'),
     maxEnergy: posNum(o.maxEnergy, 'fish[' + i + '].maxEnergy'),

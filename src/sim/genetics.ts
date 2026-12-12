@@ -56,7 +56,8 @@ const FISH_PRIORS: PriorEdge[] = [
   // burns quadratic movement energy, so seeking stays opt-in — prepopulation
   // injects one strong surface-feeder candidate per archive)
   { from: 1, to: 32, weight: 0.4 },   // visFood -> seekPrey (weak, same reason:
-  // actual kills still need the bite output and compete with the other outputs)
+  // seeking burns movement energy and competes with the other outputs; the
+  // kill itself auto-bites inside bite range once the seek locks on)
   { from: 3, to: 33, weight: 0.15 },  // visCover -> seekPlant (trace only:
   // default-on grazing collapsed the plant stands; evolution/elites discover
   // plant seeking from here — plant eating still needs the bite output)

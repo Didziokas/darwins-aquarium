@@ -31,7 +31,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -231,8 +231,11 @@ describe('behaviour: fish motion', () => {
 
 describe('behaviour: plant eating (herbivory)', () => {
   it('a stationary herbivore beside a plant gains energy per bite and drains the plant vs a fish-free control', { timeout: 60_000 }, () => {
-    // diet 0.4 (plant-edible), zero thrust (stays put), bite pinned high
-    const grazer = fishGenome({ diet: 0.4 }, [[1, BITE_ID, 5], [1, THRUST_ID, 5]], { [BITE_ID]: 5 });
+    // diet 0.2 (herbivore: full plant transfer — under the round-12 rules a
+    // 0.33 < diet <= 0.67 omnivore would net exactly ZERO per bite, since its
+    // half transfer equals the attempt cost), zero thrust (stays put), bite
+    // pinned high
+    const grazer = fishGenome({ diet: 0.2 }, [[1, BITE_ID, 5], [1, THRUST_ID, 5]], { [BITE_ID]: 5 });
     const run = (withFish: boolean): { world: World; plant: ReturnType<World['spawnPlant']>; fish?: ReturnType<World['spawnFish']> } => {
       // maxFish 0 for the fish-free control (no floor fish), maxFish 1 for the
       // fed world (exactly the grazer — the fish floor must not add more)
@@ -244,8 +247,9 @@ describe('behaviour: plant eating (herbivory)', () => {
       let f: ReturnType<World['spawnFish']> | undefined;
       if (withFish) {
         // the grazer is id 3 (the two default vents take ids 1-2), so it thinks
-        // from step 2 on; rooted 3 px above the terrain next to the stem
-        f = w.spawnFish(320, w.groundY(320) - 3, grazer);
+        // from step 2 on; rooted at the rest height (adult size 12 -> bottom
+        // bound groundY - size/2 - 1 = groundY - 7) next to the stem
+        f = w.spawnFish(320, w.groundY(320) - 7, grazer);
         f.energy = 0.5 * f.maxEnergy;
       }
       return { world: w, plant, fish: f };
@@ -421,8 +425,15 @@ describe('behaviour: fish floor', () => {
   it('a world force-reduced to 5 fish recovers to >= 30 within one tick and stays there', { timeout: 60_000 }, () => {
     const w = new World(5555);
     const school: ReturnType<World['spawnFish']>[] = [];
-    for (let i = 0; i < 70; i++) {
+    for (let i = 0; i < 65; i++) {
       school.push(w.spawnFish(w.rng.float(30, WORLD_W - 30), w.rng.float(30, WORLD_H - 30)));
+    }
+    // the 5 survivors are size-40 adults: the prey size gate (0.75x predator
+    // size, so at most 36 < 40) makes them unbiteable, which isolates them
+    // from the auto-bite feeding frenzy of the refill wave without weakening
+    // the floor intent (they are still ordinary live fish the floor counts)
+    for (let i = 0; i < 5; i++) {
+      school.push(w.spawnFish(w.rng.float(30, WORLD_W - 30), w.rng.float(30, WORLD_H - 30), fishGenome({ size: 1 })));
     }
     // force-kill 65 of 70: the mass death resolves in step 14 and the floor
     // (every tick, last) refills within the SAME step

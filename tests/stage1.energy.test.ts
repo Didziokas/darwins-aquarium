@@ -9,7 +9,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -79,11 +79,11 @@ describe('stage1 energy: lightAt', () => {
 
 describe('stage1 energy: moveCost', () => {
   it('matches k*(1/eta)*0.5*m*v^2*dt for hand-computed values', () => {
-    // size gene 0.25 -> size 6 + 0.25*14 = 9.5, mass = 9.5^2 * 0.02 = 1.805;
+    // size gene 0.25 -> adult size 12 + 0.25*28 = 19, mass = 19^2 * 0.02 = 7.22;
     // eta now comes from the compiled brain (brain.efficiency), not the
     // legacy efficiency trait
     const f = fishWith({ size: 0.25, efficiency: 0.5 }, 3, 4); // v^2 = 25
-    const expected = DEFAULT_CONFIG.moveCostK * (1 / f.brain.efficiency) * 0.5 * 1.805 * 25 * DT;
+    const expected = DEFAULT_CONFIG.moveCostK * (1 / f.brain.efficiency) * 0.5 * 7.22 * 25 * DT;
     expect(moveCost(f, DT, DEFAULT_CONFIG)).toBeCloseTo(expected, 15);
   });
 

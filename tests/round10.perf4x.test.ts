@@ -21,6 +21,11 @@
  *
  * The small-fixture and live-starter gates follow the same policy: loose
  * ceilings well above the observed medians, hard assertions.
+ *
+ * Round-12 re-measure on the 2560x1440 world (2026-12-12, this host):
+ * 4x-cap median 14.4 ms / best step 8.8 ms, small-fixture median 1.27 ms,
+ * live starter median 1.30 ms — the existing gates hold with wide margin and
+ * the structure is unchanged (only the header was updated; no gate moved).
  */
 import { describe, expect, it } from 'vitest';
 import { PUBLIC_CONFIG, WORLD_H, WORLD_W } from '../src/core/config';
@@ -94,9 +99,15 @@ function buildStableFixture(
   });
   for (let i = 0; i < counts.fish; i++) {
     const g = randomGenome('fish', w.rng, w.innovation);
-    // output ids follow IO.fish: 25 inputs -> outputs 26..32
+    // pin bite (28), reproduce (29) and seekPrey (32) outputs low: the
+    // round-12 seekPrey path AUTO-BITES any smaller fish in range regardless
+    // of the bite output and the diet gene ("every diet bites"), so an
+    // unpinned seekPrey output turns the fixture into a predation arena and
+    // dozens of fish die of wounds mid-window at the round-12 bite
+    // ranges/damage. -100, not -10: strong seek connections can overwhelm a
+    // -10 bias. (output ids follow IO.fish: 25 inputs -> outputs 26..34)
     for (const n of g.nodes) {
-      if (n.type === 'output' && (n.id === 28 || n.id === 29)) n.bias = -10;
+      if (n.type === 'output' && (n.id === 28 || n.id === 29 || n.id === 32)) n.bias = -100;
     }
     w.spawnFish(w.rng.float(20, WORLD_W - 20), w.rng.float(20, WORLD_H - 20), g);
   }

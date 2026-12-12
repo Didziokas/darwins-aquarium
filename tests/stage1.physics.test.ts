@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DT, DEFAULT_CONFIG } from '../src/core/config';
+import { DT, DEFAULT_CONFIG, WORLD_H, WORLD_W } from '../src/core/config';
 import { integrateFish, SpatialHash } from '../src/sim/physics';
 import { makeFish } from '../src/sim/entities/fish';
 import type { Fish } from '../src/core/types';
@@ -8,7 +8,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -88,13 +88,13 @@ describe('stage1 physics: integrateFish', () => {
   });
 
   it('thrust magnitude matches the contract formula for a hand-computed fish', () => {
-    // size gene 0.25 -> size 6 + 0.25*14 = 9.5, mass = 9.5^2 * 0.02 = 1.805
+    // size gene 0.25 -> adult size 12 + 0.25*28 = 19, mass = 19^2 * 0.02 = 7.22
     const f = fishAt(320, 180, 0.25, 0);
     f.out[0] = 1;
     integrateFish(f, DT, DEFAULT_CONFIG);
     // Contract: a = 120 * thrust * (10 / (4 + size)); one tick of thrust, then
     // quadratic drag a -= drag * v * |v| / mass applied within the same tick.
-    const size = 9.5;
+    const size = 19;
     const mass = size * size * 0.02;
     const v1 = 120 * (10 / (4 + size)) * DT;
     const v2 = v1 * (1 - (DEFAULT_CONFIG.drag * v1 * DT) / mass);
@@ -123,50 +123,50 @@ describe('stage1 physics: integrateFish', () => {
   });
 
   it('clamps position to [size/2, W-size/2] x [size/2, H-size/2]', () => {
-    const left = fishAt(3, 360, 0.25, 0); // size 9.5 -> half 4.75
+    const left = fishAt(3, 360, 0.25, 0); // size 19 -> half 9.5
     left.vx = -5;
     integrateFish(left, DT, DEFAULT_CONFIG);
-    expect(left.x).toBe(4.75);
+    expect(left.x).toBe(9.5);
     const top = fishAt(640, 3, 0.25, 0);
     top.vy = -5;
     integrateFish(top, DT, DEFAULT_CONFIG);
-    expect(top.y).toBe(4.75);
-    const right = fishAt(1278, 360, 0.25, 0);
+    expect(top.y).toBe(9.5);
+    const right = fishAt(WORLD_W - 2, 360, 0.25, 0);
     right.vx = 5;
     integrateFish(right, DT, DEFAULT_CONFIG);
-    expect(right.x).toBe(1280 - 4.75);
-    const bottom = fishAt(640, 718, 0.25, 0);
+    expect(right.x).toBe(WORLD_W - 9.5);
+    const bottom = fishAt(640, WORLD_H - 2, 0.25, 0);
     bottom.vy = 5;
     integrateFish(bottom, DT, DEFAULT_CONFIG);
-    expect(bottom.y).toBe(720 - 4.75);
+    expect(bottom.y).toBe(WORLD_H - 9.5);
   });
 
   it('wraps heading into [-pi, pi] (hand-computed)', () => {
-    // size 6 -> turn rate = 1.0 * (12 / 12) = 1.0 rad/s; dt = 1/60
-    const f = fishAt(320, 180, 0, 3.13);
+    // size 12 -> turn rate = 1.0 * (12 / 18) = 2/3 rad/s; dt = 1/60
+    const f = fishAt(320, 180, 0, 3.14);
     f.out[1] = 1;
     integrateFish(f, DT, DEFAULT_CONFIG);
-    const expected = 3.13 + 1.0 * DT - 2 * Math.PI; // 3.14666... wraps past pi
+    const expected = 3.14 + (2 / 3) * DT - 2 * Math.PI; // 3.15111... wraps past pi
     expect(f.heading).toBeCloseTo(expected, 9);
     expect(f.heading).toBeGreaterThanOrEqual(-Math.PI);
     expect(f.heading).toBeLessThanOrEqual(Math.PI);
   });
 
   it('a larger fish turns slower than a smaller one for equal out[1]', () => {
-    const small = fishAt(320, 180, 0, 0); // size 6
-    const large = fishAt(320, 180, 1, 0); // size 20 (6 + 14)
+    const small = fishAt(320, 180, 0, 0); // size 12
+    const large = fishAt(320, 180, 1, 0); // size 40 (12 + 28)
     small.out[1] = 1;
     large.out[1] = 1;
     integrateFish(small, DT, DEFAULT_CONFIG);
     integrateFish(large, DT, DEFAULT_CONFIG);
     expect(small.heading).toBeGreaterThan(large.heading);
     // contract: rate = 1.0 * (12 / (6 + size)) * dt
-    expect(small.heading / large.heading).toBeCloseTo((6 + 20) / (6 + 6), 6);
+    expect(small.heading / large.heading).toBeCloseTo((6 + 40) / (6 + 12), 6);
   });
 
   it('a larger fish gains less speed from the same thrust', () => {
-    const small = fishAt(320, 180, 0, 0); // size 6, mass 0.72
-    const large = fishAt(320, 180, 1, 0); // size 20, mass 8
+    const small = fishAt(320, 180, 0, 0); // size 12, mass 2.88
+    const large = fishAt(320, 180, 1, 0); // size 40, mass 32
     small.out[0] = 1;
     large.out[0] = 1;
     integrateFish(small, DT, DEFAULT_CONFIG);

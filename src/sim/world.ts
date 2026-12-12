@@ -52,6 +52,19 @@ const PREDATOR_SIZE_FACTOR = 1.2;
 // Diet gene thresholds: plants are edible below DIET_PLANT_MAX, fish prey above DIET_PREY_MIN.
 const DIET_PLANT_MAX = 0.67;
 const DIET_PREY_MIN = 0.33;
+// Diet gates: what a fish may eat at all (findEdible, auto-bite, passive paths).
+const canEatPlant = (diet: number): boolean => diet < DIET_PLANT_MAX;
+const canEatFish = (diet: number): boolean => diet > DIET_PREY_MIN;
+const canEatFood = (diet: number): boolean => diet > DIET_PREY_MIN; // worms + dragonflies
+const canEatSeed = (diet: number): boolean => diet < DIET_PLANT_MAX;
+// Omnivore foraging penalty: a mixed-diet fish (0.33 < diet <= 0.67) gains only
+// half the energy from every source.
+const dietGainScale = (diet: number): number =>
+  diet > DIET_PREY_MIN && diet <= DIET_PLANT_MAX ? 0.5 : 1;
+// Plant collateral fraction of a regular plant-bite transfer when a fish
+// auto-bites prey standing in a plant's foliage (carnivore/omnivore/herbivore).
+const plantCollateralFactor = (diet: number): number =>
+  diet > DIET_PLANT_MAX ? 0 : diet > DIET_PREY_MIN ? 0.25 : 0.5;
 const MATE_ENERGY_FRACTION = 0.5;
 const NEIGHBOR_DENSITY_NORM = 10; // this many neighbors in range saturates the input at 1
 const CROWDING_NORM = 5;          // this many same-kind neighbors saturate crowding at 1
@@ -91,16 +104,17 @@ const VENT_SAMPLE_STEP = 4;
 const VENT_SAMPLE_MARGIN = 40;
 const VENT_MIN_SEPARATION = Math.round(WORLD_W * 0.25);
 // Spatial grid resolution for fish-neighbor queries; flora/foods/seeds get
-// their own coarser grids (see the index setup in step 2).
-const SPATIAL_CELL = 48;
+// their own coarser grids (see the index setup in step 2). Cell sizes doubled
+// with the 2x tank so the per-column counts stay <= 32 (rowMask valid).
+const SPATIAL_CELL = 96;
 // Gene-derived size bounds (all traits clamped to 0..1, coral growth capped
 // at 30): the maximum reach of each spatial predicate, used as query radii.
-const MAX_FISH_SIZE = 24;   // 6 + size*14 + biteForce*4
+const MAX_FISH_SIZE = 48;   // 12 + size*28 + biteForce*8
 const MAX_CORAL_SIZE = 30;  // 6 + size*24
 const MAX_PLANT_HEIGHT = 180; // 40 + bushiness*140
 const MAX_FOLIAGE_RADIUS = 4 + MAX_PLANT_HEIGHT * 0.25; // 49
 // Cell size for the flora/food/seed indexes.
-const FLORA_CELL = 64;
+const FLORA_CELL = 128;
 // Bitset words covering an entity index: 32 entries per word.
 const BIT_WORDS_PER = (n: number): number => ((n >>> 5) + 8);
 // Extra scratch slots beyond the config caps (UI spawns between steps can
@@ -639,9 +653,9 @@ export class World {
     return order.find((i) => i !== exclude) ?? exclude;
   }
 
-  spawnFish(x: number, y: number, genome?: Genome, parentId = -1): Fish {
+  spawnFish(x: number, y: number, genome?: Genome, parentId = -1, birthSize?: number): Fish {
     const g = genome ?? this.eliteSpawnGenome();
-    const f = makeFish(this.nextId++, x, y, g, this.rng, parentId);
+    const f = makeFish(this.nextId++, x, y, g, this.rng, parentId, birthSize);
     this.species.assign(g);
     this.fish.push(f);
     const idx = this.fish.length - 1;
@@ -996,7 +1010,9 @@ export class World {
       if (out[OUT_FISH_DRAGON] > 0.5 && foodArr.length > 0) {
         dragFn = this.foodHash.queryCount(f.x, f.y, seekQueryR, this.foodQ);
       }
-      if (out[OUT_FISH_PREY] > 0.5 && f.genome.traits.diet > DIET_PREY_MIN) {
+      if (out[OUT_FISH_PREY] > 0.5) {
+        // every diet may seek prey (auto-bite handles the kill); the exact
+        // diet semantics apply at the bite itself
         preyQn = this.fishHash.queryCount(f.x, f.y, this.config.seekRange, this.fishQ);
       }
       if (out[OUT_FISH_SEED] > 0.5 && f.genome.traits.diet <= DIET_PLANT_MAX && seedArr.length > 0) {
@@ -1046,6 +1062,17 @@ export class World {
     //    heal; starvation/age/wound death resolves in step 14
     for (const f of this.fish) {
       f.age += dt;
+      // growth: fish younger than 10 s grow linearly from birthSize to
+      // adultSize (deterministic in age; maxEnergy stays the adult capacity);
+      // recomputed mass feeds the basal cost below
+      if (f.age < 10) {
+        const t = Math.min(1, f.age / 10);
+        const s = f.birthSize + (f.adultSize - f.birthSize) * t;
+        if (s !== f.size) {
+          f.size = s;
+          f.mass = s * s * 0.02;
+        }
+      }
       const cost = basalCost(f.mass, dt, this.config)
         * basalMultiplier(f.toxicity, f.resistance, this.config)
         + moveCost(f, dt, this.config);
@@ -1147,10 +1174,14 @@ export class World {
         if (target.energy <= 0) continue;
         // successful bite: transfer 2x the attempt cost (scaled by bite force),
         // so herbivory and food-feeding are stable energy strategies; the
-        // attempt cost itself is still paid above
+        // attempt cost itself is still paid above. Omnivores gain only half
+        // from every source — and the target loses exactly that scaled
+        // transfer (energy is conserved), with the toxin cost on the same
+        // scaled amount.
         const transfer = Math.min(
           target.energy,
-          this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce) * 2.0,
+          this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce) * 2.0
+            * dietGainScale(f.genome.traits.diet),
         );
         target.energy -= transfer;
         f.energy = Math.min(f.maxEnergy, f.energy + transfer);
@@ -1193,20 +1224,26 @@ export class World {
       if (this.lastOut(f, OUT_FISH_REPRO) <= 0.5) continue;
       if (f.cooldown !== 0) continue;
       if (f.energy <= reproThreshold(f, this.config)) continue;
-      const mate = this.findMate(f);
-      const g = offspringGenome(f.genome, mate ? mate.genome : null, this.rng, this.innovation);
-      // child provision = 0.4 * child.maxEnergy; the child's maxEnergy follows
-      // the factory formula (storagePerMass * mass), honored from config here;
-      // parent pays provision + one cRepro charge, only if it can afford both
-      const childMass = (6 + g.traits.size * 14 + g.traits.biteForce * 4) ** 2 * 0.02;
-      const provision = 0.4 * this.config.storagePerMass * childMass;
-      const cost = provision + this.config.cRepro * f.mass;
+      // litter of 1..4 (young gene), invest 20%..60% of the parent's ADULT
+      // maxEnergy; children are born at half the parent's current size (task-1
+      // growth plumbing) and split 90% of the invest as their endowment
+      const litter = 1 + Math.round(clamp(f.genome.traits.young, 0, 1) * 3);
+      const room = this.config.maxFish - this.fish.length;
+      if (room <= 0) break;
+      const n = Math.min(litter, room);
+      const invest = f.maxEnergy * (0.2 + 0.4 * clamp(f.genome.traits.reproEnergy, 0, 1));
+      const cost = invest + this.config.cRepro * f.mass;
       if (f.energy <= cost) continue;
-      const child = this.spawnFish(f.x, f.y, g, f.id);
-      child.energy = provision;
+      const mate = this.findMate(f);
+      const endowment = 0.9 * invest / n; // the full 0.9*invest total splits over the spawned children
+      for (let c = 0; c < n; c++) {
+        const g = offspringGenome(f.genome, mate ? mate.genome : null, this.rng, this.innovation);
+        const child = this.spawnFish(f.x, f.y, g, f.id, 0.5 * f.size);
+        child.energy = Math.min(child.maxEnergy, endowment);
+      }
       f.energy -= cost;
       f.cooldown = REPRO_COOLDOWN;
-      f.offspring++;
+      f.offspring += n;
     }
     for (let i = 0, n = this.plants.length; i < n; i++) {
       const p = this.plants[i];
@@ -1385,7 +1422,7 @@ export class World {
         const f = fish[idx];
         // carnivores leave seeds untouched: seed eating is a herbivore/omnivore
         // dispersal partnership (they may still SENSE seeds via seedDx/seedDy)
-        if (f.genome.traits.diet > DIET_PLANT_MAX) continue;
+        if (!canEatSeed(f.genome.traits.diet)) continue;
         const dx = f.x - s.x;
         const dy = f.y - s.y;
         if (dx * dx + dy * dy >= f.size * f.size) continue;
@@ -1393,7 +1430,8 @@ export class World {
       }
       if (eaterIdx >= 0) {
         const f = fish[eaterIdx];
-        const half = s.energy * 0.5;
+        // omnivores gain only half of each half (eaten now and gut-carried)
+        const half = s.energy * 0.5 * dietGainScale(f.genome.traits.diet);
         f.energy = Math.min(f.maxEnergy, f.energy + half);
         f.foodEnergy += half;
         if (!f.carriedSeed) {
@@ -1722,9 +1760,13 @@ export class World {
       // natural deaths (starvation, age, wounds) evaluate for the elite
       // archive; cap removals and floor churn never enter it
       this.considerElite(f);
-      if (killer !== undefined) {
+      // a kill rewards only fish-eaters (a herbivore can kill via the seekPrey
+      // auto-bite but gains nothing — the carcass takes the normal corpse
+      // path); omnivore killers gain half
+      if (killer !== undefined && canEatFish(killer.genome.traits.diet)) {
         // killer takes half the carcass value; the rest dissolves into the water
-        const gain = 0.5 * f.maxEnergy + 0.5 * Math.max(0, f.energy);
+        const gain = (0.5 * f.maxEnergy + 0.5 * Math.max(0, f.energy))
+          * dietGainScale(killer.genome.traits.diet);
         killer.energy = Math.min(killer.maxEnergy, killer.energy + gain);
         killer.foodEnergy += gain;
         // the remainder dissolves into the bottom water cell under the death
@@ -1882,7 +1924,10 @@ export class World {
     let bestD2 = Infinity;
     let bestId = 0;
 
-    const fn = this.foods.length === 0 ? 0 : this.foodHash.queryCount(f.x, f.y, range, this.foodQ);
+    const diet = f.genome.traits.diet;
+    const fn = canEatFood(diet) && this.foods.length > 0
+      ? this.foodHash.queryCount(f.x, f.y, range, this.foodQ)
+      : 0;
     const foods = this.foods;
     for (let i = 0; i < fn; i++) {
       const idx = this.foodQ[i];
@@ -1897,7 +1942,9 @@ export class World {
         best = t;
       }
     }
-    const cn = this.corals.length === 0 ? 0 : this.coralHash.queryCount(f.x, f.y, range, this.coralQ);
+    const cn = canEatPlant(diet) && this.corals.length > 0
+      ? this.coralHash.queryCount(f.x, f.y, range, this.coralQ)
+      : 0;
     const corals = this.corals;
     for (let i = 0; i < cn; i++) {
       const t = corals[this.coralQ[i]];
@@ -1911,9 +1958,9 @@ export class World {
       }
     }
     // plants are bitten at the stem (squared point-to-segment distance);
-    // only herbivore-leaning fish (diet < DIET_PLANT_MAX) eat plants
+    // only plant-eaters (canEatPlant) bite plants
     let pn = 0;
-    if (f.genome.traits.diet < DIET_PLANT_MAX) {
+    if (canEatPlant(diet)) {
       pn = this.queryPlantsSorted(f.x, f.y, range);
       const plants = this.plants;
       for (let i = 0; i < pn; i++) {
@@ -1928,11 +1975,11 @@ export class World {
     }
     const qn = this.fishHash.queryCount(f.x, f.y, range, this.fishQ);
     const fish = this.fish;
-    // fish prey needs a carnivore-leaning diet plus the size gate
-    const carnivore = f.genome.traits.diet > DIET_PREY_MIN;
+    // fish prey needs a fish-eating diet plus the size gate
+    const eatsFishDiet = canEatFish(diet);
     for (let i = 0; i < qn; i++) {
       const e = fish[this.fishQ[i]];
-      if (e === f || !carnivore || e.hiding || e.size > PREY_SIZE_FRACTION * f.size) continue;
+      if (e === f || !eatsFishDiet || e.hiding || e.size > PREY_SIZE_FRACTION * f.size) continue;
       // a parent never bites its own child (kills the replicate-then-eat loop)
       if (e.parentId === f.id) continue;
       const dx = e.x - f.x;
@@ -1950,7 +1997,7 @@ export class World {
     // stays only when it is actually closer than that plant's stem
     // (candidates iterated in ascending array index, so the strict "first
     // overlap wins" tie rule matches the old full scan)
-    if (f.genome.traits.diet < DIET_PLANT_MAX) {
+    if (canEatPlant(diet)) {
       const plants = this.plants;
       let overlap: Plant | undefined;
       let overlapD2 = Infinity;
@@ -2334,6 +2381,7 @@ export class World {
    */
   private applySeekDragonfly(f: Fish, dt: number, foodCn: number): boolean {
     if (this.lastOut(f, OUT_FISH_DRAGON) <= 0.5) return false;
+    if (!canEatFood(f.genome.traits.diet)) return false;
     const seekR2 = this.config.seekRange * this.config.seekRange;
     let bestIdx = -1;
     let bestD2 = Infinity;
@@ -2360,6 +2408,7 @@ export class World {
     }
     if (bestIdx < 0) return false;
     const diff = wrapAngle(Math.atan2(by - f.y, bx - f.x) - f.heading);
+    // swallow gain: omnivores take only half from the dragonfly
     // chase turn applied directly (out[1] is capped at +-1); suppressed while
     // chasing so the brain's steering does not fight the lock
     f.heading = wrapAngle(
@@ -2370,7 +2419,7 @@ export class World {
     const range = f.size * 0.8 + 4;
     if (bestD2 <= range * range) {
       const fd = foods[bestIdx];
-      const gained = fd.energy;
+      const gained = fd.energy * dietGainScale(f.genome.traits.diet);
       f.energy = Math.min(f.maxEnergy, f.energy + gained);
       f.foodEnergy += gained;
       // no splice here: later fish this tick query the food index by array
@@ -2385,21 +2434,24 @@ export class World {
   }
 
   /**
-   * seekPrey: when the output fires and the fish is carnivore-leaning, it
-   * locks onto the nearest valid fish prey (small enough, not hiding, not its
-   * own child) with the same strong steering as seekDragonfly. It never
-   * auto-bites: fish prey still require the bite output and take wounds —
-   * seeking only closes the distance. Herbivores have no valid prey, so the
-   * output is inert for them.
+   * seekPrey: when the output fires (any diet), the fish locks onto the
+   * nearest valid fish prey (small enough, not its own child; hiding prey is
+   * still attacked) with the same strong steering as seekDragonfly. Inside the
+   * normal bite range with an off-cooldown bite it AUTO-BITES: full bite cost,
+   * normal fish-bite wounds and lastBiter bookkeeping (death resolves in step
+   * 14). Prey standing in a plant's foliage takes plant collateral damage
+   * energy: carnivore 0%, omnivore 25%, herbivore 50% of the regular
+   * plant-bite transfer (herbivores gain no fish energy otherwise — they
+   * wound but never eat fish). Allocation-free; the collateral scan is a
+   * bounded linear pass over plants, run at most once per bite cooldown.
    */
   private applySeekPrey(f: Fish, dt: number, preyCn: number): boolean {
     if (this.lastOut(f, OUT_FISH_PREY) <= 0.5) return false;
-    if (f.genome.traits.diet <= DIET_PREY_MIN) return false;
     const seekR2 = this.config.seekRange * this.config.seekRange;
     let best: Fish | undefined;
     let bestD2 = Infinity;
     let bestIdx = -1;
-    // step-start fish index: the query square reaches ceil(seekRange/48)*48 px
+    // step-start fish index: the query square reaches ceil(seekRange/96)*96 px
     // on every side, far beyond the <=~2px a fish can move within the tick, so
     // every live-position candidate is found and the exact predicate below
     // matches the old live-array result up to within-tick displacement (a fish
@@ -2410,7 +2462,7 @@ export class World {
     for (let i = 0; i < preyCn; i++) {
       const idx = this.fishQ[i];
       const e = fish[idx];
-      if (e === f || e.hiding || e.size > PREY_SIZE_FRACTION * f.size) continue;
+      if (e === f || e.size > PREY_SIZE_FRACTION * f.size) continue;
       if (e.parentId === f.id) continue;
       const dx = e.x - f.x;
       const dy = e.y - f.y;
@@ -2429,6 +2481,52 @@ export class World {
     );
     f.out[0] = 1; // full thrust while chasing
     f.out[1] = 0;
+    // auto-bite: the normal bite path (cost, wounds, bookkeeping) without the
+    // bite output; hidden prey included, every diet bites. Like the manual
+    // bite path, only a target with energy left takes wounds (a <=0-energy
+    // fish is already dying and must not be credited as a fresh kill).
+    const diet = f.genome.traits.diet;
+    const biteForce = f.genome.traits.biteForce;
+    const biteRange = f.size * 0.8 + 4;
+    if (bestD2 <= biteRange * biteRange && f.cooldown === 0) {
+      f.cooldown = BITE_COOLDOWN;
+      f.energy -= this.config.cBite * f.mass * (1 + 2 * biteForce);
+      if (best.energy > 0) {
+        const damage = (2 + 8 * biteForce) * (1 + f.size / 32);
+        best.wounds += damage;
+        best.lastBiterId = f.id;
+        best.lastBiteTick = this.tick;
+        // plant collateral: the nearest plant whose foliage contains the prey's
+        // position pays a diet-scaled share of the regular plant-bite transfer
+        const factor = plantCollateralFactor(diet);
+        if (factor > 0) {
+          const plants = this.plants;
+          let plant: Plant | undefined;
+          let plantD2 = Infinity;
+          for (let p = 0; p < plants.length; p++) {
+            const t = plants[p];
+            const cdx = best.x - t.x;
+            const cdy = best.y - (t.y - t.height); // crown center
+            const d2 = cdx * cdx + cdy * cdy;
+            if (d2 > t.foliageRadius * t.foliageRadius) continue;
+            if (d2 < plantD2) {
+              plantD2 = d2;
+              plant = t;
+            }
+          }
+          if (plant && plant.energy > 0) {
+            const base = this.config.cBite * f.mass * (1 + 2 * biteForce) * 2;
+            const amount = Math.min(plant.energy, base * factor);
+            plant.energy -= amount;
+            f.energy = Math.min(f.maxEnergy, f.energy + amount);
+            f.foodEnergy += amount;
+            if (plant.toxicity > 0) {
+              f.energy -= plant.toxicity * (1 - f.resistance) * amount;
+            }
+          }
+        }
+      }
+    }
     return true;
   }
 

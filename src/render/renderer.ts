@@ -17,6 +17,7 @@ import type { Sprite } from './sprite-gen';
 import { hash32 } from '../core/rng';
 
 const PLANT_BUCKET = 6; // px per plant-height / coral-size sprite bucket
+const FISH_BUCKET = 2;  // px per fish-size sprite bucket (growth is gradual)
 
 // ---- background -----------------------------------------------------------
 
@@ -589,8 +590,12 @@ export function render(
   // 60% alpha so cover is visible to the observer without hiding the fish.
   for (const f of world.fish) {
     const frame = fishFrame(t, f.id * 0.75 + Math.hypot(f.vx, f.vy) * 3);
-    const key = spriteKey('fish', f.genome, frame);
-    const c = spriteCanvas(key, () => fishSprite(f.genome, frame));
+    // Same quantized bucket in key and factory, so the cached canvas always
+    // matches its key exactly (mirrors the plant/coral bucketing); growing
+    // fish step through half-size buckets instead of popping to adult size.
+    const bucket = Math.round(f.size / FISH_BUCKET) * FISH_BUCKET;
+    const key = spriteKey('fish', f.genome, frame, bucket);
+    const c = spriteCanvas(key, () => fishSprite(f.genome, frame, bucket));
     const dx = Math.round(f.x - c.width / 2);
     const dy = Math.round(f.y - c.height / 2);
     ctx.globalAlpha = f.hiding ? 0.6 : 1;

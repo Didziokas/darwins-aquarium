@@ -9,7 +9,11 @@ export interface Fish {
   /** Id of the fish this one was spawned from (-1 for immigrants/manual spawns). */
   parentId: number;
   x: number; y: number; vx: number; vy: number; heading: number;
-  size: number;            // body length in px (6..24)
+  size: number;            // body length in px (12..48 adult)
+  /** Body length at birth (px); grows linearly to adultSize over the first 10 s. */
+  birthSize: number;
+  /** Adult body length (px) from the genome's size/biteForce traits. */
+  adultSize: number;
   mass: number;            // = size * size * 0.02
   energy: number; maxEnergy: number;
   age: number; lifespan: number;

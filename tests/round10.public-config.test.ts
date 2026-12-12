@@ -36,7 +36,7 @@ describe('round10 public config', () => {
     expect(w.config.minFish).toBe(30);
     // non-public fields still come from DEFAULT_CONFIG
     expect(w.config.ambientCell).toBe(DEFAULT_CONFIG.ambientCell);
-    expect(w.config.ambientCell).toBe(16);
+    expect(w.config.ambientCell).toBe(32);
     expect(w.config.basal).toBe(DEFAULT_CONFIG.basal);
     expect(w.config.basal).toBe(0.05);
   });

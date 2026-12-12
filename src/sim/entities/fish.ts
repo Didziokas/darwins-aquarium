@@ -4,12 +4,16 @@ import type { Rng } from '../../core/rng';
 import type { Genome } from '../genome';
 import { createBrain } from '../brain/brain';
 
-export function makeFish(id: number, x: number, y: number, genome: Genome, rng: Rng, parentId = -1): Fish {
-  const size = 6 + genome.traits.size * 14 + genome.traits.biteForce * 4;
+export function makeFish(
+  id: number, x: number, y: number, genome: Genome, rng: Rng, parentId = -1, birthSize?: number,
+): Fish {
+  const adultSize = 12 + genome.traits.size * 28 + genome.traits.biteForce * 8;
+  const size = birthSize ?? adultSize;
   const mass = size * size * 0.02;
   // Factories pin the default storagePerMass constant; the child-provision
-  // computation in World honors the configured value.
-  const maxEnergy = DEFAULT_CONFIG.storagePerMass * mass;
+  // computation in World honors the configured value. maxEnergy is the ADULT
+  // capacity from birth, so a newborn can hold its reproductive endowment.
+  const maxEnergy = DEFAULT_CONFIG.storagePerMass * (adultSize * adultSize * 0.02);
   return {
     id,
     kind: 'fish',
@@ -20,6 +24,8 @@ export function makeFish(id: number, x: number, y: number, genome: Genome, rng: 
     vx: 0, vy: 0,
     heading: rng.float(-Math.PI, Math.PI),
     size,
+    birthSize: size,
+    adultSize,
     mass,
     energy: maxEnergy * 0.5,
     maxEnergy,

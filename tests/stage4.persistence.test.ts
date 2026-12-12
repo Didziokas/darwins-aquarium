@@ -433,7 +433,9 @@ describe('stage4: field-level corruption rejection (syntactically valid JSON)', 
 
   it('rejects a ground grid inconsistent with groundCell', () => {
     const json = corrupt((d) => {
-      d.ground.cell = 16;
+      // groundCell 32 is genuinely inconsistent with the shipped 16 px grid:
+      // the saved cols (ceil(WORLD_W / 16)) would not match ceil(WORLD_W / 32)
+      d.ground.cell = 32;
       return d;
     });
     expect(() => deserializeWorld(json)).toThrow(/ground\.cols .* inconsistent with ground\.cell/);
@@ -493,5 +495,27 @@ describe('stage4: old saves default the missing diet gene to 0.5', () => {
     const b = deserializeWorld(JSON.stringify(doc));
     const loaded = b.fish.find((f) => f.id === fish.id)!;
     expect(loaded.genome.traits.diet).toBe(0.5);
+  });
+});
+
+describe('stage4: old saves default round-12 fish fields', () => {
+  it('a pre-round-12 fish loads with birthSize/adultSize = size and the new trait defaults', () => {
+    const a = buildWorld();
+    a.spawnFish(320, 180);
+    const doc = JSON.parse(serializeWorld(a));
+    const fish = doc.fish[doc.fish.length - 1];
+    // old saves predate birthSize/adultSize and the reproEnergy/young genes
+    delete fish.birthSize;
+    delete fish.adultSize;
+    delete fish.genome.traits.reproEnergy;
+    delete fish.genome.traits.young;
+    const b = deserializeWorld(JSON.stringify(doc));
+    const loaded = b.fish.find((f) => f.id === fish.id)!;
+    // birthSize/adultSize fall back to the saved size (no growth in progress)
+    expect(loaded.birthSize).toBe(loaded.size);
+    expect(loaded.adultSize).toBe(loaded.size);
+    // reproEnergy invest midpoint, single-child young litter (TRAIT_DEFAULTS)
+    expect(loaded.genome.traits.reproEnergy).toBe(0.5);
+    expect(loaded.genome.traits.young).toBe(0);
   });
 });

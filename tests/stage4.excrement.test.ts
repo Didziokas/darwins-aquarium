@@ -13,7 +13,7 @@ import { ambientAt, basalCost, groundAdd, groundAt } from '../src/sim/energy';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -135,8 +135,8 @@ describe('stage4 excrement: ground grid plumbing', () => {
     const w = new World(37, QUIET_CONFIG);
     groundAdd(w.ground, 100, 4);
     expect(groundAt(w.ground, 100)).toBeCloseTo(4, 12);
-    expect(groundAt(w.ground, 103.9)).toBeCloseTo(4, 12); // same 8 px column (96..104)
-    expect(groundAt(w.ground, 108)).toBe(0);              // next column untouched
+    expect(groundAt(w.ground, 103.9)).toBeCloseTo(4, 12); // same 16 px column (96..112)
+    expect(groundAt(w.ground, 112)).toBe(0);              // next column untouched
     expect(groundAt(w.ground, 88)).toBe(0);               // previous column untouched
   });
 

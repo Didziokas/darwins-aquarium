@@ -41,18 +41,18 @@ function fade(t: number): number {
 }
 
 /**
- * Smooth, deterministic sea-floor height at x, in [584, 696] px: three seeded
+ * Smooth, deterministic sea-floor height at x, in [1168, 1392] px: three seeded
  * sine waves with different wavelengths/phases plus small interpolated hash
  * noise. Continuous across x and stable across runs/platforms (pure integer
  * hashing + Math.sin), so persistence needs no terrain fields. Scaled to the
- * doubled tank: center 640 (81% of H), amplitudes/wavelengths/noise x2, same
+ * doubled tank: center 1280 (89% of H), amplitudes/wavelengths/noise x2, same
  * relative dune band (81%..97% of the world height).
  */
 export function groundY(t: Terrain, x: number): number {
-  let y = 640
-    + 26 * Math.sin(x * (TAU / 440) + t.p1)
-    + 14 * Math.sin(x * (TAU / 194) + t.p2)
-    + 10 * Math.sin(x * (TAU / 94) + t.p3);
+  let y = 1280
+    + 52 * Math.sin(x * (TAU / 880) + t.p1)
+    + 28 * Math.sin(x * (TAU / 388) + t.p2)
+    + 20 * Math.sin(x * (TAU / 188) + t.p3);
   const xi = Math.floor(x);
   const noise = t.noise;
   let n0: number;
@@ -66,6 +66,6 @@ export function groundY(t: Terrain, x: number): number {
     n0 = (hash32(s, 1000 + xi) / 4294967296) * 2 - 1;
     n1 = (hash32(s, 1000 + xi + 1) / 4294967296) * 2 - 1;
   }
-  y += 6 * lerp(n0, n1, fade(x - xi));
-  return Math.min(696, Math.max(584, y));
+  y += 12 * lerp(n0, n1, fade(x - xi));
+  return Math.min(1392, Math.max(1168, y));
 }

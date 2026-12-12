@@ -1,7 +1,7 @@
 /**
- * Terrain contract (big-world round): the sea floor is a pure deterministic
- * function of the world seed — groundY(t, x) stays inside [584, 696] (center
- * 640 = 81% of the doubled 720 px height, same relative dune band), is
+ * Terrain contract (round 12 world): the sea floor is a pure deterministic
+ * function of the world seed — groundY(t, x) stays inside [1168, 1392]
+ * (center 1280 = ~88.9% of the 1440 px height, same relative dune band), is
  * continuous in x (small deltas between adjacent samples), and needs no
  * persisted state. All grounded entities spawn/rest relative to it:
  * plants/corals/vents at groundY(x), worms at groundY(x) - 2, corpses sinking
@@ -30,7 +30,7 @@ function staticFishGenome(): Genome {
   for (let i = 26; i <= 30; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return { type: 'fish', nodes, connections: [], traits: {
     size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0,
-    diet: 0, biteForce: 0,
+    diet: 0, biteForce: 0, reproEnergy: 0.5, young: 0,
   }, appearance: {
     hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
     patternKind: 0, patternHue: 0, eyeSize: 0, plantLeaf: 0, bushiness: 0, coralShape: 0,
@@ -63,13 +63,13 @@ describe('terrain: groundY is a deterministic pure function of the seed', () => 
     expect(diverged).toBe(SEEDS.length);
   });
 
-  it('stays inside [584, 696] for many seeds across and beyond the world', () => {
+  it('stays inside [1168, 1392] for many seeds across and beyond the world', () => {
     for (const seed of SEEDS) {
       const t = makeTerrain(seed);
       for (let x = -200; x <= WORLD_W + 200; x += 0.5) {
         const y = groundY(t, x);
-        expect(y, `seed ${seed} x ${x}`).toBeGreaterThanOrEqual(584);
-        expect(y, `seed ${seed} x ${x}`).toBeLessThanOrEqual(696);
+        expect(y, `seed ${seed} x ${x}`).toBeGreaterThanOrEqual(1168);
+        expect(y, `seed ${seed} x ${x}`).toBeLessThanOrEqual(1392);
       }
     }
   });
@@ -80,10 +80,10 @@ describe('terrain: groundY is a deterministic pure function of the seed', () => 
       let prev = groundY(t, 0);
       for (let x = 0.5; x <= WORLD_W; x += 0.5) {
         const y = groundY(t, x);
-        // a discontinuous floor could jump the whole 112 px band; the doubled
-        // wavelengths keep the doubled amplitudes in check: observed max step
-        // across seeds is ~6.4 px (sines + interpolated noise)
-        expect(Math.abs(y - prev), `seed ${seed} step at x=${x}`).toBeLessThan(7);
+        // a discontinuous floor could jump the whole 224 px band; the doubled
+        // amplitudes double the old step bound: observed max step across
+        // seeds is ~12.5 px (sines + interpolated noise)
+        expect(Math.abs(y - prev), `seed ${seed} step at x=${x}`).toBeLessThan(13);
         prev = y;
       }
     }
@@ -178,9 +178,10 @@ describe('terrain: grounded spawns and resting heights in the World', () => {
     // exactly the stored value
     let ambientSumBefore = 0;
     let groundSumBefore = 0;
-    // big-world round: the drop from mid-water (~200) to the seabed (~640) is
-    // ~440 px, ~660 ticks at 40 px/s — 600 ticks no longer suffice
-    for (let t = 0; t < 1500 && w2.corpses.length > 0; t++) {
+    // round-12 world: the drop from mid-water (200) to the seabed
+    // (groundY(400) ~ 1326 for seed 4242) is ~1125 px, ~1688 ticks at
+    // 40 px/s — the old 1500-tick cap no longer suffices
+    for (let t = 0; t < 2000 && w2.corpses.length > 0; t++) {
       ambientSumBefore = w2.ambient.values.reduce((s, v) => s + v, 0);
       groundSumBefore = w2.ground.values.reduce((s, v) => s + v, 0);
       w2.step();
@@ -199,8 +200,8 @@ describe('terrain: grounded spawns and resting heights in the World', () => {
   });
 
   it('the ground grid covers the world in groundCell px columns', () => {
-    expect(w.ground.cell).toBe(8);
-    expect(w.ground.cols).toBe(Math.ceil(WORLD_W / 8));
+    expect(w.ground.cell).toBe(16);
+    expect(w.ground.cols).toBe(Math.ceil(WORLD_W / 16));
     expect(w.ground.values.length).toBe(w.ground.cols);
     for (const v of w.ground.values) expect(v).toBeGreaterThanOrEqual(0);
   });
@@ -216,18 +217,21 @@ describe('terrain: grounded spawns and resting heights in the World', () => {
     groundAdd(w2.ground, 200, 6);
     expect(groundAt(w2.ground, 200)).toBeCloseTo(6, 12);
     expect(groundAt(w2.ground, 204)).toBeCloseTo(6, 12); // same column
-    expect(groundAt(w2.ground, 192)).toBe(0);            // neighboring column untouched
+    // groundCell 16: column of 200 is [192, 208), so the neighboring column
+    // starts at 188 ([176, 192))
+    expect(groundAt(w2.ground, 188)).toBe(0);            // neighboring column untouched
     w2.step();
     // after one step the energy spread to neighbors and decayed slightly
     expect(groundAt(w2.ground, 200)).toBeGreaterThan(0);
     expect(groundAt(w2.ground, 200)).toBeLessThan(6);
-    expect(groundAt(w2.ground, 192)).toBeGreaterThan(0);
-    expect(groundAt(w2.ground, 192)).toBeLessThan(groundAt(w2.ground, 200));
+    expect(groundAt(w2.ground, 188)).toBeGreaterThan(0);
+    expect(groundAt(w2.ground, 188)).toBeLessThan(groundAt(w2.ground, 200));
   });
 
   it('the fish bottom bound rests on the terrain (groundY - size/2 - 1)', () => {
     const g = randomGenome('fish', makeRng(9), w.innovation);
-    const size = 6 + g.traits.size * 14 + g.traits.biteForce * 4;
+    // round-12 adult size formula (matches makeFish's adultSize)
+    const size = 12 + g.traits.size * 28 + g.traits.biteForce * 8;
     const f: Fish = makeFish(w.fish.length + 5000, 550, WORLD_H, g, makeRng(3));
     f.vy = 50; // slam downward
     w.fish.push(f);
