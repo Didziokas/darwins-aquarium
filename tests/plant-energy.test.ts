@@ -106,7 +106,7 @@ describe('plant energy: surface gene multiplies the photo gain', () => {
       * (0.5 + surface)
       * Math.min(2.2, p.height / 90)
       * Math.exp(-DEFAULT_CONFIG.kLight * (p.y - p.height) / WORLD_H) * DEFAULT_CONFIG.light
-      * (0.5 + eff)
+      * p.brain.efficiency // computed brain efficiency, not the legacy trait
       * DT;
     const cost = DEFAULT_CONFIG.plantBasal * Math.pow(plantMass(p), 0.75) * DT;
     const before = p.energy;

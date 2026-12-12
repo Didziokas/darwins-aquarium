@@ -363,13 +363,16 @@ describe('stage1 world: ambient grid', () => {
     // MIN_FISH floor fish; food spawns disabled, pulse included in the run;
     // re-measured after the rng Box-Muller fix, after the vent/death-water
     // alignment, after the round-5 halving of MIN_FISH to 30, after the
-    // round-7 balance pass (lean 25% seed decay), and after the round-8
-    // seekPrey/coral-regime round, and the round-9 final sweep). The doubled world dilutes
+    // round-7 balance pass (lean 25% seed decay), after the round-8
+    // seekPrey/coral-regime round, the round-9 final sweep, and the round-11
+    // plant-floor raise (MIN_PLANTS 6 -> 18 per the round-11 source comment:
+    // more maintenance plant spawns feed the grid earlier, which perturbs the
+    // churned cell at the far checkpoint only). The doubled world dilutes
     // pulse across 4x the cells, so the absolute values are far smaller than
     // the round-3 pins — they are pinned exactly, not loosely:
     expect(seen[0]).toBe(8.658309980091872e-7);
     expect(seen[1]).toBe(6.677857919412666e-12);
-    expect(seen[2]).toBe(7.8639067249329e-22);
+    expect(seen[2]).toBe(7.8639077346748584e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

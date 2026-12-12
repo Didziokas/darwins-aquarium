@@ -5,7 +5,8 @@ export interface NodeGene { id: number; type: 'input' | 'hidden' | 'output'; bia
 export interface ConnGene { innovation: number; from: number; to: number; weight: number; enabled: boolean }
 export interface TraitGenes {
   size: number;        // 0..1 gene -> px length 6..40
-  efficiency: number;  // 0..1 -> swim efficiency 0.5..1.5
+  /** Legacy heritable gene: no longer mutated/read; kept optional so old saves parse. */
+  efficiency?: number;
   toxicity: number;    // 0..1
   resistance: number;  // 0..1
   vision: number;      // 0..1 -> vision range 24..140 px
@@ -53,6 +54,25 @@ export function innovationFor(t: InnovationTracker, from: number, to: number): n
   return n;
 }
 
+/** Delta-input node ids start here: id 10000+i mirrors base sensor i (0-based). */
+export const DELTA_INPUT_ID_START = 10000;
+
+/** Node id of the delta input for base sensor `baseIndex` (0-based). */
+export function deltaInputNodeId(baseIndex: number): number {
+  return DELTA_INPUT_ID_START + baseIndex;
+}
+
+/** True when `id` is a delta-input node id (10000 or above). */
+export function isDeltaInputId(id: number): boolean {
+  return id >= DELTA_INPUT_ID_START;
+}
+
+/** 0-based sensor index of a delta-input id, or -1 when `id` is not one. */
+export function deltaInputIndex(id: number): number {
+  const i = id - DELTA_INPUT_ID_START;
+  return i >= 0 ? i : -1;
+}
+
 export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNames: string[]; outputNames: string[] }> = {
   fish: {
     inputs: 25,
@@ -81,7 +101,20 @@ export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNa
   },
 };
 
-export const TRAIT_KEYS: readonly (keyof TraitGenes)[] = ['size', 'efficiency', 'toxicity', 'resistance', 'vision', 'repro', 'lifespan', 'diet', 'biteForce'];
+/**
+ * Heritable brain-size efficiency (replaces the legacy efficiency gene):
+ * smaller nets are more efficient, scaling logarithmically so doubling brain
+ * size lowers eta by 0.35 instead of halving it. Clamped to [0.5, 1.5].
+ */
+export const BRAIN_REF_SIZE: Record<CreatureKind, number> = { fish: 100, plant: 16, coral: 13 };
+
+export function brainEfficiency(kind: CreatureKind, nodeCount: number, enabledEdgeCount: number): number {
+  const size = Math.max(1, nodeCount + enabledEdgeCount);
+  const eta = 1.0 - 0.35 * Math.log2(size / BRAIN_REF_SIZE[kind]);
+  return Math.min(1.5, Math.max(0.5, eta));
+}
+
+export const TRAIT_KEYS: readonly Exclude<keyof TraitGenes, 'efficiency'>[] = ['size', 'toxicity', 'resistance', 'vision', 'repro', 'lifespan', 'diet', 'biteForce'];
 export const APPEARANCE_KEYS: readonly (keyof AppearanceGenes)[] = [
   'hue', 'bodyDepth', 'taper', 'tailKind', 'tailLen', 'dorsal', 'finSize',
   'patternKind', 'patternHue', 'eyeSize', 'plantLeaf', 'bushiness', 'coralShape', 'surface',

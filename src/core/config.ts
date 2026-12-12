@@ -214,3 +214,19 @@ export const DEFAULT_CONFIG: WorldConfig = {
   groundDecay: 0.9998,
   groundCell: 8,
 };
+
+/**
+ * GitHub/live app config: 4x the DEFAULT_CONFIG population ceilings so the
+ * public tank can run denser populations. Starter/floor sizes are untouched —
+ * this raises the caps only, so the default ecology is unchanged. Not the
+ * test default — tests and old saves depend on DEFAULT_CONFIG staying as-is.
+ */
+export const PUBLIC_CONFIG: Partial<WorldConfig> = {
+  maxFish: 800,
+  maxPlants: 320,
+  maxCorals: 240,
+  maxFoods: 480,
+  maxCorpses: 240,
+  maxSeeds: 320,
+  minFish: 30,
+};

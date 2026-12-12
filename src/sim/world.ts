@@ -84,15 +84,31 @@ const SEED_COST_MAX = 60;
 const LARVA_SPREAD = 100; // wide dispersal: larvae do not pile onto the parent's water cells
 // Anti-extinction maintenance: minimum populations and their check interval.
 const MAINTENANCE_INTERVAL = 600;
-const MIN_PLANTS = 6;
-const MIN_CORALS = 3;
+const MIN_PLANTS = 18; // tripled from 6 (round 11)
+const MIN_CORALS = 6;  // doubled from 3 (round 11)
 // Default vents: two deterministic valley sites at least this far apart.
 const VENT_SAMPLE_STEP = 4;
 const VENT_SAMPLE_MARGIN = 40;
 const VENT_MIN_SEPARATION = Math.round(WORLD_W * 0.25);
-// Spatial grid resolution for fish-neighbor queries; plants/corals/foods/vents
-// are few enough to scan directly.
+// Spatial grid resolution for fish-neighbor queries; flora/foods/seeds get
+// their own coarser grids (see the index setup in step 2).
 const SPATIAL_CELL = 48;
+// Gene-derived size bounds (all traits clamped to 0..1, coral growth capped
+// at 30): the maximum reach of each spatial predicate, used as query radii.
+const MAX_FISH_SIZE = 24;   // 6 + size*14 + biteForce*4
+const MAX_CORAL_SIZE = 30;  // 6 + size*24
+const MAX_PLANT_HEIGHT = 180; // 40 + bushiness*140
+const MAX_FOLIAGE_RADIUS = 4 + MAX_PLANT_HEIGHT * 0.25; // 49
+// Cell size for the flora/food/seed indexes.
+const FLORA_CELL = 64;
+// Bitset words covering an entity index: 32 entries per word.
+const BIT_WORDS_PER = (n: number): number => ((n >>> 5) + 8);
+// Extra scratch slots beyond the config caps (UI spawns between steps can
+// push an array a little past its cap before the next step's enforceCap).
+const SCRATCH_MARGIN = 64;
+// matches the limits panel's LIMIT_MAX (src/ui/panels.ts): population caps are
+// live-editable up to this value after construction
+const PANEL_CAP_MAX = 5000;
 // Think staggering: fish brains every 2nd tick, plants/corals every 20th,
 // both staggered by entity id so every tick processes a fixed subset.
 const FISH_THINK_EVERY = 2;
@@ -116,32 +132,6 @@ function distToSegmentSq(px: number, py: number, ax: number, ay: number, bx: num
 /** Plant mass for energy bookkeeping (the Plant type itself carries no mass field). */
 function plantMass(p: Plant): number {
   return p.maxHeight * (0.4 + p.genome.appearance.bushiness * 0.6);
-}
-
-/**
- * Aggregate shade from neighbors inside plantShadeRadius: each one attenuates
- * light by (height/90) * (1 - d/r) * strength. This is the plant-loop density
- * penalty — crowded canopies share light, so dense stands grow and reproduce
- * slower. Allocation-free, O(n) per plant (<= maxPlants neighbors scanned).
- */
-function shadeFactorOf(plants: Plant[], p: Plant, config: WorldConfig): number {
-  const r = config.plantShadeRadius;
-  const r2 = r * r;
-  const minShade = config.plantMinShade;
-  let shade = 1;
-  for (let i = 0; i < plants.length; i++) {
-    const o = plants[i];
-    if (o === p) continue;
-    const dx = o.x - p.x;
-    const dy = o.y - p.y;
-    const d2 = dx * dx + dy * dy;
-    if (d2 >= r2) continue;
-    // once shade reaches the floor clamp, further neighbors cannot change the
-    // clamped result — stop scanning (dense stands stay O(few) per plant)
-    if (shade <= minShade) return minShade;
-    shade -= (o.height / 90) * (1 - Math.sqrt(d2) / r) * config.plantShadeStrength;
-  }
-  return Math.max(minShade, Math.min(1, shade));
 }
 
 /**
@@ -201,6 +191,8 @@ export class World {
   corpses: Corpse[] = [];
   ambient: AmbientGrid;
   ground: GroundGrid;
+  /** Seabed ambient row per ambient column (terrain is fixed; cached once). */
+  private ambientFloorRow: Int32Array;
   innovation: InnovationTracker;
   readonly terrain: Terrain;
   readonly species = new SpeciesRegistry();
@@ -215,13 +207,47 @@ export class World {
   private births = 0;
   private deaths = 0;
   private fishById = new Map<number, Fish>();
+  // Spatial indexes, rebuilt at the start of every step and storing entity
+  // ARRAY indices (stable until the end-of-step death splices, which run after
+  // every query); fishLiveHash is rebuilt after the movement sub-step and
+  // holds live positions for the post-movement scans (coral stings, mate
+  // search, seed eating).
   private fishHash: SpatialHash;
-  private queryBuf: number[] = [];
+  private fishLiveHash: SpatialHash;
+  private plantHash: SpatialHash;
+  private coralHash: SpatialHash;
+  private foodHash: SpatialHash;
+  private seedHash: SpatialHash;
+  // reusable query scratch, sized from the config caps in the constructor
+  // (the live limits panel allows caps up to 5000). plantQ carries up to
+  // 1 + ceil(maxPlantHeight/64) + 1 = 5 entries per plant (one per 64px cell
+  // the stem crosses). plantCand/coralCand hold the
+  // deduped, ascending-index forms used where scan order is observable.
+  private fishQ: Int32Array;
+  private plantQ: Int32Array;
+  private coralQ: Int32Array;
+  private foodQ: Int32Array;
+  private seedQ: Int32Array;
+  private plantCand: Int32Array;
+  private coralCand: Int32Array;
+  // candidate bitsets for the flora queries: a plant occupies one cell per
+  // ~32px of stem, so raw hits repeat; marking bits dedups for free and
+  // ascending word/bit iteration yields ascending array-index order.
+  private plantBits: Uint32Array;
+  private coralBits: Uint32Array;
+  // dragonflies swallowed this tick: they stay in the array (indices stable
+  // for the hash) until step 8 removes them like any energy<=0 food, but
+  // later seekers/biters must not see them. An epoch-stamped mark gives an
+  // O(1) visibility test; the epoch wraps are guarded by a stamp reset.
+  private foodEatenStamp: Uint32Array;
+  private foodEpoch = 0;
   private fishInputs = new Float32Array(IO.fish.inputs);
   private plantInputs = new Float32Array(IO.plant.inputs);
   private coralInputs = new Float32Array(IO.coral.inputs);
   private ambientScratch: Float32Array;
   private groundScratch: Float32Array;
+  /** Vent fill pass-1 distance cache (block of ambient cells per vent). */
+  private ventD = new Float64Array(4096);
   // kin-recognition scratch: top-5 nearest fish within vision range by squared
   // distance and their appearance similarity (0..1), reused across thinks
   private simD2 = new Float64Array(5);
@@ -237,10 +263,37 @@ export class World {
     const rows = Math.ceil(WORLD_H / this.config.ambientCell);
     this.ambient = { cols, rows, cell: this.config.ambientCell, values: new Float32Array(cols * rows) };
     this.ambientScratch = new Float32Array(cols * rows);
+    this.ambientFloorRow = new Int32Array(cols);
+    for (let cx = 0; cx < cols; cx++) {
+      this.ambientFloorRow[cx] = Math.min(
+        rows - 1,
+        Math.floor(this.groundY((cx + 0.5) * this.config.ambientCell) / this.config.ambientCell),
+      );
+    }
     const gcols = Math.ceil(WORLD_W / this.config.groundCell);
     this.ground = { cols: gcols, cell: this.config.groundCell, values: new Float32Array(gcols) };
     this.groundScratch = new Float32Array(gcols);
     this.fishHash = new SpatialHash(SPATIAL_CELL);
+    this.fishLiveHash = new SpatialHash(SPATIAL_CELL);
+    this.plantHash = new SpatialHash(FLORA_CELL);
+    this.coralHash = new SpatialHash(FLORA_CELL);
+    this.foodHash = new SpatialHash(FLORA_CELL);
+    this.seedHash = new SpatialHash(FLORA_CELL);
+    // scratch sized for the limits panel's maximum cap (5000), not the
+    // constructor config: the panel can raise caps after construction and the
+    // buffers must never truncate query results or index stamps (< 1 MB total)
+    const cap = PANEL_CAP_MAX;
+    this.fishQ = new Int32Array(cap + SCRATCH_MARGIN);
+    // stem multiplicity: <= 5 entries per plant inside any query region
+    this.plantQ = new Int32Array(cap * 8 + SCRATCH_MARGIN);
+    this.coralQ = new Int32Array(cap + SCRATCH_MARGIN);
+    this.foodQ = new Int32Array(cap + SCRATCH_MARGIN);
+    this.seedQ = new Int32Array(cap + SCRATCH_MARGIN);
+    this.plantCand = new Int32Array(cap + SCRATCH_MARGIN);
+    this.coralCand = new Int32Array(cap + SCRATCH_MARGIN);
+    this.plantBits = new Uint32Array(BIT_WORDS_PER(cap));
+    this.coralBits = new Uint32Array(BIT_WORDS_PER(cap));
+    this.foodEatenStamp = new Uint32Array(cap + SCRATCH_MARGIN);
     // exactly two default vents, deterministically seated in floor valleys
     const sites = this.defaultVentSites();
     for (const x of sites) this.addVent(x);
@@ -284,21 +337,18 @@ export class World {
             : clamp(diet + rng.gauss(0, 0.05), 0.7, 0.95);
         g.traits.toxicity = 0;
         if (bin === 0) {
-          // herbivore: grazer — weak bite, efficient engine, moderate eyes
+          // herbivore: grazer — weak bite, moderate eyes
           g.traits.biteForce = rng.float(0.1, 0.3);
-          g.traits.efficiency = rng.float(0.6, 0.95);
           g.traits.vision = rng.float(0.25, 0.7);
           g.traits.resistance = rng.float(0.2, 0.6);
         } else if (bin === 1) {
           // omnivore: middle of every foraging trait
           g.traits.biteForce = rng.float(0.3, 0.6);
-          g.traits.efficiency = rng.float(0.35, 0.7);
           g.traits.vision = rng.float(0.3, 0.7);
           g.traits.resistance = rng.float(0.15, 0.5);
         } else {
-          // carnivore: hunter — strong bite, good eyes, cheaper engine
+          // carnivore: hunter — strong bite, good eyes
           g.traits.biteForce = rng.float(0.6, 0.95);
-          g.traits.efficiency = rng.float(0.25, 0.6);
           g.traits.vision = rng.float(0.6, 0.95);
           g.traits.resistance = rng.float(0.1, 0.4);
         }
@@ -404,6 +454,95 @@ export class World {
     return groundYOf(this.terrain, x);
   }
 
+  // ---- spatial index helpers ----
+
+  /**
+   * Insert a plant into plantHash along its whole stem: one entry per 64px
+   * cell the stem crosses (root point, each crossed cell-boundary point,
+   * crown point). Every cell the stem spans then holds an entry — so a query
+   * near the crown (foliage center) or the root finds the plant — with the
+   * same covered-cell set as the old <=32px sampling but fewer entries;
+   * queries dedup the multi-cell hits by bitset.
+   */
+  private insertPlantStem(idx: number, p: Plant): void {
+    const hash = this.plantHash;
+    hash.insert(idx, p.x, p.y);
+    if (p.height > 0) {
+      const crownY = p.y - p.height;
+      const rootCell = Math.floor(p.y / FLORA_CELL);
+      const crownCell = Math.floor(crownY / FLORA_CELL);
+      for (let b = rootCell; b > crownCell; b--) {
+        hash.insert(idx, p.x, b * FLORA_CELL);
+      }
+      if (crownCell !== rootCell) hash.insert(idx, p.x, crownY);
+    }
+  }
+
+  /**
+   * plantHash query deduped and returned in ascending plant-array-index order
+   * in this.plantCand (count returned), for the consumers where scan order is
+   * observable (hiding/shade sums, first-overlap-wins bites). The bitset is
+   * self-deduping and allocation-free; ascending word/bit iteration produces
+   * the index order without a sort.
+   */
+  private queryPlantsSorted(x: number, y: number, radius: number): number {
+    const bits = this.plantBits;
+    // clear/iterate only the words live plant indices can touch (indices are
+    // always < plants.length, including plants appended earlier in the tick)
+    const words = (this.plants.length + 31) >>> 5;
+    for (let w = 0; w < words; w++) bits[w] = 0;
+    const n = this.plantHash.queryCount(x, y, radius, this.plantQ);
+    for (let i = 0; i < n; i++) {
+      const idx = this.plantQ[i];
+      bits[idx >>> 5] |= 1 << (idx & 31);
+    }
+    const out = this.plantCand;
+    let k = 0;
+    for (let w = 0; w < words; w++) {
+      let b = bits[w];
+      while (b !== 0) {
+        const bit = b & -b;
+        out[k++] = (w << 5) | (31 - Math.clz32(bit));
+        b ^= bit;
+      }
+    }
+    return k;
+  }
+
+  /** coralHash query deduped, ascending index order (see queryPlantsSorted). */
+  private queryCoralsSorted(x: number, y: number, radius: number): number {
+    const bits = this.coralBits;
+    const words = (this.corals.length + 31) >>> 5;
+    for (let w = 0; w < words; w++) bits[w] = 0;
+    const n = this.coralHash.queryCount(x, y, radius, this.coralQ);
+    for (let i = 0; i < n; i++) {
+      const idx = this.coralQ[i];
+      bits[idx >>> 5] |= 1 << (idx & 31);
+    }
+    const out = this.coralCand;
+    let k = 0;
+    for (let w = 0; w < words; w++) {
+      let b = bits[w];
+      while (b !== 0) {
+        const bit = b & -b;
+        out[k++] = (w << 5) | (31 - Math.clz32(bit));
+        b ^= bit;
+      }
+    }
+    return k;
+  }
+
+  /**
+   * Was food `idx` swallowed by a seekDragonfly this tick? (Such foods keep
+   * their array slot until step 8 removes them with the other energy<=0
+   * foods, but they must be invisible from the swallow onward, exactly as
+   * when the old code spliced them immediately. Foods zeroed by the ordinary
+   * bite path keep NO mark and stay visible, as before.)
+   */
+  private isEatenFood(idx: number): boolean {
+    return this.foodEatenStamp[idx] === this.foodEpoch;
+  }
+
   // ---- spawning ----
 
   /**
@@ -505,6 +644,12 @@ export class World {
     const f = makeFish(this.nextId++, x, y, g, this.rng, parentId);
     this.species.assign(g);
     this.fish.push(f);
+    const idx = this.fish.length - 1;
+    // visible to same-tick queries (seed eating sees step-7 newborns); both
+    // hashes are rebuilt at the top of step anyway, so pre-step inserts are
+    // harmless
+    this.fishHash.insert(idx, f.x, f.y);
+    this.fishLiveHash.insert(idx, f.x, f.y);
     this.births++;
     return f;
   }
@@ -553,6 +698,7 @@ export class World {
     const p = makePlant(this.nextId++, ax, this.groundY(ax), g, this.rng);
     this.species.assign(g);
     this.plants.push(p);
+    this.insertPlantStem(this.plants.length - 1, p);
     this.births++;
     return p;
   }
@@ -564,6 +710,7 @@ export class World {
     const c = makeCoral(this.nextId++, ax, this.groundY(ax), g, this.rng);
     this.species.assign(g);
     this.corals.push(c);
+    this.coralHash.insert(this.corals.length - 1, c.x, c.y);
     this.births++;
     return c;
   }
@@ -718,16 +865,21 @@ export class World {
     return this.species.roster(genomes);
   }
 
-  /** Nearest fit mate for `f`: same kind, energyFrac > 0.5, inside its vision range. */
+  /**
+   * Nearest fit mate for `f`: same kind, energyFrac > 0.5, inside its vision
+   * range. Runs after the movement sub-step, so it reads fishLiveHash (live
+   * positions; newborns are in the index but always fail the energy gate).
+   */
   private findMate(f: Fish): Fish | undefined {
     const range = 24 + f.genome.traits.vision * 116;
     const range2 = range * range;
     let best: Fish | undefined;
     let bestD2 = Infinity;
     let bestId = 0;
+    const qn = this.fishLiveHash.queryCount(f.x, f.y, range, this.fishQ);
     const fish = this.fish;
-    for (let i = 0; i < fish.length; i++) {
-      const e = fish[i];
+    for (let i = 0; i < qn; i++) {
+      const e = fish[this.fishQ[i]];
       if (e === f || e.energy / e.maxEnergy <= MATE_ENERGY_FRACTION) continue;
       const dx = e.x - f.x;
       const dy = e.y - f.y;
@@ -749,24 +901,53 @@ export class World {
     const tick = this.tick % FISH_THINK_EVERY;
     const plantTick = this.tick % PLANT_THINK_EVERY;
 
-    // 1. tick++, cooldowns--
+    // 1. tick++ (tick/plantTick above read the pre-increment value on purpose;
+    //    cooldowns are decremented inside the later per-entity loops
+    //    that first read them — movement/metabolism — one decrement per tick)
     this.tick++;
-    for (const f of this.fish) if (f.cooldown > 0) f.cooldown--;
-    for (const p of this.plants) {
-      if (p.cooldown > 0) p.cooldown--;
-      if (p.seedCooldown > 0) p.seedCooldown--;
-    }
-    for (const c of this.corals) {
-      if (c.cooldown > 0) c.cooldown--;
-      if (c.stingCooldown > 0) c.stingCooldown--;
-    }
 
-    // 2. perception: rebuild the fish spatial grid and the id map; hiding from
-    //    a direct plant scan (plants are few), staggered like the fish brains
+    // 2. perception: rebuild the spatial indexes (entity ARRAY indices —
+    //    stable until the end-of-step death splices, which run after every
+    //    query; plants inserted along their stem so crown and root queries
+    //    both find them) and the id map; hiding from a flora query, staggered
+    //    like the fish brains
     this.fishHash.clear();
     this.fishById.clear();
-    for (const f of this.fish) { this.fishHash.insert(f.id, f.x, f.y); this.fishById.set(f.id, f); }
-    for (const f of this.fish) {
+    const fishArr = this.fish;
+    for (let i = 0; i < fishArr.length; i++) {
+      const f = fishArr[i];
+      this.fishHash.insert(i, f.x, f.y);
+      this.fishById.set(f.id, f);
+    }
+    this.plantHash.clear();
+    const plantArr = this.plants;
+    for (let i = 0; i < plantArr.length; i++) this.insertPlantStem(i, plantArr[i]);
+    this.coralHash.clear();
+    const coralArr = this.corals;
+    for (let i = 0; i < coralArr.length; i++) {
+      const c = coralArr[i];
+      this.coralHash.insert(i, c.x, c.y);
+    }
+    this.foodHash.clear();
+    const foodArr = this.foods;
+    for (let i = 0; i < foodArr.length; i++) {
+      const fd = foodArr[i];
+      this.foodHash.insert(i, fd.x, fd.y);
+    }
+    this.seedHash.clear();
+    const seedArr = this.seeds;
+    for (let i = 0; i < seedArr.length; i++) {
+      const s = seedArr[i];
+      this.seedHash.insert(i, s.x, s.y);
+    }
+    // new eaten-food epoch (wraps are guarded: reset the stamps so a stale
+    // mark can never alias the fresh epoch)
+    this.foodEpoch = (this.foodEpoch + 1) >>> 0;
+    if (this.foodEpoch === 0) {
+      this.foodEatenStamp.fill(0);
+      this.foodEpoch = 1;
+    }
+    for (const f of fishArr) {
       if (f.id % FISH_THINK_EVERY === tick) f.hiding = this.computeHiding(f);
     }
 
@@ -774,24 +955,58 @@ export class World {
     for (const f of this.fish) {
       if (f.id % FISH_THINK_EVERY === tick) this.thinkFish(f);
     }
-    for (const p of this.plants) {
-      if (p.id % PLANT_THINK_EVERY === plantTick) this.thinkPlant(p);
+    for (let i = 0; i < plantArr.length; i++) {
+      const p = plantArr[i];
+      if (p.id % PLANT_THINK_EVERY === plantTick) this.thinkPlant(p, i);
     }
-    for (const c of this.corals) {
-      if (c.id % PLANT_THINK_EVERY === plantTick) this.thinkCoral(c);
+    for (let i = 0; i < coralArr.length; i++) {
+      const c = coralArr[i];
+      if (c.id % PLANT_THINK_EVERY === plantTick) this.thinkCoral(c, i);
     }
 
     // 4. movement + drag + bounds every tick, using the last outputs
     //    (seek steering happens before integration; later locks win heading
     //    conflicts, so the priority order is dragonfly > prey > plant > seed)
+    // seek queries are hoisted per fish: flora/foods/seeds do not move within
+    // the movement sub-step and every seek radius is <= max(seekRange, max
+    // coral cover), so ONE query per static index serves all seek sub-steps;
+    // the exact predicates run inside each seek on the shared candidates
+    const seekQueryR = Math.max(this.config.seekRange, MAX_CORAL_SIZE * 2);
     for (const f of this.fish) {
+      if (f.cooldown > 0) f.cooldown--; // fused from step 1 (first read: step 6/7)
       const px = f.x;
       const py = f.y;
-      this.applySeekHide(f, dt);
-      const lockedDragon = this.applySeekDragonfly(f, dt);
-      const lockedPrey = this.applySeekPrey(f, dt);
-      const lockedPlant = this.applySeekPlant(f, dt);
-      const lockedSeed = this.applySeekSeed(f, dt);
+      const out = f.out;
+      const seekOn = out[OUT_FISH_SEEK] > 0.5 && !f.hiding;
+      // gates mirror the applySeek* preconditions so no unneeded scan happens
+      const wantPlants = seekOn
+        || (out[OUT_FISH_PLANT] > 0.5 && f.genome.traits.diet < DIET_PLANT_MAX);
+      let hidePn = -1;
+      let hideCn = -1;
+      let dragFn = -1;
+      let preyQn = -1;
+      let plantPn = -1;
+      let seedSn = -1;
+      if (wantPlants && plantArr.length > 0) {
+        hidePn = plantPn = this.plantHash.queryCount(f.x, f.y, seekQueryR, this.plantQ);
+      }
+      if (seekOn && coralArr.length > 0) {
+        hideCn = this.coralHash.queryCount(f.x, f.y, MAX_CORAL_SIZE * 2, this.coralQ);
+      }
+      if (out[OUT_FISH_DRAGON] > 0.5 && foodArr.length > 0) {
+        dragFn = this.foodHash.queryCount(f.x, f.y, seekQueryR, this.foodQ);
+      }
+      if (out[OUT_FISH_PREY] > 0.5 && f.genome.traits.diet > DIET_PREY_MIN) {
+        preyQn = this.fishHash.queryCount(f.x, f.y, this.config.seekRange, this.fishQ);
+      }
+      if (out[OUT_FISH_SEED] > 0.5 && f.genome.traits.diet <= DIET_PLANT_MAX && seedArr.length > 0) {
+        seedSn = this.seedHash.queryCount(f.x, f.y, this.config.seekRange, this.seedQ);
+      }
+      this.applySeekHide(f, dt, hidePn, hideCn);
+      const lockedDragon = this.applySeekDragonfly(f, dt, dragFn);
+      const lockedPrey = this.applySeekPrey(f, dt, preyQn);
+      const lockedPlant = this.applySeekPlant(f, dt, plantPn);
+      const lockedSeed = this.applySeekSeed(f, dt, seedSn);
       integrateFish(f, dt, this.config);
       if (lockedDragon || lockedPrey || lockedPlant || lockedSeed) {
         // chase surge: direct speed toward the heading on top of the
@@ -817,6 +1032,14 @@ export class World {
       if (f.hiding) f.idleTime = 0;
       else if (Math.sqrt(f.vx * f.vx + f.vy * f.vy) < this.config.idleSpeedThreshold) f.idleTime += dt;
       else f.idleTime = 0;
+    }
+    // live fish index for the post-movement scans (coral stings, mate search,
+    // seed eating): exact current positions; newborn fish are inserted on
+    // spawn, so the step-7 repro loop and step-8b seed eating both see them
+    this.fishLiveHash.clear();
+    for (let i = 0; i < fishArr.length; i++) {
+      const f = fishArr[i];
+      this.fishLiveHash.insert(i, f.x, f.y);
     }
 
     // 5. metabolism (basal, scaled by toxin/resistance upkeep, + move); wounds
@@ -846,7 +1069,11 @@ export class World {
         f.excreta = 0;
       }
     }
-    for (const p of this.plants) {
+    for (let pi = 0; pi < plantArr.length; pi++) {
+      const p = plantArr[pi];
+      // fused from step 1 (first reads: step 7 repro, step 13 seeding)
+      if (p.cooldown > 0) p.cooldown--;
+      if (p.seedCooldown > 0) p.seedCooldown--;
       p.age += dt;
       // plants carry the toxicity upkeep term of the basal multiplier (no immune cost)
       const cost = plantBasalCost(plantMass(p), dt, this.config)
@@ -856,9 +1083,10 @@ export class World {
       // photosynthesis: scaled by foliage area proxy (bushiness), the
       // photosynthesis surface gene, ABSOLUTE crown height (height/90, clamped
       // at 2.2 — taller crowns sit in brighter water and earn more, instead of
-      // the grown fraction), the crown light level, the swim-efficiency gene
-      // as metabolic efficiency, plus the shade factor from neighboring plants
-      // (density penalty); clamped at maxEnergy
+      // the grown fraction), the crown light level, the computed brain
+      // efficiency (log-scaled brain size) as metabolic efficiency, plus the
+      // shade factor from neighboring plants (density penalty); clamped at
+      // maxEnergy
       p.energy = Math.min(
         p.maxEnergy,
         p.energy + this.config.photo
@@ -866,8 +1094,8 @@ export class World {
           * (0.5 + p.genome.appearance.surface)
           * Math.min(2.2, p.height / 90)
           * lightAt(p.y - p.height, this.config)
-          * (0.5 + p.genome.traits.efficiency)
-          * shadeFactorOf(this.plants, p, this.config)
+          * p.brain.efficiency
+          * this.shadeOf(p, pi, this.config)
           * dt,
       );
       // nutrient uptake from the ground grid at the root column
@@ -886,6 +1114,9 @@ export class World {
       p.energy -= cost;
     }
     for (const c of this.corals) {
+      // fused from step 1 (first read: step 7 repro; stingCooldown has no readers)
+      if (c.cooldown > 0) c.cooldown--;
+      if (c.stingCooldown > 0) c.stingCooldown--;
       c.age += dt;
       const cost = basalCost(c.size * c.size * 0.02, dt, this.config)
         * basalMultiplier(c.toxicity, 0, this.config);
@@ -935,9 +1166,13 @@ export class World {
       // stingPulse > 0.5 doubles the sting factor for that tick (aggression)
       const factor = 1 + Math.max(0, this.lastOut(c, OUT_CORAL_STING));
       let stinging = false;
+      // fish positions are LIVE here (post-movement): query fishLiveHash at
+      // the max sting reach, then apply the exact overlap predicate
+      const stingR = (c.size + MAX_FISH_SIZE) * 0.5;
+      const qn = this.fishLiveHash.queryCount(c.x, c.y, stingR, this.fishQ);
       const fish = this.fish;
-      for (let j = 0; j < fish.length; j++) {
-        const e = fish[j];
+      for (let q = 0; q < qn; q++) {
+        const e = fish[this.fishQ[q]];
         const dx = e.x - c.x;
         const dy = e.y - c.y;
         const overlap = (c.size + e.size) * 0.5;
@@ -1035,9 +1270,11 @@ export class World {
       // boom-bust cycle visible on every seed)
       let crowd = 0;
       const crowdR2 = this.config.coralCrowdRadius * this.config.coralCrowdRadius;
-      for (let j = 0; j < this.corals.length; j++) {
-        const o = this.corals[j];
-        if (o === c) continue;
+      const cq = this.coralHash.queryCount(c.x, c.y, this.config.coralCrowdRadius, this.coralQ);
+      for (let q = 0; q < cq; q++) {
+        const idx = this.coralQ[q];
+        if (idx === i) continue;
+        const o = coralArr[idx];
         const ddx = o.x - c.x;
         const ddy = o.y - c.y;
         if (ddx * ddx + ddy * ddy <= crowdR2 && ++crowd >= this.config.coralCrowdLimit) break;
@@ -1083,8 +1320,9 @@ export class World {
         // above the seabed sinks at a constant speed until it lands; a crawl's
         // gap is just the terrain descent over the last step, which snaps
         // (exact terrain hugging, as the food-motion tests pin).
-        const floor = this.groundY(fd.x) - 2;
-        const descent = this.groundY(fd.x) - this.groundY(prevX);
+        const floorY = this.groundY(fd.x);
+        const floor = floorY - 2;
+        const descent = floorY - this.groundY(prevX);
         if (floor - fd.y > Math.max(WORM_SINK_SPEED * dt, descent)) {
           fd.y += WORM_SINK_SPEED * dt;
         } else {
@@ -1135,13 +1373,26 @@ export class World {
       }
       s.age += dt;
       let eaten = false;
-      for (const f of this.fish) {
+      // fish positions are LIVE here (post-movement): query fishLiveHash at
+      // the max fish size (the overlap radius), then pick the LOWEST array
+      // index among qualifying fish — the first-break of the old full scan
+      const qn = this.fishLiveHash.queryCount(s.x, s.y, MAX_FISH_SIZE, this.fishQ);
+      const fish = fishArr;
+      let eaterIdx = -1;
+      for (let q = 0; q < qn; q++) {
+        const idx = this.fishQ[q];
+        if (eaterIdx >= 0 && idx > eaterIdx) continue;
+        const f = fish[idx];
         // carnivores leave seeds untouched: seed eating is a herbivore/omnivore
         // dispersal partnership (they may still SENSE seeds via seedDx/seedDy)
         if (f.genome.traits.diet > DIET_PLANT_MAX) continue;
         const dx = f.x - s.x;
         const dy = f.y - s.y;
         if (dx * dx + dy * dy >= f.size * f.size) continue;
+        if (eaterIdx < 0 || idx < eaterIdx) eaterIdx = idx;
+      }
+      if (eaterIdx >= 0) {
+        const f = fish[eaterIdx];
         const half = s.energy * 0.5;
         f.energy = Math.min(f.maxEnergy, f.energy + half);
         f.foodEnergy += half;
@@ -1149,7 +1400,6 @@ export class World {
           f.carriedSeed = { genome: s.genome, energy: half, parentId: s.parentId };
         }
         eaten = true;
-        break;
       }
       if (eaten || s.age > s.ttl || s.energy <= 0) {
         // fishless decay is deliberately lean (25% of the energy, split
@@ -1169,8 +1419,9 @@ export class World {
     for (let i = this.corpses.length - 1; i >= 0; i--) {
       const c = this.corpses[i];
       c.age += dt;
-      c.y = Math.min(c.y + CORPSE_SINK_SPEED * dt, this.groundY(c.x) - 1);
-      if (c.y >= this.groundY(c.x) - 1 || c.age > c.ttl) {
+      const floorY = this.groundY(c.x) - 1;
+      c.y = Math.min(c.y + CORPSE_SINK_SPEED * dt, floorY);
+      if (c.y >= floorY || c.age > c.ttl) {
         const half = c.energy * 0.5;
         if (half > 0) {
           ambientAdd(this.ambient, c.x, c.y, half);
@@ -1181,23 +1432,79 @@ export class World {
     }
 
     // 10. water grid diffuse + decay, then coral absorption (filter feeding)
+    // interior cells (all four neighbors in bounds) run branch-free; edges
+    // keep the general branchy form with the same neighbor order (left,
+    // right, up, down), so float results match the unsplit loop bit-for-bit.
+    // Decay is applied AFTER the bulk copy: fusing it into the scratch write
+    // would skip the intermediate float32 rounding of the raw diffuse value
+    // and change results.
     const { cols, rows, values } = this.ambient;
     const diff = this.config.ambientDiffuse;
     const scratch = this.ambientScratch;
-    for (let cy = 0; cy < rows; cy++) {
+    if (rows >= 3 && cols >= 3) {
+      for (let cy = 1; cy < rows - 1; cy++) {
+        const row = cy * cols;
+        for (let cx = 1; cx < cols - 1; cx++) {
+          const i = row + cx;
+          const v = values[i];
+          const sum = values[i - 1] + values[i + 1] + values[i - cols] + values[i + cols];
+          scratch[i] = Math.max(0, v + diff * (sum - 4 * v));
+        }
+      }
       for (let cx = 0; cx < cols; cx++) {
-        const i = cy * cols + cx;
+        // row 0: no up neighbor
+        const i = cx;
         const v = values[i];
         let sum = 0;
         let n = 0;
         if (cx > 0) { sum += values[i - 1]; n++; }
         if (cx < cols - 1) { sum += values[i + 1]; n++; }
-        if (cy > 0) { sum += values[i - cols]; n++; }
-        if (cy < rows - 1) { sum += values[i + cols]; n++; }
+        sum += values[i + cols];
+        n++;
         scratch[i] = Math.max(0, v + diff * (sum - n * v));
       }
+      const lastRow = (rows - 1) * cols;
+      for (let cx = 0; cx < cols; cx++) {
+        // last row: no down neighbor
+        const i = lastRow + cx;
+        const v = values[i];
+        let sum = 0;
+        let n = 0;
+        if (cx > 0) { sum += values[i - 1]; n++; }
+        if (cx < cols - 1) { sum += values[i + 1]; n++; }
+        sum += values[i - cols];
+        n++;
+        scratch[i] = Math.max(0, v + diff * (sum - n * v));
+      }
+      for (let cy = 1; cy < rows - 1; cy++) {
+        // interior rows: first/last column only
+        let i = cy * cols;
+        let v = values[i];
+        let sum = values[i + 1] + values[i - cols] + values[i + cols];
+        scratch[i] = Math.max(0, v + diff * (sum - 3 * v));
+        i += cols - 1;
+        v = values[i];
+        sum = values[i - 1] + values[i - cols] + values[i + cols];
+        scratch[i] = Math.max(0, v + diff * (sum - 3 * v));
+      }
+    } else {
+      for (let cy = 0; cy < rows; cy++) {
+        for (let cx = 0; cx < cols; cx++) {
+          const i = cy * cols + cx;
+          const v = values[i];
+          let sum = 0;
+          let n = 0;
+          if (cx > 0) { sum += values[i - 1]; n++; }
+          if (cx < cols - 1) { sum += values[i + 1]; n++; }
+          if (cy > 0) { sum += values[i - cols]; n++; }
+          if (cy < rows - 1) { sum += values[i + cols]; n++; }
+          scratch[i] = Math.max(0, v + diff * (sum - n * v));
+        }
+      }
     }
-    for (let i = 0; i < values.length; i++) values[i] = scratch[i] * this.config.ambientDecay;
+    values.set(scratch);
+    const decay = this.config.ambientDecay;
+    for (let i = 0; i < values.length; i++) values[i] *= decay;
     // settling: nutrients sink — each cell passes waterSettle of its content to
     // the cell directly below (mass-preserving), but only while that cell is
     // still water: settling stops at the seabed cell of each column, so water
@@ -1205,30 +1512,43 @@ export class World {
     // terrain-following) instead of draining into the cells under the sand
     const settle = this.config.waterSettle;
     for (let cx = 0; cx < cols; cx++) {
-      const floorRow = Math.min(
-        rows - 1,
-        Math.floor(this.groundY((cx + 0.5) * this.config.ambientCell) / this.config.ambientCell),
-      );
+      const floorRow = this.ambientFloorRow[cx];
       for (let cy = floorRow - 1; cy >= 0; cy--) {
         const i = cy * cols + cx;
-        const s = values[i] * settle;
+        const v = values[i];
+        if (v === 0) continue; // s would be 0: both updates are exact no-ops
+        const s = v * settle;
         values[i] -= s;
         values[i + cols] += s;
       }
     }
-    // ground grid: horizontal diffusion + decay
+    // ground grid: horizontal diffusion + decay (single row: left/right only);
+    // decay applied after the bulk copy for the same float32-rounding reason
     const gvals = this.ground.values;
     const gscratch = this.groundScratch;
     const gdiff = this.config.groundDiffuse;
-    for (let i = 0; i < gvals.length; i++) {
-      const v = gvals[i];
-      let sum = 0;
-      let n = 0;
-      if (i > 0) { sum += gvals[i - 1]; n++; }
-      if (i < gvals.length - 1) { sum += gvals[i + 1]; n++; }
-      gscratch[i] = Math.max(0, v + gdiff * (sum - n * v));
+    const glast = gvals.length - 1;
+    if (glast >= 2) {
+      for (let i = 1; i < glast; i++) {
+        const v = gvals[i];
+        const sum = gvals[i - 1] + gvals[i + 1];
+        gscratch[i] = Math.max(0, v + gdiff * (sum - 2 * v));
+      }
+      gscratch[0] = Math.max(0, gvals[0] + gdiff * (gvals[1] - gvals[0]));
+      gscratch[glast] = Math.max(0, gvals[glast] + gdiff * (gvals[glast - 1] - gvals[glast]));
+    } else {
+      for (let i = 0; i < gvals.length; i++) {
+        const v = gvals[i];
+        let sum = 0;
+        let n = 0;
+        if (i > 0) { sum += gvals[i - 1]; n++; }
+        if (i < glast) { sum += gvals[i + 1]; n++; }
+        gscratch[i] = Math.max(0, v + gdiff * (sum - n * v));
+      }
     }
-    for (let i = 0; i < gvals.length; i++) gvals[i] = gscratch[i] * this.config.groundDecay;
+    gvals.set(gscratch);
+    const gdecay = this.config.groundDecay;
+    for (let i = 0; i < gvals.length; i++) gvals[i] *= gdecay;
     for (const c of this.corals) {
       // filter feeding: uptake scales with surface area proxy (0.5 + size/30),
       // so bigger corals draw proportionally more from the water grid.
@@ -1259,21 +1579,36 @@ export class World {
       const r0 = Math.max(0, Math.floor((mouthY - v.radius) / cell));
       const r1 = Math.min(rows - 1, Math.floor((mouthY + v.radius) / cell));
       let wsum = 0;
+      // the second pass reuses the pass-1 distances bit-identically instead
+      // of recomputing them (sqrt is the expensive part of the vent fill)
+      const vw = c1 - c0 + 1;
+      const vh = r1 - r0 + 1;
+      const cached = vw * vh <= this.ventD.length;
+      let k = 0;
       for (let cy = r0; cy <= r1; cy++) {
         for (let cx = c0; cx <= c1; cx++) {
           const dx = (cx + 0.5) * cell - v.x;
           const dy = (cy + 0.5) * cell - mouthY;
           const d = Math.sqrt(dx * dx + dy * dy);
+          if (cached) this.ventD[k] = d;
+          k++;
           if (d >= v.radius) continue;
           wsum += 1 - d / v.radius;
         }
       }
       if (wsum > 0) {
+        k = 0;
         for (let cy = r0; cy <= r1; cy++) {
           for (let cx = c0; cx <= c1; cx++) {
-            const dx = (cx + 0.5) * cell - v.x;
-            const dy = (cy + 0.5) * cell - mouthY;
-            const d = Math.sqrt(dx * dx + dy * dy);
+            let d: number;
+            if (cached) {
+              d = this.ventD[k];
+            } else {
+              const dx = (cx + 0.5) * cell - v.x;
+              const dy = (cy + 0.5) * cell - mouthY;
+              d = Math.sqrt(dx * dx + dy * dy);
+            }
+            k++;
             if (d >= v.radius) continue;
             values[cy * cols + cx] += share * ((1 - d / v.radius) / wsum);
           }
@@ -1313,7 +1648,8 @@ export class World {
     }
 
     // 13. plant growth, toxin production, foliage + sway updates
-    for (const p of this.plants) {
+    for (let pi = 0; pi < this.plants.length; pi++) {
+      const p = this.plants[pi];
       const grow = Math.max(0, this.lastOut(p, OUT_GROW));
       if (grow > 0 && p.height < p.maxHeight) {
         const before = p.height;
@@ -1328,8 +1664,8 @@ export class World {
           * (0.5 + p.genome.appearance.bushiness)
           * (0.5 + p.genome.appearance.surface)
           * lightAt(p.y - p.height, this.config)
-          * shadeFactorOf(this.plants, p, this.config)
-          * (0.5 + p.genome.traits.efficiency)
+          * this.shadeOf(p, pi, this.config)
+          * p.brain.efficiency
           * (p.height - before);
       }
       p.foliageRadius = 4 + p.height * 0.25;
@@ -1467,32 +1803,69 @@ export class World {
   // ---- perception helpers ----
   //
   // Perception is allocation-free: squared distances everywhere, Math.sqrt only
-  // for values that are actually emitted (closeness/bearing), plants/corals/
-  // foods/vents scanned directly (few of them), and exactly ONE fish-grid query
-  // per thinking fish per think covering vision + bite radius. Nearest-selection
-  // breaks exact distance ties by lower entity id so results never depend on
-  // grid-iteration order. Fish think every 2nd tick and plants/corals every 6th,
-  // staggered by id, so per-tick brain cost is divided accordingly.
+  // for values that are actually emitted (closeness/bearing), and spatial-hash
+  // queries into preallocated typed-array scratch for flora/food/seed/fish
+  // candidate discovery, each followed by the exact original predicate.
+  // Nearest-selection breaks exact distance ties by lower entity id (or, where
+  // the old scan kept the first array occurrence, by lower array index) so
+  // results never depend on grid-iteration order. Fish think every 2nd tick and
+  // plants/corals every 20th, staggered by id, so per-tick brain cost is
+  // divided accordingly.
+
+  /**
+   * Aggregate shade from neighbors inside plantShadeRadius: each one attenuates
+   * light by (height/90) * (1 - d/r) * strength. This is the plant-loop density
+   * penalty — crowded canopies share light, so dense stands grow and reproduce
+   * slower. Allocation-free: a spatial query plus the exact original predicate
+   * (candidates iterated in ascending array index so the floating sum matches
+   * the old full scan bit for bit, early floor-clamp exit included).
+   */
+  private shadeOf(p: Plant, selfIdx: number, config: WorldConfig): number {
+    const r = config.plantShadeRadius;
+    const r2 = r * r;
+    const minShade = config.plantMinShade;
+    let shade = 1;
+    const n = this.queryPlantsSorted(p.x, p.y, r);
+    const plants = this.plants;
+    for (let i = 0; i < n; i++) {
+      const idx = this.plantCand[i];
+      if (idx === selfIdx) continue;
+      const o = plants[idx];
+      const dx = o.x - p.x;
+      const dy = o.y - p.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= r2) continue;
+      // once shade reaches the floor clamp, further neighbors cannot change the
+      // clamped result — stop scanning (dense stands stay O(few) per plant)
+      if (shade <= minShade) return minShade;
+      shade -= (o.height / 90) * (1 - Math.sqrt(d2) / r) * config.plantShadeStrength;
+    }
+    return Math.max(minShade, Math.min(1, shade));
+  }
 
   /**
    * Aggregate coverage hiding: a fish is hidden when the summed cover of all
    * nearby plants and corals reaches 0.6 + size/10. One dense plant can hide a
-   * small fish; several sources together can hide a larger one.
+   * small fish; several sources together can hide a larger one. Candidates are
+   * summed in ascending array index (plants then corals) so the floating sum
+   * matches the old full scans exactly.
    */
   private computeHiding(f: Fish): boolean {
-    const plants = this.plants;
-    const corals = this.corals;
     let cover = 0;
-    for (let i = 0; i < plants.length; i++) {
-      const p = plants[i];
+    const pn = this.queryPlantsSorted(f.x, f.y, MAX_FOLIAGE_RADIUS);
+    const plants = this.plants;
+    for (let i = 0; i < pn; i++) {
+      const p = plants[this.plantCand[i]];
       const dx = f.x - p.x;
       const dy = f.y - (p.y - p.height); // foliage center, not the root
       const d = Math.sqrt(dx * dx + dy * dy);
       const contrib = (p.height / 30) * Math.max(0, 1 - d / p.foliageRadius);
       if (contrib > 0) cover += contrib;
     }
-    for (let i = 0; i < corals.length; i++) {
-      const c = corals[i];
+    const cn = this.queryCoralsSorted(f.x, f.y, MAX_CORAL_SIZE * 2);
+    const corals = this.corals;
+    for (let i = 0; i < cn; i++) {
+      const c = corals[this.coralCand[i]];
       const dx = f.x - c.x;
       const dy = f.y - c.y;
       const d = Math.sqrt(dx * dx + dy * dy);
@@ -1509,9 +1882,12 @@ export class World {
     let bestD2 = Infinity;
     let bestId = 0;
 
+    const fn = this.foods.length === 0 ? 0 : this.foodHash.queryCount(f.x, f.y, range, this.foodQ);
     const foods = this.foods;
-    for (let i = 0; i < foods.length; i++) {
-      const t = foods[i];
+    for (let i = 0; i < fn; i++) {
+      const idx = this.foodQ[i];
+      if (this.isEatenFood(idx)) continue;
+      const t = foods[idx];
       const dx = t.x - f.x;
       const dy = t.y - f.y;
       const d2 = dx * dx + dy * dy;
@@ -1521,9 +1897,10 @@ export class World {
         best = t;
       }
     }
+    const cn = this.corals.length === 0 ? 0 : this.coralHash.queryCount(f.x, f.y, range, this.coralQ);
     const corals = this.corals;
-    for (let i = 0; i < corals.length; i++) {
-      const t = corals[i];
+    for (let i = 0; i < cn; i++) {
+      const t = corals[this.coralQ[i]];
       const dx = t.x - f.x;
       const dy = t.y - f.y;
       const d2 = dx * dx + dy * dy;
@@ -1535,10 +1912,12 @@ export class World {
     }
     // plants are bitten at the stem (squared point-to-segment distance);
     // only herbivore-leaning fish (diet < DIET_PLANT_MAX) eat plants
+    let pn = 0;
     if (f.genome.traits.diet < DIET_PLANT_MAX) {
+      pn = this.queryPlantsSorted(f.x, f.y, range);
       const plants = this.plants;
-      for (let i = 0; i < plants.length; i++) {
-        const t = plants[i];
+      for (let i = 0; i < pn; i++) {
+        const t = plants[this.plantCand[i]];
         const d2 = distToSegmentSq(f.x, f.y, t.x, t.y, t.x, t.y - t.height);
         if (d2 <= range2 && (d2 < bestD2 || (d2 === bestD2 && t.id < bestId))) {
           bestD2 = d2;
@@ -1547,14 +1926,13 @@ export class World {
         }
       }
     }
-    const q = this.queryBuf;
-    this.fishHash.query(f.x, f.y, range, q);
-    const fishById = this.fishById;
+    const qn = this.fishHash.queryCount(f.x, f.y, range, this.fishQ);
+    const fish = this.fish;
     // fish prey needs a carnivore-leaning diet plus the size gate
     const carnivore = f.genome.traits.diet > DIET_PREY_MIN;
-    for (let i = 0; i < q.length; i++) {
-      const e = fishById.get(q[i]);
-      if (!e || e === f || !carnivore || e.hiding || e.size > PREY_SIZE_FRACTION * f.size) continue;
+    for (let i = 0; i < qn; i++) {
+      const e = fish[this.fishQ[i]];
+      if (e === f || !carnivore || e.hiding || e.size > PREY_SIZE_FRACTION * f.size) continue;
       // a parent never bites its own child (kills the replicate-then-eat loop)
       if (e.parentId === f.id) continue;
       const dx = e.x - f.x;
@@ -1570,12 +1948,14 @@ export class World {
     // a plant whose foliage contains the fish and whose stem is in bite range
     // wins over foods and corals even if those are nearer; a fish prey target
     // stays only when it is actually closer than that plant's stem
+    // (candidates iterated in ascending array index, so the strict "first
+    // overlap wins" tie rule matches the old full scan)
     if (f.genome.traits.diet < DIET_PLANT_MAX) {
       const plants = this.plants;
       let overlap: Plant | undefined;
       let overlapD2 = Infinity;
-      for (let i = 0; i < plants.length; i++) {
-        const t = plants[i];
+      for (let i = 0; i < pn; i++) {
+        const t = plants[this.plantCand[i]];
         const cdx = t.x - f.x;
         const cdy = t.y - t.height - f.y;
         if (cdx * cdx + cdy * cdy > t.foliageRadius * t.foliageRadius) continue;
@@ -1611,16 +1991,21 @@ export class World {
     let coverD2 = Infinity; let coverB = 0; let coverId = 0;
     let coralD2 = Infinity; let coralB = 0; let coralId = 0;
     // directional slots: closest plant foliage center / coral center in range
+    // (index tie-breaks keep the old first-in-array-order winner)
     let plantDirD2 = Infinity; let plantDx = 0; let plantDy = 0;
-    let coralDirD2 = Infinity; let coralDx = 0; let coralDy = 0;
-    let seedDirD2 = Infinity; let seedDx = 0; let seedDy = 0;
+    let coralDirD2 = Infinity; let coralDx = 0; let coralDy = 0; let coralDirIdx = -1;
+    let seedDirD2 = Infinity; let seedDx = 0; let seedDy = 0; let seedDirIdx = -1;
     let neighbors = 0;
     let localTox = 0;
 
-    // foods: prey slot
+    // foods: prey slot (spatial query; swallowed-this-tick dragonflies are
+    // hidden via the eaten list, matching the old splice-immediately path)
+    const fn = this.foodHash.queryCount(f.x, f.y, range, this.foodQ);
     const foods = this.foods;
-    for (let i = 0; i < foods.length; i++) {
-      const t = foods[i];
+    for (let i = 0; i < fn; i++) {
+      const idx = this.foodQ[i];
+      if (this.isEatenFood(idx)) continue;
+      const t = foods[idx];
       const dx = t.x - f.x;
       const dy = t.y - f.y;
       const d2 = dx * dx + dy * dy;
@@ -1636,13 +2021,13 @@ export class World {
 
     // one grid query for everything fish-related (vision + bite radius)
     const qRadius = Math.min(Math.max(range, f.size * 0.8 + 4), WORLD_DIAGONAL);
-    const q = this.queryBuf;
-    this.fishHash.query(f.x, f.y, qRadius, q);
-    const fishById = this.fishById;
+    const qn = this.fishHash.queryCount(f.x, f.y, qRadius, this.fishQ);
+    const fish = this.fish;
     this.simCount = 0;
-    for (let i = 0; i < q.length; i++) {
-      const e = fishById.get(q[i]);
-      if (!e || e === f) continue; // the grid holds fish only
+    for (let i = 0; i < qn; i++) {
+      const idx = this.fishQ[i];
+      const e = fish[idx];
+      if (e === f) continue; // the grid holds fish only
       const dx = e.x - f.x;
       const dy = e.y - f.y;
       const d2 = dx * dx + dy * dy;
@@ -1677,10 +2062,13 @@ export class World {
 
     // plants: cover slot (foliage center), local toxicity (root distance), seekHide target;
     // for herbivore-leaning fish the nearest plant is also a prey (food-slot)
-    // candidate — always when the fish sits inside the foliage, else by FOV
+    // candidate — always when the fish sits inside the foliage, else by FOV.
+    // Candidates arrive in ascending array-index order (bitset compaction), so
+    // the strict "<" here keeps the old first-in-array-order winner
     const plants = this.plants;
-    for (let i = 0; i < plants.length; i++) {
-      const t = plants[i];
+    const pn = this.queryPlantsSorted(f.x, f.y, range);
+    for (let i = 0; i < pn; i++) {
+      const t = plants[this.plantCand[i]];
       const rdx = t.x - f.x;
       const rdy = t.y - f.y;
       if (t.toxicity > localTox && rdx * rdx + rdy * rdy <= range2) localTox = t.toxicity;
@@ -1715,16 +2103,19 @@ export class World {
 
     // corals: coral slot + local toxicity
     const corals = this.corals;
-    for (let i = 0; i < corals.length; i++) {
-      const t = corals[i];
+    const cn = this.coralHash.queryCount(f.x, f.y, range, this.coralQ);
+    for (let i = 0; i < cn; i++) {
+      const idx = this.coralQ[i];
+      const t = corals[idx];
       const dx = t.x - f.x;
       const dy = t.y - f.y;
       const d2 = dx * dx + dy * dy;
       if (t.toxicity > localTox && d2 <= range2) localTox = t.toxicity;
       if (d2 > range2) continue;
       // closest coral in range feeds the coralDx/coralDy directional inputs
-      if (d2 < coralDirD2) {
+      if (d2 < coralDirD2 || (d2 === coralDirD2 && idx < coralDirIdx)) {
         coralDirD2 = d2;
+        coralDirIdx = idx;
         coralDx = dx;
         coralDy = dy;
       }
@@ -1738,15 +2129,18 @@ export class World {
     }
 
     // seeds: closest floating seed in range feeds the seedDx/seedDy inputs
-    // (brute force — the seed array is small and capped)
-    for (let i = 0; i < this.seeds.length; i++) {
-      const s = this.seeds[i];
+    const sn = this.seeds.length === 0 ? 0 : this.seedHash.queryCount(f.x, f.y, range, this.seedQ);
+    const seeds = this.seeds;
+    for (let i = 0; i < sn; i++) {
+      const idx = this.seedQ[i];
+      const s = seeds[idx];
       const dx = s.x - f.x;
       const dy = s.y - f.y;
       const d2 = dx * dx + dy * dy;
       if (d2 > range2) continue;
-      if (d2 < seedDirD2) {
+      if (d2 < seedDirD2 || (d2 === seedDirD2 && idx < seedDirIdx)) {
         seedDirD2 = d2;
+        seedDirIdx = idx;
         seedDx = dx;
         seedDy = dy;
       }
@@ -1798,7 +2192,13 @@ export class World {
     f.lastActivationTick = this.tick;
   }
 
-  /** Insert `e` into the top-5 kin scratch (nearest first) if it qualifies. */
+  /**
+   * Insert `e` into the top-5 kin scratch (nearest first) if it qualifies.
+   * Kept byte-for-byte compatible with the pre-index version: candidates
+   * arrive in grid traversal order (identical to the old id-keyed grid's
+   * traversal of the same insertion sequence), and the stable insertion
+   * preserves that order on exact distance ties.
+   */
   private trackKin(f: Fish, e: Fish, d2: number): void {
     const d2s = this.simD2;
     const vals = this.simVal;
@@ -1816,15 +2216,17 @@ export class World {
     if (n < 5) this.simCount = n + 1;
   }
 
-  private thinkPlant(p: Plant): void {
+  private thinkPlant(p: Plant, selfIdx: number): void {
     const inp = this.plantInputs;
     let crowding = 0;
     let ambientTox = p.toxicity;
     const plants = this.plants;
     const r2 = PLANT_SENSE_R * PLANT_SENSE_R;
-    for (let i = 0; i < plants.length; i++) {
-      const t = plants[i];
-      if (t === p) continue;
+    const pn = this.queryPlantsSorted(p.x, p.y, PLANT_SENSE_R);
+    for (let i = 0; i < pn; i++) {
+      const idx = this.plantCand[i];
+      if (idx === selfIdx) continue;
+      const t = plants[idx];
       const dx = t.x - p.x;
       const dy = t.y - p.y;
       if (dx * dx + dy * dy > r2) continue;
@@ -1839,23 +2241,27 @@ export class World {
     p.brain.think(inp, p.out);
   }
 
-  private thinkCoral(c: Coral): void {
+  private thinkCoral(c: Coral, selfIdx: number): void {
     const inp = this.coralInputs;
     let crowding = 0;
     let nearbyFish = 0;
     const corals = this.corals;
     const r2 = CORAL_SENSE_R * CORAL_SENSE_R;
-    for (let i = 0; i < corals.length; i++) {
-      const t = corals[i];
-      if (t === c) continue;
+    const cn = this.coralHash.queryCount(c.x, c.y, CORAL_SENSE_R, this.coralQ);
+    for (let i = 0; i < cn; i++) {
+      const idx = this.coralQ[i];
+      if (idx === selfIdx) continue;
+      const t = corals[idx];
       const dx = t.x - c.x;
       const dy = t.y - c.y;
       if (dx * dx + dy * dy <= r2) crowding++;
     }
     const fish = this.fish;
-    for (let i = 0; i < fish.length; i++) {
-      const dx = fish[i].x - c.x;
-      const dy = fish[i].y - c.y;
+    const fn = this.fishHash.queryCount(c.x, c.y, CORAL_SENSE_R, this.fishQ);
+    for (let i = 0; i < fn; i++) {
+      const e = fish[this.fishQ[i]];
+      const dx = e.x - c.x;
+      const dy = e.y - c.y;
       if (dx * dx + dy * dy <= r2) nearbyFish++;
     }
     inp[0] = ambientAt(this.ambient, c.x, c.y);
@@ -1866,20 +2272,29 @@ export class World {
     c.brain.think(inp, c.out);
   }
 
-  /** seekHide: unhidden fish steer toward the highest-cover plant or coral by up to 2 rad/s. */
-  private applySeekHide(f: Fish, dt: number): void {
+  /**
+   * seekHide: unhidden fish steer toward the highest-cover plant or coral by
+   * up to 2 rad/s. Selection is by (contribution, lowest id), which is scan
+   * order independent. Candidates are pre-queried by the movement caller at
+   * max(seekRange, max coral cover) — a superset of the max cover radii — and
+   * filtered by the exact contribution predicate below.
+   */
+  private applySeekHide(f: Fish, dt: number, plantPn: number, coralCn: number): void {
     if (f.out[OUT_FISH_SEEK] <= 0.5 || f.hiding) return;
-    const plants = this.plants;
-    const corals = this.corals;
     let bestContrib = 0;
     let bestId = 0;
     let bx = 0;
     let by = 0;
-    for (let i = 0; i < plants.length; i++) {
-      const p = plants[i];
+    const plants = this.plants;
+    for (let i = 0; i < plantPn; i++) {
+      const p = plants[this.plantQ[i]];
       const dx = p.x - f.x;
       const dy = p.y - p.height - f.y;
-      const d = Math.sqrt(dx * dx + dy * dy);
+      const d2 = dx * dx + dy * dy;
+      // squared pre-filter: contrib is 0 at or beyond the foliage radius, and
+      // a 0 contribution can never win, so these candidates are skippable
+      if (d2 >= p.foliageRadius * p.foliageRadius) continue;
+      const d = Math.sqrt(d2);
       const contrib = (p.height / 30) * Math.max(0, 1 - d / p.foliageRadius);
       if (contrib > bestContrib || (contrib === bestContrib && contrib > 0 && p.id < bestId)) {
         bestContrib = contrib;
@@ -1888,11 +2303,14 @@ export class World {
         by = p.y - p.height;
       }
     }
-    for (let i = 0; i < corals.length; i++) {
-      const c = corals[i];
+    const corals = this.corals;
+    for (let i = 0; i < coralCn; i++) {
+      const c = corals[this.coralQ[i]];
       const dx = c.x - f.x;
       const dy = c.y - f.y;
-      const d = Math.sqrt(dx * dx + dy * dy);
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= c.size * c.size * 4) continue;
+      const d = Math.sqrt(d2);
       const contrib = (c.size / 12) * Math.max(0, 1 - d / (c.size * 2));
       if (contrib > bestContrib || (contrib === bestContrib && contrib > 0 && c.id < bestId)) {
         bestContrib = contrib;
@@ -1914,7 +2332,7 @@ export class World {
    * output check, no bite cost, no bite cooldown, no wounding. With seek off,
    * dragonflies still require the normal bite path.
    */
-  private applySeekDragonfly(f: Fish, dt: number): boolean {
+  private applySeekDragonfly(f: Fish, dt: number, foodCn: number): boolean {
     if (this.lastOut(f, OUT_FISH_DRAGON) <= 0.5) return false;
     const seekR2 = this.config.seekRange * this.config.seekRange;
     let bestIdx = -1;
@@ -1922,16 +2340,20 @@ export class World {
     let bx = 0;
     let by = 0;
     const foods = this.foods;
-    for (let i = 0; i < foods.length; i++) {
-      const fd = foods[i];
+    for (let i = 0; i < foodCn; i++) {
+      const idx = this.foodQ[i];
+      // a dragonfly swallowed earlier this tick is gone (old code spliced it)
+      if (this.isEatenFood(idx)) continue;
+      const fd = foods[idx];
       if (fd.foodKind !== 'dragonfly') continue;
       const dx = fd.x - f.x;
       const dy = fd.y - f.y;
       const d2 = dx * dx + dy * dy;
       if (d2 > seekR2) continue; // out of seek range: no lock, no surge
-      if (d2 < bestD2) {
+      // first-in-array-order ties (the old scan kept the first occurrence)
+      if (d2 < bestD2 || (d2 === bestD2 && idx < bestIdx)) {
         bestD2 = d2;
-        bestIdx = i;
+        bestIdx = idx;
         bx = fd.x;
         by = fd.y;
       }
@@ -1951,7 +2373,13 @@ export class World {
       const gained = fd.energy;
       f.energy = Math.min(f.maxEnergy, f.energy + gained);
       f.foodEnergy += gained;
-      foods.splice(bestIdx, 1);
+      // no splice here: later fish this tick query the food index by array
+      // slot. Zero the energy and stamp the slot; step 8 removes it like any
+      // energy<=0 food (before the step-12 spawn cap checks, so counts match)
+      fd.energy = 0;
+      if (bestIdx < this.foodEatenStamp.length) {
+        this.foodEatenStamp[bestIdx] = this.foodEpoch;
+      }
     }
     return true;
   }
@@ -1964,23 +2392,33 @@ export class World {
    * seeking only closes the distance. Herbivores have no valid prey, so the
    * output is inert for them.
    */
-  private applySeekPrey(f: Fish, dt: number): boolean {
+  private applySeekPrey(f: Fish, dt: number, preyCn: number): boolean {
     if (this.lastOut(f, OUT_FISH_PREY) <= 0.5) return false;
     if (f.genome.traits.diet <= DIET_PREY_MIN) return false;
     const seekR2 = this.config.seekRange * this.config.seekRange;
     let best: Fish | undefined;
     let bestD2 = Infinity;
+    let bestIdx = -1;
+    // step-start fish index: the query square reaches ceil(seekRange/48)*48 px
+    // on every side, far beyond the <=~2px a fish can move within the tick, so
+    // every live-position candidate is found and the exact predicate below
+    // matches the old live-array result up to within-tick displacement (a fish
+    // that crossed the seek boundary earlier in the same movement loop can be
+    // seen one tick later than the old live-array scan would have seen it);
+    // index tie-break keeps first-in-array order on exact distance ties
     const fish = this.fish;
-    for (let i = 0; i < fish.length; i++) {
-      const e = fish[i];
+    for (let i = 0; i < preyCn; i++) {
+      const idx = this.fishQ[i];
+      const e = fish[idx];
       if (e === f || e.hiding || e.size > PREY_SIZE_FRACTION * f.size) continue;
       if (e.parentId === f.id) continue;
       const dx = e.x - f.x;
       const dy = e.y - f.y;
       const d2 = dx * dx + dy * dy;
       if (d2 > seekR2) continue; // out of seek range: no lock, no surge
-      if (d2 < bestD2) {
+      if (d2 < bestD2 || (d2 === bestD2 && idx < bestIdx)) {
         bestD2 = d2;
+        bestIdx = idx;
         best = e;
       }
     }
@@ -2001,23 +2439,26 @@ export class World {
    * eating still requires the bite output (see findEdible). Carnivores have
    * no valid target, so the output is inert for them.
    */
-  private applySeekPlant(f: Fish, dt: number): boolean {
+  private applySeekPlant(f: Fish, dt: number, plantCn: number): boolean {
     if (this.lastOut(f, OUT_FISH_PLANT) <= 0.5) return false;
     if (f.genome.traits.diet >= DIET_PLANT_MAX) return false;
     const seekR2 = this.config.seekRange * this.config.seekRange;
     let best: Plant | undefined;
     let bestD2 = Infinity;
+    let bestIdx = -1;
     const plants = this.plants;
-    for (let i = 0; i < plants.length; i++) {
-      const p = plants[i];
+    for (let i = 0; i < plantCn; i++) {
+      const idx = this.plantQ[i];
+      const p = plants[idx];
       const fx = p.x;
       const fy = p.y - p.height; // foliage center
       const dx = fx - f.x;
       const dy = fy - f.y;
       const d2 = dx * dx + dy * dy;
       if (d2 > seekR2) continue; // out of seek range: no lock, no surge
-      if (d2 < bestD2) {
+      if (d2 < bestD2 || (d2 === bestD2 && idx < bestIdx)) {
         bestD2 = d2;
+        bestIdx = idx;
         best = p;
       }
     }
@@ -2037,21 +2478,24 @@ export class World {
    * steering as the other seeks. Seeds are eaten passively on overlap (the
    * existing seed-eating path) — this output only closes the distance.
    */
-  private applySeekSeed(f: Fish, dt: number): boolean {
+  private applySeekSeed(f: Fish, dt: number, seedCn: number): boolean {
     if (this.lastOut(f, OUT_FISH_SEED) <= 0.5) return false;
     if (f.genome.traits.diet > DIET_PLANT_MAX) return false;
     const seekR2 = this.config.seekRange * this.config.seekRange;
     let best: Seed | undefined;
     let bestD2 = Infinity;
+    let bestIdx = -1;
     const seeds = this.seeds;
-    for (let i = 0; i < seeds.length; i++) {
-      const s = seeds[i];
+    for (let i = 0; i < seedCn; i++) {
+      const idx = this.seedQ[i];
+      const s = seeds[idx];
       const dx = s.x - f.x;
       const dy = s.y - f.y;
       const d2 = dx * dx + dy * dy;
       if (d2 > seekR2) continue; // out of seek range: no lock, no surge
-      if (d2 < bestD2) {
+      if (d2 < bestD2 || (d2 === bestD2 && idx < bestIdx)) {
         bestD2 = d2;
+        bestIdx = idx;
         best = s;
       }
     }

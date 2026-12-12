@@ -1,6 +1,6 @@
 import { innovationFor } from '../genome';
 import type { ConnGene, Genome, InnovationTracker, NodeGene } from '../genome';
-import { APPEARANCE_KEYS, TRAIT_KEYS } from '../genome';
+import { APPEARANCE_KEYS, DELTA_INPUT_ID_START, IO, TRAIT_KEYS } from '../genome';
 import type { Rng } from '../../core/rng';
 
 // Stage-2 mutation rates (contract).
@@ -9,6 +9,9 @@ export const WEIGHT_PERTURB_SD = 0.3;
 export const ENABLE_TOGGLE_PROB = 0.02;  // per connection, flips the enabled bit
 export const ADD_CONNECTION_PROB = 0.08; // per offspring
 export const ADD_NODE_PROB = 0.03;       // per offspring
+export const ADD_DELTA_INPUT_PROB = 0.025;    // per offspring: one evolvable delta input
+export const REMOVE_CONNECTION_PROB = 0.03;   // per offspring
+export const REMOVE_NODE_PROB = 0.015;        // per offspring: input/output node
 export const GENE_MUTATE_PROB = 0.1;     // per trait/appearance gene
 export const GENE_MUTATE_SD = 0.05;
 export const BIAS_MUTATE_SD = 0.1;       // stage-1 carryover: non-input node bias jitter
@@ -20,7 +23,7 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-/** Structural mutation: perturb weights/toggles, add connection, add node, genes. */
+/** Structural mutation: perturb weights/toggles, add connection, add node, add/remove delta input, remove connection/node, genes. */
 export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker): void {
   for (const c of g.connections) {
     if (rng.next() < WEIGHT_PERTURB_PROB) {
@@ -33,6 +36,9 @@ export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker): v
   }
   if (rng.next() < ADD_CONNECTION_PROB) addConnection(g, rng, tracker);
   if (rng.next() < ADD_NODE_PROB) addNode(g, rng, tracker);
+  if (rng.next() < ADD_DELTA_INPUT_PROB) addDeltaInput(g, rng, tracker);
+  if (rng.next() < REMOVE_CONNECTION_PROB) removeConnection(g, rng);
+  if (rng.next() < REMOVE_NODE_PROB) removeInputOrOutput(g, rng);
   for (const k of TRAIT_KEYS) {
     if (rng.next() < GENE_MUTATE_PROB) {
       g.traits[k] = clamp(g.traits[k] + rng.gauss(0, GENE_MUTATE_SD), 0, 1);
@@ -78,7 +84,7 @@ function addConnection(g: Genome, rng: Rng, tracker: InnovationTracker): void {
   const from = rng.pick(g.nodes);
   const to = rng.pick(g.nodes);
   if (from.id === to.id) return;
-  if (from.type === 'input' && to.type === 'input') return;
+  if (to.type === 'input') return; // inputs are pure sources: no incoming edges
   if (from.type === 'output' && to.type === 'output') return;
   for (const c of g.connections) {
     if (c.from === from.id && c.to === to.id) return;
@@ -99,11 +105,11 @@ function addNode(g: Genome, rng: Rng, tracker: InnovationTracker): void {
   const enabled = g.connections.filter((c) => c.enabled);
   if (enabled.length === 0) return;
   const old = rng.pick(enabled);
-  let maxId = 0;
-  for (const n of g.nodes) {
-    if (n.id > maxId) maxId = n.id;
-  }
-  const newId = maxId >= HIDDEN_ID_START ? maxId + 1 : HIDDEN_ID_START;
+  // First free id from 1000 upward: never derive from maxId, which delta
+  // input ids (10000+) would push past the hidden-id range.
+  const used = new Set<number>(g.nodes.map((n) => n.id));
+  let newId = HIDDEN_ID_START;
+  while (used.has(newId)) newId++;
   old.enabled = false;
   const node: NodeGene = { id: newId, type: 'hidden', bias: rng.gauss(0, 0.3) };
   let at = 0;
@@ -124,4 +130,55 @@ function addNode(g: Genome, rng: Rng, tracker: InnovationTracker): void {
     enabled: true,
   };
   g.connections.push(into, outOf);
+}
+
+/**
+ * Add one evolvable delta input: node {id: 10000+i, type: 'input'} for a
+ * sensor index i not yet represented, wired with one enabled connection to a
+ * random non-input node. The fresh node has no outgoing edges, so the new
+ * edge cannot close a cycle; aborts when a cap, the free-sensor list, or the
+ * non-input target list is empty.
+ */
+function addDeltaInput(g: Genome, rng: Rng, tracker: InnovationTracker): void {
+  if (g.nodes.length >= MAX_NODES || g.connections.length >= MAX_CONNECTIONS) return;
+  const io = IO[g.type];
+  const existing = new Set<number>(g.nodes.map((n) => n.id));
+  const free: number[] = [];
+  for (let i = 0; i < io.inputs; i++) {
+    if (!existing.has(DELTA_INPUT_ID_START + i)) free.push(i);
+  }
+  if (free.length === 0) return;
+  const targets = g.nodes.filter((n) => n.type !== 'input');
+  if (targets.length === 0) return;
+  const id = DELTA_INPUT_ID_START + rng.pick(free);
+  const node: NodeGene = { id, type: 'input', bias: rng.gauss(0, 0.3) };
+  let at = 0;
+  while (at < g.nodes.length && g.nodes[at].id < id) at++;
+  g.nodes.splice(at, 0, node); // keep the node list sorted by id
+  const to = rng.pick(targets);
+  g.connections.push({
+    innovation: innovationFor(tracker, id, to.id),
+    from: id,
+    to: to.id,
+    weight: clamp(rng.gauss(0, 1), -4, 4),
+    enabled: true,
+  });
+}
+
+/** Remove one random connection gene; no-op when there are none. */
+function removeConnection(g: Genome, rng: Rng): void {
+  if (g.connections.length === 0) return;
+  g.connections.splice(rng.int(0, g.connections.length - 1), 1);
+}
+
+/**
+ * Remove one random input or output node (delta inputs included; hidden nodes
+ * are not touched here) plus every incident connection; no-op when none exist.
+ */
+function removeInputOrOutput(g: Genome, rng: Rng): void {
+  const removable = g.nodes.filter((n) => n.type === 'input' || n.type === 'output');
+  if (removable.length === 0) return;
+  const victim = rng.pick(removable);
+  g.nodes.splice(g.nodes.indexOf(victim), 1);
+  g.connections = g.connections.filter((c) => c.from !== victim.id && c.to !== victim.id);
 }

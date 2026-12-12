@@ -76,7 +76,7 @@ function photosynthesisOf(p: Plant): number {
     * (0.5 + p.genome.appearance.surface)
     * Math.min(2.2, p.height / 90)
     * lightAt(p.y - p.height, DEFAULT_CONFIG)
-    * (0.5 + p.genome.traits.efficiency)
+    * p.brain.efficiency
     * DT;
 }
 function plantBurnCost(p: Plant): number {

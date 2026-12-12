@@ -26,8 +26,8 @@ export interface PanelHandle {
   setNutrients(on: boolean): void;
 }
 
-const SPEEDS = [0, 1, 2, 4, 8, 16] as const;
-const SPEED_LABELS = ['pause', '1x', '2x', '4x', '8x', '16x'] as const;
+const SPEEDS = [0, 1, 2, 4, 8, 16, 32] as const;
+const SPEED_LABELS = ['pause', '1x', '2x', '4x', '8x', '16x', '32x'] as const;
 
 /** Live-editable population limits: world.config fields and their panel ids. */
 const LIMIT_FIELDS = [

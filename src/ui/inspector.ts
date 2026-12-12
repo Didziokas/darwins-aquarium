@@ -6,7 +6,7 @@
  */
 import type { Coral, Fish, Plant } from '../core/types';
 import type { Genome, NodeGene } from '../sim/genome';
-import { IO } from '../sim/genome';
+import { deltaInputIndex, IO, isDeltaInputId } from '../sim/genome';
 import type { World } from '../sim/world';
 import { coralFrame, fishFrame, plantFrame } from '../render/animation';
 import { coralSprite, fishSprite, plantSprite, spriteKey } from '../render/sprite-gen';
@@ -43,8 +43,8 @@ const MODAL_INPUT_X = 180;
 const MODAL_HIDDEN_X = 460;
 const MODAL_OUTPUT_X = 720;
 
-const TRAIT_ROWS: readonly (keyof Genome['traits'])[] = [
-  'size', 'efficiency', 'toxicity', 'resistance', 'vision', 'repro', 'lifespan',
+const TRAIT_ROWS: readonly Exclude<keyof Genome['traits'], 'efficiency'>[] = [
+  'size', 'toxicity', 'resistance', 'vision', 'repro', 'lifespan',
 ];
 const APPEARANCE_ROWS: readonly (keyof Genome['appearance'])[] = [
   'hue', 'bodyDepth', 'tailKind', 'patternKind',
@@ -358,6 +358,10 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
 
   function inputName(genome: Genome, node: NodeGene): string {
     const names = IO[genome.type].inputNames;
+    if (isDeltaInputId(node.id)) {
+      const di = deltaInputIndex(node.id);
+      return di >= 0 && di < names.length ? '\u0394' + names[di] : '\u0394in' + node.id;
+    }
     const idx = node.id - 1;
     return idx >= 0 && idx < names.length ? names[idx] : 'in' + node.id;
   }
@@ -467,7 +471,9 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       panel.style.display = '';
       drawPreview(e, timeSeconds);
       kindEl.textContent = e.kind + ' \u00b7 sp ' + e.genome.speciesId
-        + ' \u00b7 age ' + e.age.toFixed(1) + 's';
+        + ' \u00b7 age ' + e.age.toFixed(1) + 's'
+        + ' \u00b7 brain ' + e.brain.nodeCount + 'n/' + e.brain.enabledEdgeCount + 'e'
+        + ' \u00b7 \u03b7 ' + e.brain.efficiency.toFixed(2);
       // Fish-only status; plants/corals have neither flag, excreta nor wounds.
       if (e.kind === 'fish') {
         statusEl.style.display = '';

@@ -279,14 +279,11 @@ describe('round9: elite spawn toggles', () => {
     }
     // bootstrap signature: on the ~70% prior share the thrust bias is exactly
     // 0.6 and the full prior set rides along. Three spawns are too few to pin
-    // the 30% random share, so a dedicated 12-spawn world pins the band
-    // (deterministic for this seed: 9 of 12 carry the bias).
-    let withBias = 0;
-    for (const g of masterOff.fish) {
-      const thrust = g.nodes.find((n) => n.id === IO.fish.inputs + 1)!;
-      if (thrust.bias === 0.6) withBias++;
-    }
-    expect(withBias, 'bootstrap bias-0.6 share').toBeGreaterThanOrEqual(1);
+    // ANY share (round 11 shifted the spawn RNG stream: all three of these
+    // happened to land in the 30% random share, so a `withBias >= 1` assert
+    // here was statistically invalid and has been removed) — a dedicated
+    // 12-spawn world pins the band (deterministic for this seed: 9 of 12
+    // carry the bias).
     const sig = new World(S, { eliteSpawning: false });
     const biasCount = (n: number): number => {
       let c = 0;

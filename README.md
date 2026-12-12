@@ -31,15 +31,23 @@ Production build: `npm run build` then `npm run preview`.
 
 ## Controls
 
-- **Speed**: pause / 1× / 2× / 4× / 8× / 16× (fixed 60 Hz simulation; 8× and 16× run eight or sixteen steps per frame).
+- **Speed**: pause / 1× / 2× / 4× / 8× / 16× / 32× (fixed 60 Hz simulation; 8×–32× run eight to thirty-two
+  steps per frame). 32× is a target ceiling, not a guarantee: each frame spends at most 25 ms stepping and
+  then drops the unmet backlog, so the app degrades to the machine's sustainable speed instead of freezing.
+  On the dev laptop the live starter tank measures ~6–12× effective at the 32× setting in headless Edge
+  (sim-only ~1.2 ms/step), while the synthetic 120-fish fixture reaches ~13–25× in Node and the
+  synthetic full 800-fish fixture ~1.5× (a live 800-fish tank is slower still). A faster desktop raises
+  these numbers, but full 4x caps at a true 32× remains CPU-bound.
 - **Light**: global light slider — dimming slows photosynthesis and changes the tank mood.
 - **Seed / reseed**: reproducible worlds; the seed is shown in the stats panel.
 - **Nutrients**: the `nutrients` button toggles a data-only overlay — flat dark water, a continuous
   green band along the dunes, and smoothed additive-green water density (green = highest density,
   normalized to the live p95). Vent plumes are hidden while the overlay is on so only nutrient
   green is visible.
-- **Limits panel** (under the top-left stats): population caps for fish, plants, corals, foods,
-  corpses and the continuous fish minimum. Inputs are drafts — edit freely, then press
+- **Limits panel** (under the top-left stats): population caps for fish (800), plants (320),
+  corals (240), foods (480), corpses (240) and the continuous fish minimum (30) — the caps are
+  4x the original ceilings while the starter population and floor are unchanged. Inputs are
+  drafts — edit freely, then press
   `apply new limits`; nothing changes until you apply. An **elite generation** master switch plus
   per-type `fish` / `plant` / `coral` switches choose whether random spawns come from the elite
   archive or from fresh random genomes.
@@ -114,6 +122,13 @@ Production build: `npm run build` then `npm run preview`.
   vision and bites.
 - **Brains**: NEAT with innovation numbers, add-node/add-connection mutation, crossover by
   innovation matching, and compatibility-based species clustering for diversity tracking.
+  Structural mutation can also **remove** connections and input/output nodes, and can add
+  **optional delta inputs** (`Δ<sensor>`): one per current input, added by structural mutation
+  alongside hidden nodes, each
+  feeding the brain `current − previous thought` for that sensor (0 on the first thought). Genome
+  size feeds back into metabolism: **efficiency is computed from the compiled brain** (nodes +
+  enabled edges, log-scaled, clamped 0.5–1.5) instead of a heritable gene, so smaller nets swim
+  and photosynthesize cheaper.
   Per-type I/O: fish 25→9 (five vision slots with bearing + internal state + kin similarity + edge
   proximity + plant/coral offsets + depth + seed offsets; outputs thrust/turn/bite/reproduce/
   seekHide/`seekDragonfly`/`seekPrey`/`seekPlant`/`seekSeed`), plants 5→4 (`dropSeed`), corals 5→3.
@@ -128,7 +143,9 @@ Production build: `npm run build` then `npm run preview`.
   40–180 px sim height (the old 90 px render cap is gone). Bootstrap genomes give innate foraging/fleeing priors (fish get a forward-thrust
   bias, food-closeness → thrust/bite and bearing → turn, predator avoidance, reproduction), and
   successful bites are net-positive so feeding pays; ecological selection and mutation do the rest.
-  The fish population floor is 30, and population caps are 200 fish / 80 plants / 60 corals.
+  The fish population floor is 30, anti-extinction floors keep at least 18 plants and 6 corals
+  alive (tripled/doubled in round 11), and population caps are 800 fish / 320 plants / 240 corals
+  (4x the original ceilings; floor and starter population unchanged).
   Fish lifespans run 600–2400 s, plants 3600–9000 s, corals 1800–7200 s (heritable). Species are
   shown in the roster by type (fish/plant/coral); reseeding prevents extinction spirals, with new
   fish swimming in from a random screen edge.
@@ -158,18 +175,22 @@ tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
 
 ```bash
 npm run typecheck
-npm test           # 359 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, fish behavior/food motion/floor, NEAT/diet/terrain, persistence, sprites, perf, soaks
+npm test           # 388 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, fish behavior/food motion/floor, NEAT/diet/terrain, persistence, sprites, perf, soaks
 npm run build
 ```
 
 - Perf gate: 200 fish + 60 plants + 30 corals + 120 foods, median step < 4.5 ms (measured
-  ~2.9 ms after the seek/idle round; a 400-fish probe runs ~2.5 ms in the current fixture; the
-  pre-rework sim was ~29 ms/tick).
+  ~1.4–4.6 ms depending on host load; a 400-fish probe runs ~5 ms; the pre-rework sim was
+  ~29 ms/tick). The 4x-cap probe (800/320/240/480) has a loose 60 ms median ceiling plus a
+  load-resistant best-step gate < 25 ms (measured ~8–14 ms median on a quiet/loaded dev
+  machine, best step ~7.8 ms).
 - Visual gates: sprite galleries and full-app screenshots were judged by a vision-model reader;
   fish (all sizes, 1×), corals, plants, palette variety, the vent plume/tank scene, and the
   inspector all pass.
-- Independent verifier: PASS — browser QA (6 panels, 8× ≈1446 ticks/3 s, paused tick frozen,
-  selection works), corrupt-save recovery, same-seed determinism with a diverging control, and
-  zero console errors.
+- Independent verifier: PASS — 32 files/388 tests, tsc/build clean; live UI shows the 4x limits and
+  32× control; delta-input/removal/efficiency probes, delta-memory save/load, cap/floor enforcement,
+  same-seed determinism, a 10k-tick finite soak, browser QA (32× effective ~6–12×, paused tick
+  frozen, selection/inspector works), and zero console errors. The verifier confirmed the README's
+  32× ceiling/full-cap caveat rather than a true 32× at 800 fish.
 - Screenshots and galleries live in `tmp/visual-eval/`; verifier screenshots in `tmp/verify-final/`;
   the build plan and settle records are in `PLAN.md`.

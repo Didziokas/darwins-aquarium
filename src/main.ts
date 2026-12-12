@@ -1,10 +1,10 @@
 /**
- * App entry: owns the fixed-step accumulator loop (speed 0/1/2/4/8), canvas
+ * App entry: owns the fixed-step accumulator loop (speed 0/1/2/4/8/16/32), canvas
  * rendering, click selection/spawning, and mounting of the overlay UI panels.
  * The simulation itself lives in src/sim and stays deterministic; all wall
  * clock handling happens here.
  */
-import { TICK_HZ, WORLD_H, WORLD_W } from './core/config';
+import { PUBLIC_CONFIG, TICK_HZ, WORLD_H, WORLD_W } from './core/config';
 import { World } from './sim/world';
 import type { Genome } from './sim/genome';
 import { render } from './render/renderer';
@@ -21,7 +21,10 @@ import {
   saveWorld, serializeWorld, startAutosave,
 } from './ui/persistence';
 
-const MAX_STEPS_PER_FRAME = 16;
+const MAX_STEPS_PER_FRAME = 32;
+/** Max wall-clock ms a single frame may spend stepping; a slower machine
+ *  degrades to a lower effective speed instead of a multi-hundred-ms freeze. */
+const SIM_BUDGET_MS = 25;
 const INITIAL_FISH = 30;
 const INITIAL_PLANTS = 12;
 const INITIAL_CORALS = 6;
@@ -42,15 +45,20 @@ ctx.imageSmoothingEnabled = false;
 const uiRoot = document.querySelector<HTMLElement>('#ui');
 if (!uiRoot) throw new Error('missing #ui overlay');
 
-let world = new World(randomSeed());
+let world = createWorld(randomSeed());
 let selectionId = -1;
 let speed = 1;
 let showNutrients = false;
 
-populateInitial(world);
-
 function randomSeed(): number {
   return Math.floor(Math.random() * 0x7fffffff);
+}
+
+/** Fresh world at the public (GitHub/live) limits, with a starter population. */
+function createWorld(seed: number): World {
+  const w = new World(seed, PUBLIC_CONFIG);
+  populateInitial(w);
+  return w;
 }
 
 /** Seed a fresh world with a starter population (the sim spawns none itself). */
@@ -77,8 +85,7 @@ function replaceWorld(next: World): void {
 
 const panels: PanelHandle = mountPanels(uiRoot, () => world, {
   reseed(seed: number): void {
-    replaceWorld(new World(seed));
-    populateInitial(world);
+    replaceWorld(createWorld(seed));
     panels.refresh();
   },
   setSpeed(s: number): void {
@@ -164,10 +171,14 @@ function frame(now: number): void {
   if (speed > 0) {
     accumulator += dt * speed;
     let steps = 0;
+    const frameStart = performance.now();
     while (accumulator >= STEP && steps < MAX_STEPS_PER_FRAME) {
       world.step();
       accumulator -= STEP;
       steps++;
+      // 32x at full caps can't finish 32 steps in one frame (~12 ms/step);
+      // stop within the budget so the UI never freezes on the backlog.
+      if (performance.now() - frameStart >= SIM_BUDGET_MS) break;
     }
     // Drop any backlog beyond the catch-up cap so we never spiral.
     if (accumulator > STEP) accumulator = 0;
@@ -204,7 +215,7 @@ requestAnimationFrame((n) => {
 // changes no normal behavior.
 (window as unknown as { __darwins: unknown }).__darwins = {
   get world(): World { return world; },
-  setSpeed(mult: 0 | 1 | 2 | 4 | 8 | 16): void {
+  setSpeed(mult: 0 | 1 | 2 | 4 | 8 | 16 | 32): void {
     speed = mult;
     panels.setSpeed(mult);
   },

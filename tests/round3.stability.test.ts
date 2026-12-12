@@ -1,27 +1,28 @@
 /**
- * Round-5/6/7/8 no-fish stability: an EMPTY fishless world must bootstrap and
- * sustain its flora on the two-grid economy alone — the two default valley
- * vents, maintenance reseeding (MIN_PLANTS 6 / MIN_CORALS 3 at 600-tick
- * maintenance), photosynthesis and filter feeding, zero fish (maxFish 0 keeps
- * the per-tick fish floor out). 30,000 ticks on seed 777 with the round-5
- * halved caps (maxPlants 80 / maxCorals 60).
+ * Round-5/6/7/8/11 no-fish stability: an EMPTY fishless world must bootstrap
+ * and sustain its flora on the two-grid economy alone — the two default valley
+ * vents, maintenance reseeding (round-11 floors: MIN_PLANTS 18 / MIN_CORALS 6
+ * at the 600-tick maintenance pass), photosynthesis and filter feeding, zero
+ * fish (maxFish 0 keeps the per-tick fish floor out). 30,000 ticks on seed 777
+ * with the round-5 halved caps (maxPlants 80 / maxCorals 60).
  *
- * MEASURED EQUILIBRIUM (final-sweep regime re-measure, seed 777, 2026-12-12
- * — lean 25% fishless seed decay, the coral regime round, seekPlant/seekSeed
- * and displacement-billed movement energy): sampled plants 18..52 (final 52,
- * matching the balance brief), sampled corals 2..18 with the coral stand
- * settling at 18; per-tick CV over the last 5,000 ticks pCV 0.0616 and
- * cCV 0.2820. NOTE: the brief projected cCV ~0.130, but the deterministic
- * run measures 0.282 — the coral stand now oscillates visibly harder
- * (tail 7..18) under the final regime; the coral CV gate is pinned to the
- * measured truth (< 0.35) and the divergence is flagged, not absorbed. The
- * flora BOOTSTRAP transient dips low before the maintenance/spore/seed/
- * larvae ramps lift the stands — sampled corals touch 2 during it, so the
- * coral floor is pinned on the EQUILIBRIUM tail (last 5,000 ticks, measured
- * minimum 7, floor one below), not on the transient; the plants floor
- * (>= 15) holds across all samples. Pinned: sampled plants in [15, 60],
- * tail (equilibrium) plants >= 15 and corals >= 6, sampled corals <= 48,
- * pCV < 0.15, cCV < 0.35, populations under the caps, every value finite.
+ * MEASURED EQUILIBRIUM (round-11 regime re-measure, seed 777, 2026-12-12 —
+ * plant floor 6 -> 18 / coral floor 3 -> 6 plus the brain-size efficiency
+ * replacing the legacy gene): sampled plants 37..47 (final 39), sampled
+ * corals 21..60 with the coral stand SATURATING at the maxCorals cap (final
+ * 60); per-tick CV over the last 5,000 ticks pCV 0.0178 and cCV 0.0002.
+ * The raised maintenance floors changed the regime fundamentally: both
+ * stands now sit far above their floors, and the reef no longer oscillates —
+ * the old cCV 0.282 tail oscillation (corals 7..18) is gone because the
+ * floor top-ups plus the denser seed/larvae supply hold the stand against
+ * the cap. Corals bootstrap from 0 to 21 by the first post-warmup sample
+ * (the floor top-up plus larvae), so the equilibrium-tail pinning style is
+ * kept for the floors while the sampled band covers the ramp. Pinned: sampled
+ * plants in [24, 60], sampled corals <= 60 (cap saturation), tail
+ * (equilibrium) plants >= 24 and corals >= 30, pCV < 0.10, cCV < 0.10 (both
+ * TIGHTENED from 0.15/0.35 to the measured truth with headroom — the new
+ * regime is far steadier, so the old gates would no longer catch a real
+ * regression), populations under the caps, every value finite.
  */
 import { describe, expect, it } from 'vitest';
 import { World } from '../src/sim/world';
@@ -40,7 +41,7 @@ function cv(xs: number[]): number {
 
 describe('round5 no-fish stability (empty world, seed 777, 30k ticks)', () => {
   it(
-    'an empty fishless world bootstraps and holds sampled plants in [15, 60], equilibrium corals >= 8, with CV < 0.15',
+    'an empty fishless world bootstraps and holds sampled plants in [24, 60], equilibrium corals >= 30, with CV < 0.10',
     { timeout: 600_000 },
     () => {
       const w = new World(SEED, { maxFish: 0 }); // fishless: no floor immigrants
@@ -77,30 +78,34 @@ describe('round5 no-fish stability (empty world, seed 777, 30k ticks)', () => {
         + `pCV=${pCV.toFixed(4)} cCV=${cCV.toFixed(4)}`,
       );
 
-      // sampled plants hold a wide equilibrium band; the measured range is
-      // 18..36 (header), pinned with headroom per the balance brief
+      // sampled plants hold a wide equilibrium band; the measured round-11
+      // range is 37..47 (header), pinned with headroom below and the old
+      // upper ceiling kept
       for (const n of plantSamples) {
-        expect(n, `sampled plants ${n}`).toBeGreaterThanOrEqual(15);
+        expect(n, `sampled plants ${n}`).toBeGreaterThanOrEqual(24);
         expect(n, `sampled plants ${n}`).toBeLessThanOrEqual(60);
       }
-      // corals run a visible bootstrap transient (sampled 2..17, header), so
-      // only the upper bound is pinned across all samples...
+      // corals ramp from the maintenance floor top-up to the maxCorals cap
+      // (measured sampled 21..60, header), so the sampled bound is the cap
+      // itself
       for (const n of coralSamples) {
-        expect(n, `sampled corals ${n}`).toBeLessThanOrEqual(48);
+        expect(n, `sampled corals ${n}`).toBeLessThanOrEqual(60);
       }
-      // ...and the reef floor is pinned on the EQUILIBRIUM tail: the measured
-      // coral stand settles at 18 but oscillates (tail 7..18, cCV 0.282 —
-      // see header), so the floor sits one below the measured tail minimum
-      expect(Math.min(...plantTail), 'equilibrium plants').toBeGreaterThanOrEqual(15);
-      expect(Math.min(...coralTail), 'equilibrium corals').toBeGreaterThanOrEqual(6);
+      // the reef floor is pinned on the EQUILIBRIUM tail: measured tail
+      // plants 37..39 and corals 59..60 (the coral stand saturates the cap),
+      // each gate set well under the measured minimum with headroom
+      expect(Math.min(...plantTail), 'equilibrium plants').toBeGreaterThanOrEqual(24);
+      expect(Math.min(...coralTail), 'equilibrium corals').toBeGreaterThanOrEqual(30);
       // never above the caps
       expect(w.plants.length).toBeLessThanOrEqual(w.config.maxPlants);
       expect(w.corals.length).toBeLessThanOrEqual(w.config.maxCorals);
-      // stationary tail (per-tick counts over the last 5,000 ticks); the
-      // coral gate is looser than the plant gate because the final regime's
-      // coral stand genuinely oscillates harder (measured 0.282, header)
-      expect(pCV).toBeLessThan(0.15);
-      expect(cCV).toBeLessThan(0.35);
+      // stationary tail (per-tick counts over the last 5,000 ticks). The
+      // round-11 floors changed the regime from an oscillating reef
+      // (cCV 0.282, old gate < 0.35) to a floor-anchored, cap-saturated one
+      // (measured pCV 0.0178 / cCV 0.0002), so BOTH gates tighten to the
+      // measured truth with headroom — loosening was never on the table.
+      expect(pCV).toBeLessThan(0.10);
+      expect(cCV).toBeLessThan(0.10);
       // everything finite (seeds included since the round-7 seed lifecycle)
       for (const e of [...w.plants, ...w.corals, ...w.foods, ...w.corpses, ...w.seeds]) {
         expect(Number.isFinite(e.x), `x of ${e.kind} ${e.id}`).toBe(true);

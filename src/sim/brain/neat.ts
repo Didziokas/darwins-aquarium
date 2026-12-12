@@ -1,5 +1,5 @@
 import type { Genome } from '../genome';
-import { IO } from '../genome';
+import { deltaInputIndex, IO } from '../genome';
 
 /** One enabled incoming edge of a node, pre-resolved for evaluation. */
 export interface NetEdge { from: number; weight: number }
@@ -24,6 +24,29 @@ export interface CompiledNet {
   flatFrom: Int32Array;
   flatWeight: Float64Array;
   flatBias: Float64Array;
+  /**
+   * Output index per activation slot for the genome's own IO shape (built at
+   * compile time), -1 when the slot is not an output. Lets the evaluate hot
+   * loop map activations to outputs without re-deriving `id - inputs - 1`.
+   * `outSlotIo` pins the io shape the table was built for; evaluateNet falls
+   * back to the derived mapping when a caller evaluates with a different io.
+   */
+  outSlot: Int32Array;
+  outSlotIo: number;
+  /** The genome type's base input count at compile time (delta inputs excluded). */
+  baseInputs: number;
+  /**
+   * Input source per activation slot (aligned with `order`): -1 when the slot
+   * is not an input; otherwise 0..baseInputs-1 for a base input node id, or
+   * baseInputs + deltaIndex for a delta input node id.
+   */
+  inputSource: Int32Array;
+  /** True when the genome carries at least one delta input node. */
+  hasDelta: boolean;
+  /** Number of nodes in evaluation order (= order.length). */
+  nodeCount: number;
+  /** Number of enabled, forward-referenced edges (= flatWeight.length). */
+  enabledEdgeCount: number;
 }
 
 /**
@@ -114,14 +137,56 @@ export function compileNet(genome: Genome): CompiledNet {
       }
     }
   }
-  return { order, slotOf, incoming, bias, flatStart, flatFrom, flatWeight, flatBias };
+  // output-slot table for the genome's own IO shape (-1 = not an output)
+  const gio = IO[genome.type];
+  const outSlot = new Int32Array(n).fill(-1);
+  for (let s = 0; s < n; s++) {
+    const outIdx = order[s] - gio.inputs - 1;
+    if (outIdx >= 0 && outIdx < gio.outputs) outSlot[s] = outIdx;
+  }
+  // input-source table: base inputs (ids 1..gio.inputs) -> sensor index,
+  // delta inputs (10000+i with i < gio.inputs) -> gio.inputs + i, everything
+  // else -1 (invalid/malformed input ids stay -1 so evaluateNet fills 0
+  // instead of reading out of bounds)
+  const typeOf = new Map<number, string>();
+  for (const node of genome.nodes) typeOf.set(node.id, node.type);
+  const inputSource = new Int32Array(n).fill(-1);
+  let hasDelta = false;
+  for (let s = 0; s < n; s++) {
+    if (typeOf.get(order[s]) !== 'input') continue;
+    const di = deltaInputIndex(order[s]);
+    if (di >= 0) {
+      if (di < gio.inputs) {
+        inputSource[s] = gio.inputs + di;
+        hasDelta = true;
+      }
+    } else if (order[s] >= 1 && order[s] <= gio.inputs) {
+      inputSource[s] = order[s] - 1;
+    }
+  }
+  return {
+    order, slotOf, incoming, bias, flatStart, flatFrom, flatWeight, flatBias,
+    outSlot, outSlotIo: (gio.inputs << 16) | gio.outputs,
+    baseInputs: gio.inputs,
+    inputSource,
+    hasDelta,
+    nodeCount: order.length,
+    enabledEdgeCount: flatWeight.length,
+  };
 }
 
 /**
  * Evaluate one step into `out` (tanh activations) and fill the flat
  * `activations` array (slot per node, inputs first). Zero-forward-references
  * (defensive cycles) read as 0, matching the previous map-based semantics.
- * Allocates nothing.
+ * Allocates nothing. `out` is zero-filled first so removed output nodes read
+ * as 0 (live outputs are overwritten afterwards). Every input slot is filled
+ * before evaluation: base inputs echo `inputs`, delta inputs read
+ * `inputs[i] - prevInputs[i]` (0 on the first thought or without prevInputs).
+ * Slots whose `inputSource` is >= 0 are sources, not tanh nodes, and are
+ * skipped by the activation loop. The output mapping uses the compile-time
+ * outSlot table whenever the caller's io matches the compiled shape (always
+ * true in the simulation; the derived mapping is kept for foreign io shapes).
  */
 export function evaluateNet(
   net: CompiledNet,
@@ -129,10 +194,23 @@ export function evaluateNet(
   inputs: Float32Array,
   activations: Float32Array,
   out: Float32Array,
+  prevInputs?: Float32Array | null,
 ): void {
-  activations.fill(0);
-  for (let i = 0; i < io.inputs; i++) activations[i] = inputs[i];
-  for (let s = io.inputs; s < net.order.length; s++) {
+  out.fill(0);
+  const n = net.order.length;
+  for (let s = 0; s < n; s++) {
+    const src = net.inputSource[s];
+    if (src < 0) continue;
+    if (src < net.baseInputs) {
+      activations[s] = inputs[src];
+    } else {
+      const bi = src - net.baseInputs;
+      activations[s] = prevInputs ? inputs[bi] - prevInputs[bi] : 0;
+    }
+  }
+  const fastOut = ((io.inputs << 16) | io.outputs) === net.outSlotIo;
+  for (let s = 0; s < n; s++) {
+    if (net.inputSource[s] >= 0) continue; // input source, not a tanh node
     let sum = net.flatBias[s];
     const end = net.flatStart[s + 1];
     for (let k = net.flatStart[s]; k < end; k++) {
@@ -140,9 +218,13 @@ export function evaluateNet(
     }
     const v = Math.tanh(sum);
     activations[s] = v;
-    const id = net.order[s];
-    const outIdx = id - io.inputs - 1;
-    if (outIdx >= 0 && outIdx < io.outputs) out[outIdx] = v;
+    if (fastOut) {
+      const outIdx = net.outSlot[s];
+      if (outIdx >= 0) out[outIdx] = v;
+    } else {
+      const outIdx = net.order[s] - io.inputs - 1;
+      if (outIdx >= 0 && outIdx < io.outputs) out[outIdx] = v;
+    }
   }
 }
 

@@ -343,7 +343,7 @@ describe('round5: plant size and photosynthesis geometry', () => {
     /** One-step energy delta of a fishless, ventless world's plant with the
      * crown forced to `height`: photosynthesis minus the (height-independent)
      * basal cost. */
-    const run = (height: number): { gain: number; y: number; mass: number; maxH: number } => {
+    const run = (height: number): { gain: number; y: number; mass: number; maxH: number; eta: number } => {
       const w = new World(62, { ...QUIET, maxFish: 0 });
       for (const v of [...w.vents]) w.removeVent(v.id); // no uptake: photo only
       const p = w.spawnPlant(320, WORLD_H, plantGenome(
@@ -353,20 +353,24 @@ describe('round5: plant size and photosynthesis geometry', () => {
       p.height = height; // test-level crown geometry; all other factors equal
       const before = p.energy;
       w.step();
-      return { gain: p.energy - before, y: p.y, mass: p.maxHeight * (0.4 + 0.5 * 0.6), maxH: p.maxHeight };
+      return {
+        gain: p.energy - before, y: p.y,
+        mass: p.maxHeight * (0.4 + 0.5 * 0.6), maxH: p.maxHeight,
+        eta: p.brain.efficiency, // computed brain efficiency, not the legacy trait
+      };
     };
     // min(2.2, height/90): short crown 45 -> 0.5, tall crown 180 -> 2.0
     const short = run(45);
     const tall = run(180);
     expect(tall.gain).toBeGreaterThan(short.gain);
     // exact contract: gain = photo*(0.5+bush)*(0.5+surface)*min(2.2, h/90)
-    //   * lightAt(y - h)*(0.5+eff)*dt - plantBasalCost(mass)^basalMultiplier
+    //   * lightAt(y - h)*brainEff*dt - plantBasalCost(mass)^basalMultiplier
     // (single plant: shade factor 1)
     const photo = (r: ReturnType<typeof run>, h: number): number =>
       DEFAULT_CONFIG.photo * (0.5 + 0.5) * (0.5 + 0.5)
       * Math.min(2.2, h / 90)
       * Math.exp(-DEFAULT_CONFIG.kLight * (r.y - h) / WORLD_H) * DEFAULT_CONFIG.light
-      * (0.5 + 0.5) * DT;
+      * r.eta * DT;
     const cost = plantBasalCost(short.mass, DT, DEFAULT_CONFIG)
       * (1 + DEFAULT_CONFIG.toxBasalScale * (Math.exp(DEFAULT_CONFIG.toxBasalK * 0) - 1));
     expect(tall.gain).toBeCloseTo(photo(tall, 180) - cost, 12);
@@ -629,7 +633,7 @@ function photosynthesisOf(p: Plant): number {
     * (0.5 + p.genome.appearance.surface)
     * Math.min(2.2, p.height / 90)
     * Math.exp(-DEFAULT_CONFIG.kLight * (p.y - p.height) / WORLD_H) * DEFAULT_CONFIG.light
-    * (0.5 + p.genome.traits.efficiency)
+    * p.brain.efficiency
     * DT;
 }
 function plantBurnCost(p: Plant): number {

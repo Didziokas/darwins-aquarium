@@ -1,11 +1,35 @@
+import { WORLD_W } from '../core/config';
 import { hash32 } from '../core/rng';
 
 const TAU = Math.PI * 2;
 
-export interface Terrain { seed: number }
+export interface Terrain {
+  seed: number;
+  /** Precomputed sine phases (same hash32 draws the per-call path used). */
+  p1: number;
+  p2: number;
+  p3: number;
+  /**
+   * Noise LUT: entry i holds (hash32(seed, 1000+i) / 2^32) * 2 - 1 for
+   * i in [0, WORLD_W+1], so in-range groundY calls need no hashing. Calls
+   * outside the world span fall back to the direct hash (exact same value).
+   */
+  noise: Float64Array;
+}
 
 export function makeTerrain(seed: number): Terrain {
-  return { seed: seed | 0 };
+  const s = seed | 0;
+  const noise = new Float64Array(WORLD_W + 2);
+  for (let i = 0; i < noise.length; i++) {
+    noise[i] = (hash32(s, 1000 + i) / 4294967296) * 2 - 1;
+  }
+  return {
+    seed: s,
+    p1: (hash32(s, 11) / 4294967296) * TAU,
+    p2: (hash32(s, 22) / 4294967296) * TAU,
+    p3: (hash32(s, 33) / 4294967296) * TAU,
+    noise,
+  };
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -25,17 +49,23 @@ function fade(t: number): number {
  * relative dune band (81%..97% of the world height).
  */
 export function groundY(t: Terrain, x: number): number {
-  const s = t.seed;
-  const p1 = (hash32(s, 11) / 4294967296) * TAU;
-  const p2 = (hash32(s, 22) / 4294967296) * TAU;
-  const p3 = (hash32(s, 33) / 4294967296) * TAU;
   let y = 640
-    + 26 * Math.sin(x * (TAU / 440) + p1)
-    + 14 * Math.sin(x * (TAU / 194) + p2)
-    + 10 * Math.sin(x * (TAU / 94) + p3);
+    + 26 * Math.sin(x * (TAU / 440) + t.p1)
+    + 14 * Math.sin(x * (TAU / 194) + t.p2)
+    + 10 * Math.sin(x * (TAU / 94) + t.p3);
   const xi = Math.floor(x);
-  const n0 = (hash32(s, 1000 + xi) / 4294967296) * 2 - 1;
-  const n1 = (hash32(s, 1000 + xi + 1) / 4294967296) * 2 - 1;
+  const noise = t.noise;
+  let n0: number;
+  let n1: number;
+  if (xi >= 0 && xi + 1 < noise.length) {
+    n0 = noise[xi];
+    n1 = noise[xi + 1];
+  } else {
+    // out-of-world span: same hash draws the LUT would have used
+    const s = t.seed;
+    n0 = (hash32(s, 1000 + xi) / 4294967296) * 2 - 1;
+    n1 = (hash32(s, 1000 + xi + 1) / 4294967296) * 2 - 1;
+  }
   y += 6 * lerp(n0, n1, fade(x - xi));
   return Math.min(696, Math.max(584, y));
 }

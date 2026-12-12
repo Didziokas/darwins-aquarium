@@ -125,9 +125,18 @@ function background(seed: number, groundAt: (x: number) => number): HTMLCanvasEl
 const cache = new Map<string, HTMLCanvasElement>();
 
 // Cache bound: long sessions mutate genomes, so the genome x frame key space
-// grows without limit; at 512 entries the oldest cached canvases (insertion
-// order) are evicted to keep memory flat. Lookup stays a plain Map.get.
-const CACHE_CAP = 512;
+// grows without limit; at the cap the oldest cached canvases (insertion order)
+// are evicted to bound memory. The cap must hold the live working set: the app
+// runs up to 800 fish / 320 plants / 240 corals and each entity draws one of 4
+// animation-frame sprite keys per frame, so even 120 fish / 48 plants / 24
+// corals cycle ~768 distinct keys — at a 512-entry cap the FIFO cache evicted
+// sprites before reuse and regenerated pixel art every frame. 8192 entries
+// fits the full 4x population working set (~1360 entities x 4 frames ~ 5440
+// keys); it is a CEILING, not a no-churn guarantee — plant size buckets and
+// genome mutations grow the key space beyond the live working set, so some
+// eviction churn remains in long sessions, and the canvases cost tens of MB
+// at the full caps. Lookup stays a plain Map.get.
+const CACHE_CAP = 8192;
 
 function spriteCanvas(key: string, make: () => Sprite): HTMLCanvasElement {
   let c = cache.get(key);

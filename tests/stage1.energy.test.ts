@@ -80,18 +80,20 @@ describe('stage1 energy: lightAt', () => {
 describe('stage1 energy: moveCost', () => {
   it('matches k*(1/eta)*0.5*m*v^2*dt for hand-computed values', () => {
     // size gene 0.25 -> size 6 + 0.25*14 = 9.5, mass = 9.5^2 * 0.02 = 1.805;
-    // efficiency gene 0.5 -> eta = 1
+    // eta now comes from the compiled brain (brain.efficiency), not the
+    // legacy efficiency trait
     const f = fishWith({ size: 0.25, efficiency: 0.5 }, 3, 4); // v^2 = 25
-    const expected = DEFAULT_CONFIG.moveCostK * 1 * 0.5 * 1.805 * 25 * DT;
+    const expected = DEFAULT_CONFIG.moveCostK * (1 / f.brain.efficiency) * 0.5 * 1.805 * 25 * DT;
     expect(moveCost(f, DT, DEFAULT_CONFIG)).toBeCloseTo(expected, 15);
   });
 
-  it('scales by 1/eta with eta = 0.5 + traits.efficiency', () => {
-    const low = fishWith({ size: 0.25, efficiency: 0.5 }, 3, 4); // eta = 1
-    const high = fishWith({ size: 0.25, efficiency: 1 }, 3, 4); // eta = 1.5
+  it('scales by 1/eta with eta = brain.efficiency', () => {
+    const low = fishWith({ size: 0.25, efficiency: 0.5 }, 3, 4);
+    const high = fishWith({ size: 0.25, efficiency: 1 }, 3, 4); // legacy trait is inert
     const cLow = moveCost(low, DT, DEFAULT_CONFIG);
     const cHigh = moveCost(high, DT, DEFAULT_CONFIG);
-    expect(cHigh / cLow).toBeCloseTo(1 / 1.5, 12);
+    // both genomes compile to the same net here, so eta is shared
+    expect(cHigh / cLow).toBeCloseTo(low.brain.efficiency / high.brain.efficiency, 12);
     expect(cLow).toBeGreaterThan(0);
   });
 

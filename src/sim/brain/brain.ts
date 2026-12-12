@@ -1,5 +1,5 @@
 import type { Genome, InnovationTracker } from '../genome';
-import { IO } from '../genome';
+import { brainEfficiency, IO } from '../genome';
 import { compileNet, evaluateNet } from './neat';
 import type { CompiledNet } from './neat';
 
@@ -9,17 +9,36 @@ export interface Brain {
   think(inputs: Float32Array, out: Float32Array): void;
   /** Node ids aligned with activationArray slots (inputs first, outputs last). */
   nodeIds: readonly number[];
-  /** Last activation per node, indexed by nodeIds slot (re-zeroed each think). */
+  /** Last activation per node, indexed by nodeIds slot (fully rewritten each think). */
   activationArray: Float32Array;
   /** Lazily built {nodeId: activation} map for the inspector (id -> last value). */
   activationMap(): Map<number, number>;
+  /** Computed brain-size efficiency (logarithmic; replaces the legacy gene). */
+  efficiency: number;
+  /** Node count of the compiled net (= order.length). */
+  nodeCount: number;
+  /** Enabled edge count of the compiled net (= flatWeight.length). */
+  enabledEdgeCount: number;
+  /** True when the genome carries at least one evolvable delta input. */
+  hasDelta: boolean;
+  /**
+   * Previous thought's base inputs backing the delta computation; null when
+   * the genome has no delta nodes. Writable so save/load can restore the
+   * delta memory (persistence reads/writes it directly).
+   */
+  prevInputs: Float32Array | null;
+  /** True once one thought has run with delta nodes (prevInputs filled). */
+  hasPrevThought: boolean;
 }
 
 /**
  * Real NEAT brain: the genome is compiled once into a topologically ordered
  * net (inputs first, outputs last, hidden between); `think` runs tanh over
  * bias + weighted incoming activations, skipping disabled connections, with
- * no per-think allocation (flat activation array, reused every call).
+ * no per-think allocation (flat activation array, reused every call). When
+ * the genome carries delta inputs, the previous thought's base inputs are
+ * kept so each delta reads current - previous (0 on the first thought);
+ * genomes without delta nodes take the zero-overhead path.
  */
 export function createBrain(genome: Genome, tracker?: InnovationTracker): Brain {
   void tracker;
@@ -27,17 +46,30 @@ export function createBrain(genome: Genome, tracker?: InnovationTracker): Brain 
   const net: CompiledNet = compileNet(genome);
   const activationArray = new Float32Array(net.order.length);
   const map = new Map<number, number>();
-  return {
+  const hasDelta = net.hasDelta;
+  const brain: Brain = {
     genome,
+    prevInputs: hasDelta ? new Float32Array(io.inputs) : null,
+    hasPrevThought: false,
     think(inputs: Float32Array, out: Float32Array): void {
-      evaluateNet(net, io, inputs, activationArray, out);
+      const prev = hasDelta && brain.hasPrevThought ? brain.prevInputs : null;
+      evaluateNet(net, io, inputs, activationArray, out, hasDelta ? prev : undefined);
+      if (hasDelta && brain.prevInputs) {
+        brain.prevInputs.set(inputs);
+        brain.hasPrevThought = true;
+      }
     },
     nodeIds: net.order,
     activationArray,
+    efficiency: brainEfficiency(genome.type, net.nodeCount, net.enabledEdgeCount),
+    nodeCount: net.nodeCount,
+    enabledEdgeCount: net.enabledEdgeCount,
+    hasDelta,
     activationMap(): Map<number, number> {
       map.clear();
       for (let i = 0; i < net.order.length; i++) map.set(net.order[i], activationArray[i]);
       return map;
     },
   };
+  return brain;
 }

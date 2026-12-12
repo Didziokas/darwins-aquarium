@@ -22,6 +22,7 @@ import { makeInnovationTracker } from '../sim/genome';
 import type { Genome, InnovationTracker, NodeGene } from '../sim/genome';
 import { APPEARANCE_KEYS, IO, TRAIT_KEYS } from '../sim/genome';
 import { createBrain } from '../sim/brain/brain';
+import type { Brain } from '../sim/brain/brain';
 import { World } from '../sim/world';
 
 export const SAVE_VERSION = 9;
@@ -117,6 +118,17 @@ function serializeGenome(g: Genome): unknown {
   };
 }
 
+/**
+ * Delta-brain memory (previous thought's base inputs), serialized ONLY for
+ * genomes that actually carry delta input nodes; JSON.stringify drops the
+ * key when this returns undefined, so old saves and delta-free genomes stay
+ * byte-compatible with the previous format.
+ */
+function serializeBrainPrev(brain: Brain): unknown {
+  if (!brain.hasDelta || !brain.prevInputs) return undefined;
+  return { inputs: Array.from(brain.prevInputs), hasPrev: brain.hasPrevThought };
+}
+
 /** Pure: world -> JSON string. No DOM use. */
 export function serializeWorld(world: World): string {
   const stats = world.stats();
@@ -162,6 +174,9 @@ export function serializeWorld(world: World): string {
       lastActivationTick: f.lastActivationTick, excreta: f.excreta,
       wounds: f.wounds, lastBiterId: f.lastBiterId, lastBiteTick: f.lastBiteTick,
       idleTime: f.idleTime, lastSpeed: f.lastSpeed,
+      // Delta-brain memory: keeps evolved delta inputs correct across a save
+      // (absent for delta-free genomes, so the JSON is unchanged for them).
+      brainPrev: serializeBrainPrev(f.brain),
       // Last think outputs: fish that skip their next think tick (think gating)
       // keep moving on these, so they must survive the round trip bit-exactly.
       out: Array.from(f.out),
@@ -174,6 +189,7 @@ export function serializeWorld(world: World): string {
       seedCooldown: p.seedCooldown, offspring: p.offspring,
       maxHeightReached: p.maxHeightReached, seedsDropped: p.seedsDropped,
       swayPhase: p.swayPhase, out: Array.from(p.out),
+      brainPrev: serializeBrainPrev(p.brain),
       genome: serializeGenome(p.genome),
     })),
     corals: world.corals.map((c) => ({
@@ -182,6 +198,7 @@ export function serializeWorld(world: World): string {
       cooldown: c.cooldown, stingCooldown: c.stingCooldown, toxicity: c.toxicity,
       pulsePhase: c.pulsePhase, offspring: c.offspring, maxSize: c.maxSize,
       out: Array.from(c.out),
+      brainPrev: serializeBrainPrev(c.brain),
       genome: serializeGenome(c.genome),
     })),
     seeds: world.seeds.map((s) => ({
@@ -258,6 +275,18 @@ function validateConfig(raw: unknown): WorldConfig {
     else out[key as keyof WorldConfig] = finiteNum(value, 'config.' + String(key)) as never;
   }
   if (out.light !== undefined) out.light = gene01(out.light, 'config.light');
+  // Clamp the population caps to the World scratch size (0..PANEL_CAP_MAX =
+  // 5000): a hand-edited save with a cap above it would overflow the typed
+  // scratch arrays. minFish stays <= maxFish when both are present.
+  const CAP_MAX = 5000;
+  const capKeys = ['maxFish', 'maxPlants', 'maxCorals', 'maxFoods', 'maxCorpses', 'maxSeeds', 'minFish'] as const;
+  for (const key of capKeys) {
+    const v = out[key];
+    if (v !== undefined) out[key] = Math.max(0, Math.min(CAP_MAX, v));
+  }
+  if (out.minFish !== undefined && out.maxFish !== undefined) {
+    out.minFish = Math.min(out.minFish, out.maxFish);
+  }
   return out;
 }
 
@@ -309,6 +338,28 @@ function validateOut(raw: unknown, n: number, what: string): Float32Array {
   return Float32Array.from(arr.map((v, j) => finiteNum(v, what + '[' + j + ']')));
 }
 
+/**
+ * Restores the delta-brain memory serialized by serializeBrainPrev. Absent
+ * (old saves, or delta-free genomes) leaves the freshly created brain in its
+ * first-thought state (delta = 0). If a hand-edited save pairs brainPrev with
+ * a genome that has no delta nodes, the field is ignored ENTIRELY — there is
+ * nowhere to restore it, so it is not even shape-validated (checked before
+ * any parse below).
+ */
+function validateBrainPrev(raw: unknown, brain: Brain, inputCount: number, what: string): void {
+  if (raw === undefined || raw === null) return;
+  if (!brain.hasDelta || !brain.prevInputs) return; // delta-free genome: ignore the field
+  const o = asObject(raw, what + '.brainPrev');
+  const inputs = asArray(o.inputs, what + '.brainPrev.inputs');
+  if (inputs.length !== inputCount) {
+    fail(what + '.brainPrev.inputs has length ' + inputs.length + ', expected ' + inputCount);
+  }
+  const values = inputs.map((v, j) => finiteNum(v, what + '.brainPrev.inputs[' + j + ']'));
+  if (typeof o.hasPrev !== 'boolean') fail(what + '.brainPrev.hasPrev must be a boolean');
+  brain.prevInputs.set(values);
+  brain.hasPrevThought = o.hasPrev;
+}
+
 function validateCarriedSeed(raw: unknown, what: string): CarriedSeed | null {
   if (raw === undefined || raw === null) return null;
   const o = asObject(raw, what);
@@ -343,6 +394,10 @@ function validateSeed(raw: unknown, i: number): Seed {
 function validateFish(raw: unknown, i: number): Fish {
   const o = asObject(raw, 'fish[' + i + ']');
   const genome = validateGenome(o.genome, 'fish[' + i + '].genome');
+  const brain = createBrain(genome);
+  // Delta-brain memory after the brain exists (old saves: absent, first
+  // thought reads delta 0).
+  validateBrainPrev(o.brainPrev, brain, IO.fish.inputs, 'fish[' + i + ']');
   // Saves predating parent links (and founders) carry -1.
   const parentId = o.parentId === undefined ? -1 : intNum(o.parentId, 'fish[' + i + '].parentId');
   if (parentId < -1) fail('fish[' + i + '].parentId must be >= -1');
@@ -362,7 +417,7 @@ function validateFish(raw: unknown, i: number): Fish {
     age: nonNegNum(o.age, 'fish[' + i + '].age'),
     lifespan: posNum(o.lifespan, 'fish[' + i + '].lifespan'),
     genome,
-    brain: createBrain(genome),
+    brain,
     cooldown: nonNegInt(o.cooldown, 'fish[' + i + '].cooldown'),
     toxicity: gene01(o.toxicity, 'fish[' + i + '].toxicity'),
     resistance: gene01(o.resistance, 'fish[' + i + '].resistance'),
@@ -388,6 +443,8 @@ function validateFish(raw: unknown, i: number): Fish {
 function validatePlant(raw: unknown, i: number): Plant {
   const o = asObject(raw, 'plants[' + i + ']');
   const genome = validateGenome(o.genome, 'plants[' + i + '].genome');
+  const brain = createBrain(genome);
+  validateBrainPrev(o.brainPrev, brain, IO.plant.inputs, 'plants[' + i + ']');
   return {
     id: intNum(o.id, 'plants[' + i + '].id'),
     kind: 'plant',
@@ -401,7 +458,7 @@ function validatePlant(raw: unknown, i: number): Plant {
     lifespan: posNum(o.lifespan, 'plants[' + i + '].lifespan'),
     foliageRadius: nonNegNum(o.foliageRadius, 'plants[' + i + '].foliageRadius'),
     genome,
-    brain: createBrain(genome),
+    brain,
     cooldown: nonNegInt(o.cooldown, 'plants[' + i + '].cooldown'),
     seedCooldown: nonNegInt(o.seedCooldown, 'plants[' + i + '].seedCooldown'),
     toxicity: gene01(o.toxicity, 'plants[' + i + '].toxicity'),
@@ -416,6 +473,8 @@ function validatePlant(raw: unknown, i: number): Plant {
 function validateCoral(raw: unknown, i: number): Coral {
   const o = asObject(raw, 'corals[' + i + ']');
   const genome = validateGenome(o.genome, 'corals[' + i + '].genome');
+  const brain = createBrain(genome);
+  validateBrainPrev(o.brainPrev, brain, IO.coral.inputs, 'corals[' + i + ']');
   return {
     id: intNum(o.id, 'corals[' + i + '].id'),
     kind: 'coral',
@@ -427,7 +486,7 @@ function validateCoral(raw: unknown, i: number): Coral {
     age: nonNegNum(o.age, 'corals[' + i + '].age'),
     lifespan: posNum(o.lifespan, 'corals[' + i + '].lifespan'),
     genome,
-    brain: createBrain(genome),
+    brain,
     cooldown: nonNegInt(o.cooldown, 'corals[' + i + '].cooldown'),
     stingCooldown: nonNegInt(o.stingCooldown, 'corals[' + i + '].stingCooldown'),
     toxicity: gene01(o.toxicity, 'corals[' + i + '].toxicity'),

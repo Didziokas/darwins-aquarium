@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cloneGenome, innovationFor, makeInnovationTracker } from '../src/sim/genome';
+import { cloneGenome, innovationFor, makeInnovationTracker, IO, DELTA_INPUT_ID_START } from '../src/sim/genome';
 import type { Genome, InnovationTracker } from '../src/sim/genome';
 import { mutateGenome, MAX_NODES, MAX_CONNECTIONS } from '../src/sim/brain/mutation';
 import { APPEARANCE_KEYS, TRAIT_KEYS } from '../src/sim/genome';
@@ -131,13 +131,16 @@ describe('stage2 mutation: caps', () => {
     });
   }
 
+  // Round 11: remove-connection / remove-input-or-output mutations
+  // legitimately REDUCE counts below the caps, so a cap-at ceiling is the
+  // contract now (the old exact-equality pin contradicted the removal ops).
   it(`never exceeds ${MAX_NODES} nodes or ${MAX_CONNECTIONS} connections under repeated mutation`, () => {
     expect(maxedGenome().nodes.length).toBe(40);
     expect(maxedGenome().connections.length).toBe(120);
     for (let seed = 0; seed < 60; seed++) {
       const { g } = mutated(maxedGenome(), seed);
-      expect(g.nodes.length, `seed ${seed}`).toBe(MAX_NODES);
-      expect(g.connections.length, `seed ${seed}`).toBe(MAX_CONNECTIONS);
+      expect(g.nodes.length, `seed ${seed}`).toBeLessThanOrEqual(MAX_NODES);
+      expect(g.connections.length, `seed ${seed}`).toBeLessThanOrEqual(MAX_CONNECTIONS);
       assertStructurallyValid(g, `seed ${seed}`);
     }
   });
@@ -157,6 +160,140 @@ describe('stage2 mutation: caps', () => {
     });
     const { g } = mutated(nearCap, seed);
     expect(g.nodes.length).toBe(MAX_NODES);
+  });
+});
+
+// Round 11: three new structural ops ride along in mutateGenome —
+// addDeltaInput, removeConnection and removeInputOrOutput (floors/schedule
+// unchanged here). These pins cover each op's contract in isolation.
+describe('stage2 mutation: add-delta-input (round 11)', () => {
+  const base = oneConnGenome(); // plant: 5 base inputs, none of them delta ids
+  const seed = firstSeedWhere((s) => {
+    const { g } = mutated(base, s);
+    return g.nodes.length === base.nodes.length + 1
+      && g.nodes.some((n) => n.id >= DELTA_INPUT_ID_START && n.type === 'input');
+  });
+  const { g } = mutated(base, seed);
+  const delta = g.nodes.find((n) => n.id >= DELTA_INPUT_ID_START)!;
+
+  it('adds exactly one input node with a delta id 10000+i (i < IO inputs), list kept sorted by id', () => {
+    expect(g.nodes.length).toBe(base.nodes.length + 1);
+    expect(delta.type).toBe('input');
+    const di = delta.id - DELTA_INPUT_ID_START;
+    expect(di).toBeGreaterThanOrEqual(0);
+    expect(di).toBeLessThan(IO.plant.inputs);
+    for (let i = 1; i < g.nodes.length; i++) {
+      expect(g.nodes[i].id, `node ${i} after node ${i - 1}`).toBeGreaterThan(g.nodes[i - 1].id);
+    }
+  });
+
+  it('wires exactly one enabled outgoing edge to a non-input node (no edge may enter an input)', () => {
+    const out = g.connections.filter((c) => c.from === delta.id);
+    expect(out.length).toBe(1);
+    expect(out[0].enabled).toBe(true);
+    const target = g.nodes.find((n) => n.id === out[0].to)!;
+    expect(target.type).not.toBe('input');
+    expect(g.connections.some((c) => c.to === delta.id), 'no edge may target an input').toBe(false);
+  });
+
+  it('the delta-carrying genome stays structurally valid', () => {
+    assertStructurallyValid(g);
+  });
+});
+
+describe('stage2 mutation: remove-connection (round 11)', () => {
+  const base = makeGenome('fish', {
+    inputs: 16,
+    outputs: 5,
+    hidden: [1000],
+    conns: [
+      { from: 1, to: 17, weight: 0.5 },
+      { from: 1000, to: 18, weight: -0.5 },
+      { from: 2, to: 19, weight: 0.25 },
+    ],
+  });
+  const seed = firstSeedWhere((s) => {
+    const { g } = mutated(base, s);
+    return g.connections.length === base.connections.length - 1
+      && g.nodes.length === base.nodes.length;
+  });
+  const { g } = mutated(base, seed);
+
+  it('removes exactly one connection gene (the count can drop below the caps)', () => {
+    expect(g.connections.length).toBe(base.connections.length - 1);
+    expect(g.nodes.length).toBe(base.nodes.length); // no structural op besides the removal
+  });
+
+  it('every surviving connection was already present and the genome stays structurally valid', () => {
+    const baseKeys = new Set(base.connections.map((c) => `${c.from}>${c.to}@${c.innovation}`));
+    for (const c of g.connections) {
+      expect(baseKeys.has(`${c.from}>${c.to}@${c.innovation}`)).toBe(true);
+    }
+    assertStructurallyValid(g);
+  });
+});
+
+describe('stage2 mutation: remove-input-or-output (round 11)', () => {
+  const base = makeGenome('fish', {
+    inputs: 6,
+    outputs: 3,
+    hidden: [1000, 1001],
+    conns: [
+      { from: 1, to: 7, weight: 1 },
+      { from: 2, to: 7, weight: 1 },
+      { from: 3, to: 8, weight: 1 },
+      { from: 1000, to: 9, weight: 1 },
+    ],
+  });
+  const seed = firstSeedWhere((s) => {
+    const { g } = mutated(base, s);
+    return g.nodes.length === base.nodes.length - 1
+      && g.nodes.every((n) => n.id < DELTA_INPUT_ID_START) // no delta added in the same seed
+      && g.nodes.filter((n) => n.type === 'hidden').length === 2; // no add-node either
+  });
+  const { g } = mutated(base, seed);
+  const baseIds = new Set(base.nodes.map((n) => n.id));
+  const survivorIds = new Set(g.nodes.map((n) => n.id));
+  const victims = [...baseIds].filter((id) => !survivorIds.has(id));
+  const victim = victims[0];
+
+  it('removes exactly one input or output node (never a hidden node)', () => {
+    expect(victims.length).toBe(1);
+    const type = base.nodes.find((n) => n.id === victim)!.type;
+    expect(type === 'input' || type === 'output').toBe(true);
+  });
+
+  it('removes ALL incident edges: no dangling endpoint may survive the removal', () => {
+    expect(g.connections.some((c) => c.from === victim || c.to === victim)).toBe(false);
+    assertStructurallyValid(g);
+  });
+});
+
+describe('stage2 mutation: addConnection never targets an input node (round 11)', () => {
+  const base = makeGenome('fish', {
+    inputs: 16,
+    outputs: 5,
+    hidden: [1000],
+    conns: [
+      { from: 1, to: 17, weight: 0.5 },
+      { from: 1000, to: 18, weight: -0.5 },
+    ],
+  });
+
+  it('over 300 seeds, every edge added by addConnection lands on a non-input node', () => {
+    let addedSeen = 0;
+    for (let seed = 0; seed < 300; seed++) {
+      const { g } = mutated(base, seed);
+      const known = new Set(base.connections.map((c) => `${c.from}>${c.to}`));
+      for (const c of g.connections) {
+        if (known.has(`${c.from}>${c.to}`)) continue;
+        const target = g.nodes.find((n) => n.id === c.to)!;
+        expect(target.type, `seed ${seed} edge ${c.from}->${c.to}`).not.toBe('input');
+        addedSeen++;
+      }
+    }
+    // the probe is not vacuous: across 300 seeds real additions do happen
+    expect(addedSeen).toBeGreaterThan(0);
   });
 });
 
@@ -227,13 +364,34 @@ describe('stage2 mutation: repeated mutation keeps genomes structurally valid', 
     }
   });
 
-  it('mutation is non-destructive to node identity: all original node ids survive', () => {
+  it('mutation removes nothing but input/output nodes, and only with all incident edges gone', () => {
+    // Round 11: removeInputOrOutput can legitimately drop an input/output
+    // node (plus its incident edges), so "every original id survives" no
+    // longer holds unconditionally. The contract instead: every original id
+    // either survives with its type intact, or was removed as an input/output
+    // node — leaving no dangling edge behind and a structurally valid genome.
     const base = oneConnGenome();
     for (let seed = 0; seed < 20; seed++) {
       const { g } = mutated(base, seed);
-      for (const n of base.nodes) {
-        expect(g.nodes.some((x) => x.id === n.id && x.type === n.type), `seed ${seed} node ${n.id}`).toBe(true);
+      const baseNodes = new Map(base.nodes.map((n) => [n.id, n]));
+      for (const n of g.nodes) {
+        const orig = baseNodes.get(n.id);
+        if (!orig) continue; // add-node/add-delta-input may add fresh ids
+        expect(n.type, `seed ${seed} node ${n.id} type changed`).toBe(orig.type);
       }
+      const survivorIds = new Set(g.nodes.map((n) => n.id));
+      for (const n of base.nodes) {
+        if (survivorIds.has(n.id)) continue;
+        expect(n.type === 'input' || n.type === 'output',
+          `seed ${seed} removed node ${n.id} must be input/output (was ${n.type})`).toBe(true);
+        for (const c of base.connections) {
+          if (c.from === n.id || c.to === n.id) {
+            expect(g.connections.some((x) => x.from === c.from && x.to === c.to),
+              `seed ${seed} edge ${c.from}->${c.to} incident to removed node ${n.id} must be gone`).toBe(false);
+          }
+        }
+      }
+      assertStructurallyValid(g, `seed ${seed}`);
     }
   });
 });

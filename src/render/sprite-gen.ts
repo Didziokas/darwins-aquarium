@@ -199,7 +199,7 @@ function geneSeed(g: Genome): number {
     q(a.hue), q(a.bodyDepth), q(a.taper), q(a.tailKind), q(a.tailLen),
     q(a.dorsal), q(a.finSize), q(a.patternKind), q(a.patternHue), q(a.eyeSize),
     q(a.plantLeaf), q(a.bushiness), q(a.coralShape), q(a.surface),
-    q(t.size), q(t.efficiency), q(t.toxicity), q(t.resistance),
+    q(t.size), q(t.efficiency ?? 0.5), q(t.toxicity), q(t.resistance),
     q(t.vision), q(t.repro), q(t.lifespan),
   );
 }
