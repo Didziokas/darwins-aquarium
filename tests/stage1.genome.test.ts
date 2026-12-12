@@ -16,14 +16,14 @@ const ZERO_APPEARANCE: AppearanceGenes = {
 };
 
 describe('stage1 genome: IO contract', () => {
-  it('fish declares exactly 17 inputs / 5 outputs with the contract names', () => {
-    expect(IO.fish.inputs).toBe(17);
+  it('fish declares exactly 18 inputs / 5 outputs with the contract names', () => {
+    expect(IO.fish.inputs).toBe(18);
     expect(IO.fish.outputs).toBe(5);
     expect(IO.fish.inputNames).toEqual([
       'visFood', 'visPredator', 'visCover', 'visCoral', 'visMate',
       'bearFood', 'bearPredator', 'bearCover', 'bearCoral', 'bearMate',
       'energyFrac', 'ageFrac', 'ambientDensity', 'localToxicity', 'neighborDensity', 'hiding',
-      'visSimilar',
+      'visSimilar', 'edgeProximity',
     ]);
     expect(IO.fish.outputNames).toEqual(['thrust', 'turn', 'bite', 'reproduce', 'seekHide']);
   });
@@ -44,14 +44,14 @@ describe('stage1 genome: IO contract', () => {
 });
 
 describe('stage1 genome: randomGenome', () => {
-  it('fish: node ids are inputs 1..17 and outputs 18..22, no hidden nodes', () => {
+  it('fish: node ids are inputs 1..18 and outputs 19..23, no hidden nodes', () => {
     const g = randomGenome('fish', makeRng(3), makeInnovationTracker());
     expect(g.type).toBe('fish');
     expect(g.speciesId).toBe(0);
     const inputs = g.nodes.filter((n) => n.type === 'input');
     const outputs = g.nodes.filter((n) => n.type === 'output');
-    expect(inputs.map((n) => n.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
-    expect(outputs.map((n) => n.id)).toEqual([18, 19, 20, 21, 22]);
+    expect(inputs.map((n) => n.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+    expect(outputs.map((n) => n.id)).toEqual([19, 20, 21, 22, 23]);
     expect(g.nodes.some((n) => n.type === 'hidden')).toBe(false);
   });
 
@@ -61,17 +61,17 @@ describe('stage1 genome: randomGenome', () => {
       const keys = new Set<string>();
       for (const c of g.connections) {
         expect(c.from).toBeGreaterThanOrEqual(1);
-        expect(c.from).toBeLessThanOrEqual(17);
-        expect(c.to).toBeGreaterThanOrEqual(18);
-        expect(c.to).toBeLessThanOrEqual(22);
+        expect(c.from).toBeLessThanOrEqual(18);
+        expect(c.to).toBeGreaterThanOrEqual(19);
+        expect(c.to).toBeLessThanOrEqual(23);
         expect(c.enabled).toBe(true);
         expect(Math.abs(c.weight)).toBeLessThanOrEqual(4);
         keys.add(c.from + '->' + c.to);
       }
       expect(keys.size).toBe(g.connections.length);
-      // sparse initial topology: some but not all of the 85 possible input->output edges
+      // sparse initial topology: some but not all of the 90 possible input->output edges
       expect(g.connections.length).toBeGreaterThan(0);
-      expect(g.connections.length).toBeLessThan(85);
+      expect(g.connections.length).toBeLessThan(90);
     }
   });
 
@@ -114,12 +114,12 @@ describe('stage1 genome: randomGenome', () => {
 describe('stage1 genome: innovationFor', () => {
   it('reuses the id for the same (from,to) and mints new ids for new pairs', () => {
     const t = makeInnovationTracker();
-    const a = innovationFor(t, 1, 17);
-    const b = innovationFor(t, 1, 17);
+    const a = innovationFor(t, 1, 18);
+    const b = innovationFor(t, 1, 18);
     expect(b).toBe(a);
-    const c = innovationFor(t, 1, 18);
+    const c = innovationFor(t, 1, 19);
     expect(c).not.toBe(a);
-    const d = innovationFor(t, 2, 17);
+    const d = innovationFor(t, 2, 18);
     expect(d).not.toBe(a);
     expect(d).not.toBe(c);
   });
@@ -128,11 +128,11 @@ describe('stage1 genome: innovationFor', () => {
     const t = makeInnovationTracker();
     const ids: number[] = [];
     for (let from = 1; from <= 5; from++) {
-      for (let to = 18; to <= 22; to++) ids.push(innovationFor(t, from, to));
+      for (let to = 19; to <= 23; to++) ids.push(innovationFor(t, from, to));
     }
     expect(new Set(ids).size).toBe(25);
-    expect(innovationFor(t, 1, 18)).toBe(ids[0]);
-    expect(innovationFor(t, 5, 22)).toBe(ids[24]);
+    expect(innovationFor(t, 1, 19)).toBe(ids[0]);
+    expect(innovationFor(t, 5, 23)).toBe(ids[24]);
     expect(t.next).toBe(25);
   });
 });
@@ -143,9 +143,9 @@ describe('stage1 genome: cloneGenome', () => {
       type: 'fish' as CreatureKind,
       nodes: [
         { id: 1, type: 'input', bias: 0.1 },
-        { id: 17, type: 'output', bias: 0.2 },
+        { id: 18, type: 'output', bias: 0.2 },
       ],
-      connections: [{ innovation: 0, from: 1, to: 17, weight: 1.5, enabled: true }],
+      connections: [{ innovation: 0, from: 1, to: 18, weight: 1.5, enabled: true }],
       traits: { ...ZERO_TRAITS, size: 0.5 },
       appearance: { ...ZERO_APPEARANCE, hue: 0.5 },
       speciesId: 0,

@@ -1,10 +1,11 @@
 /**
- * Round-3 perception: the 17th fish input `visSimilar` (index 16) carries the
- * closeness-weighted average visual similarity to the up-to-5 nearest fish in
- * vision range: d = 0.35*circDist(hue) + 0.10*|bodyDepth| + 0.05*|taper|
- * + 0.15*|tailKind| + 0.05*|tailLen| + 0.20*|patternKind|
+ * Round-3 perception: the `visSimilar` fish input (index 16, node id 17)
+ * carries the closeness-weighted average visual similarity to the up-to-5
+ * nearest fish in vision range: d = 0.35*circDist(hue) + 0.10*|bodyDepth|
+ * + 0.05*|taper| + 0.15*|tailKind| + 0.05*|tailLen| + 0.20*|patternKind|
  * + 0.10*circDist(patternHue), similarity = 1 - d; 0 when no fish is nearby.
- * It is bounded to 0..1 like every other input.
+ * It is bounded to 0..1 like every other input. (Round 5 appended
+ * `edgeProximity` as the 18th input — visSimilar keeps index 16.)
  */
 import { describe, expect, it } from 'vitest';
 import { World } from '../src/sim/world';
@@ -25,8 +26,8 @@ function fishGenome(
   appearance: Partial<AppearanceGenes>,
 ): Genome {
   const nodes = [];
-  for (let i = 1; i <= 17; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 18; i <= 22; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  for (let i = 1; i <= 18; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 19; i <= 23; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return {
     type: 'fish',
     nodes,
@@ -41,7 +42,7 @@ const QUIET = {
   wormInterval: 1_000_000_000,
   dragonflyInterval: 1_000_000_000,
   maxPlants: 0, maxCorals: 0,
-  // maxFish is set per test to the exact intended population: MIN_FISH 60
+  // maxFish is set per test to the exact intended population: MIN_FISH 30
   // would otherwise floor-fill every small world with immigrant fish
 };
 

@@ -151,21 +151,22 @@ describe('stage1 energy: exponential basalMultiplier', () => {
   });
 
   it('matches the exponential contract for hand-computed gene values', () => {
-    // 1 + toxBasalScale*(exp(toxBasalK*tox) - 1) + resBasalScale*(exp(toxBasalK*res) - 1)
-    // DEFAULT: toxBasalK 2.5, toxBasalScale 0.35, resBasalScale 0.25
-    const e25 = Math.exp(2.5); // 12.182493960703473
+    // 1 + toxBasalScale*(exp(toxBasalK*tox) - 1) + resBasalScale*(exp(resBasalK*res) - 1)
+    // DEFAULT: toxBasalK 3.0, toxBasalScale 1.0, resBasalK 2.5, resBasalScale 0.25
     expect(basalMultiplier(1, 0, DEFAULT_CONFIG))
-      .toBeCloseTo(1 + 0.35 * (e25 - 1), 13);
+      .toBeCloseTo(1 + 1.0 * (Math.exp(3.0) - 1), 13);
     expect(basalMultiplier(0, 1, DEFAULT_CONFIG))
-      .toBeCloseTo(1 + 0.25 * (e25 - 1), 13);
+      .toBeCloseTo(1 + 0.25 * (Math.exp(2.5) - 1), 13);
     expect(basalMultiplier(0.5, 0.5, DEFAULT_CONFIG))
-      .toBeCloseTo(1 + 0.35 * (Math.exp(1.25) - 1) + 0.25 * (Math.exp(1.25) - 1), 13);
-    // a custom config exercises the scales independently
-    const cfg: WorldConfig = { ...DEFAULT_CONFIG, toxBasalK: 1, toxBasalScale: 2, resBasalScale: 0.5 };
+      .toBeCloseTo(1 + 1.0 * (Math.exp(1.5) - 1) + 0.25 * (Math.exp(1.25) - 1), 13);
+    // a custom config exercises the scales (and the separate exponents) independently
+    const cfg: WorldConfig = {
+      ...DEFAULT_CONFIG, toxBasalK: 1, toxBasalScale: 2, resBasalK: 0.5, resBasalScale: 0.5,
+    };
     expect(basalMultiplier(1, 0, cfg)).toBeCloseTo(1 + 2 * (Math.E - 1), 13);
-    expect(basalMultiplier(0, 1, cfg)).toBeCloseTo(1 + 0.5 * (Math.E - 1), 13);
+    expect(basalMultiplier(0, 1, cfg)).toBeCloseTo(1 + 0.5 * (Math.exp(0.5) - 1), 13);
     expect(basalMultiplier(0.25, 0.75, cfg))
-      .toBeCloseTo(1 + 2 * (Math.exp(0.25) - 1) + 0.5 * (Math.exp(0.75) - 1), 13);
+      .toBeCloseTo(1 + 2 * (Math.exp(0.25) - 1) + 0.5 * (Math.exp(0.375) - 1), 13);
   });
 
   it('is strictly increasing (convex) in toxicity and in resistance', () => {

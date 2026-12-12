@@ -21,10 +21,10 @@ import {
   saveWorld, serializeWorld, startAutosave,
 } from './ui/persistence';
 
-const MAX_STEPS_PER_FRAME = 8;
-const INITIAL_FISH = 60;
-const INITIAL_PLANTS = 24;
-const INITIAL_CORALS = 12;
+const MAX_STEPS_PER_FRAME = 16;
+const INITIAL_FISH = 30;
+const INITIAL_PLANTS = 12;
+const INITIAL_CORALS = 6;
 
 const canvas = document.querySelector<HTMLCanvasElement>('#tank');
 if (!canvas) throw new Error('missing #tank canvas');
@@ -226,7 +226,7 @@ requestAnimationFrame((n) => {
 // changes no normal behavior.
 (window as unknown as { __darwins: unknown }).__darwins = {
   get world(): World { return world; },
-  setSpeed(mult: 0 | 1 | 2 | 4 | 8): void {
+  setSpeed(mult: 0 | 1 | 2 | 4 | 8 | 16): void {
     speed = mult;
     panels.setSpeed(mult);
   },

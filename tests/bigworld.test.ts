@@ -1,15 +1,15 @@
 /**
- * Big-world round coverage (1280x720, doubled caps, two valley vents, 10x
- * lifespans, per-tick fish floor MIN_FISH 60, edge-entry immigrant fish,
- * cursor worm/dragonfly entry, richer food energies, lower fish repro
+ * Big-world round coverage (1280x720, caps 200/80/60/120/60, two valley
+ * vents, 10x lifespans, per-tick fish floor MIN_FISH 30, edge-entry immigrant
+ * fish, cursor worm/dragonfly entry, richer food energies, lower fish repro
  * thresholds, trapezoid tails, roster type labels):
  *
- * - World/caps: WORLD_W 1280 / WORLD_H 720, caps 400/160/120/240/120, and an
- *   empty default world holds exactly MIN_FISH 60 fish after ONE step.
+ * - World/caps: WORLD_W 1280 / WORLD_H 720, caps 200/80/60/120/60, and an
+ *   empty default world holds exactly MIN_FISH 30 fish after ONE step.
  * - Two default vents: exactly two per world, deterministic per seed, at
  *   least a quarter of the world apart, seated on the terrain at a local
  *   groundY maximum (a valley floor) across many seeds.
- * - Immigrant floor fish: force-kill to 5 -> the next step refills to >= 60;
+ * - Immigrant floor fish: force-kill to 5 -> the next step refills to >= 30;
  *   every newcomer enters within ~8 px of a world edge with nonzero velocity
  *   pointing INTO the world; maxFish 0 stays fishless.
  * - Cursor entry: a manual worm dropped mid-water sinks at WORM_SINK_SPEED to
@@ -61,8 +61,8 @@ function fishGenome(
   appearance: Partial<AppearanceGenes> = {},
 ): Genome {
   const nodes = [];
-  for (let i = 1; i <= 17; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 18; i <= 22; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
+  for (let i = 1; i <= 18; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 19; i <= 23; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
   return {
     type: 'fish',
     nodes,
@@ -105,22 +105,22 @@ function coralGenome(traits: Partial<TraitGenes>): Genome {
 const QUIET = { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 };
 
 describe('bigworld: dimensions, caps and the per-tick fish floor', () => {
-  it('the world is 1280x720 and the caps are 400/160/120/240/120', () => {
+  it('the world is 1280x720 and the caps are 200/80/60/120/60', () => {
     expect(WORLD_W).toBe(1280);
     expect(WORLD_H).toBe(720);
-    expect(DEFAULT_CONFIG.maxFish).toBe(400);
-    expect(DEFAULT_CONFIG.maxPlants).toBe(160);
-    expect(DEFAULT_CONFIG.maxCorals).toBe(120);
-    expect(DEFAULT_CONFIG.maxFoods).toBe(240);
-    expect(DEFAULT_CONFIG.maxCorpses).toBe(120);
+    expect(DEFAULT_CONFIG.maxFish).toBe(200);
+    expect(DEFAULT_CONFIG.maxPlants).toBe(80);
+    expect(DEFAULT_CONFIG.maxCorals).toBe(60);
+    expect(DEFAULT_CONFIG.maxFoods).toBe(120);
+    expect(DEFAULT_CONFIG.maxCorpses).toBe(60);
   });
 
-  it('an empty default world holds exactly MIN_FISH 60 fish after one step', { timeout: 60_000 }, () => {
+  it('an empty default world holds exactly MIN_FISH 30 fish after one step', { timeout: 60_000 }, () => {
     const w = new World(101);
     expect(w.fish).toHaveLength(0);
     w.step();
-    expect(w.fish.length, 'floor refills to MIN_FISH in a single step').toBe(60);
-    expect(w.stats().births, 'every floor fish is a birth').toBeGreaterThanOrEqual(60);
+    expect(w.fish.length, 'floor refills to MIN_FISH in a single step').toBe(30);
+    expect(w.stats().births, 'every floor fish is a birth').toBeGreaterThanOrEqual(30);
     for (const f of w.fish) {
       expect(Number.isFinite(f.x) && Number.isFinite(f.y) && Number.isFinite(f.energy), `fish ${f.id}`).toBe(true);
     }
@@ -155,24 +155,24 @@ describe('bigworld: two default valley vents', () => {
 });
 
 describe('bigworld: immigrant floor fish', () => {
-  it('a world force-reduced to 5 fish refills to >= 60 on the next step; newcomers enter at edges heading inward', { timeout: 60_000 }, () => {
+  it('a world force-reduced to 5 fish refills to >= 30 on the next step; newcomers enter at edges heading inward', { timeout: 60_000 }, () => {
     const w = new World(202);
     const school: Fish[] = [];
     for (let i = 0; i < 70; i++) {
-      // random genome with the reproduce output (21) pinned low: no school fish
+      // random genome with the reproduce output (22) pinned low: no school fish
       // may breed during the kill step — a mid-water newborn would otherwise
       // masquerade as a "newcomer" that never entered at an edge
       const g = randomGenome('fish', w.rng, w.innovation);
       for (const n of g.nodes) {
-        if (n.type === 'output' && n.id === 21) n.bias = -10;
+        if (n.type === 'output' && n.id === 22) n.bias = -10;
       }
       school.push(w.spawnFish(w.rng.float(30, WORLD_W - 30), w.rng.float(30, WORLD_H - 30), g));
     }
     for (const f of school.slice(0, 65)) f.energy = 0;
     w.step();
-    expect(w.fish.length, 'refilled past the floor within one step').toBeGreaterThanOrEqual(60);
+    expect(w.fish.length, 'refilled past the floor within one step').toBeGreaterThanOrEqual(30);
     const newcomers = w.fish.filter((f) => !school.includes(f));
-    expect(newcomers.length, 'the refill is immigrant fish').toBeGreaterThanOrEqual(55);
+    expect(newcomers.length, 'the refill is immigrant fish').toBeGreaterThanOrEqual(25);
     for (const f of newcomers) {
       // within ~8 px of an edge: left (x - size/2), right, top (y) or seabed
       const dLeft = f.x - f.size / 2;
@@ -270,7 +270,7 @@ describe('bigworld: food energies and the doubled bite transfer', () => {
       const w = new World(208, { ...QUIET, maxFish: 2 }); // dummy + biter [+ plant]
       w.spawnFish(20, 20, fishGenome({})); // parity dummy: the biter (id 4) thinks on step 1
       const biter = w.spawnFish(320, w.groundY(320) - 5, fishGenome(
-        { diet: 0.1 }, [[1, 20, 5]], { 20: 5 }, // output 20 = bite, pinned high
+        { diet: 0.1 }, [[1, 21, 5]], { 21: 5 }, // output 21 = bite, pinned high
       ));
       biter.energy = 0.5 * biter.maxEnergy;
       if (withPlant) w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0 }));
@@ -295,7 +295,7 @@ describe('bigworld: food energies and the doubled bite transfer', () => {
       const w = new World(209, { ...QUIET, maxFish });
       w.spawnFish(20, 20, fishGenome({})); // parity dummy: the parent (id 4) thinks on step 1
       const parent = w.spawnFish(320, 180, fishGenome(
-        { size: 1, repro }, [[11, 21, 10]], // input 11 = energyFrac -> output 21 = reproduce
+        { size: 1, repro }, [[11, 22, 10]], // input 11 = energyFrac -> output 22 = reproduce
       ));
       parent.energy = 0.5 * parent.maxEnergy;
       return { world: w, parent };
@@ -451,7 +451,7 @@ describe('bigworld: water settling pools nutrients above the seabed', () => {
 describe('bigworld: roster type labels', () => {
   it('every SpeciesRosterEntry carries the CreatureKind of its representative genome', () => {
     const w = new World(210, { ...QUIET, maxFish: 1 });
-    const f = w.spawnFish(320, 180, fishGenome({}, [[1, 18, 2.5]]));
+    const f = w.spawnFish(320, 180, fishGenome({}, [[1, 19, 2.5]]));
     const p = w.spawnPlant(100, WORLD_H, plantGenome({}));
     const c = w.spawnCoral(200, WORLD_H, coralGenome({}));
     const roster = w.speciesRoster();

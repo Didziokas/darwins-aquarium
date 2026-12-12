@@ -26,8 +26,8 @@ export interface PanelHandle {
   setNutrients(on: boolean): void;
 }
 
-const SPEEDS = [0, 1, 2, 4, 8] as const;
-const SPEED_LABELS = ['pause', '1x', '2x', '4x', '8x'] as const;
+const SPEEDS = [0, 1, 2, 4, 8, 16] as const;
+const SPEED_LABELS = ['pause', '1x', '2x', '4x', '8x', '16x'] as const;
 
 /** Live-editable population limits: world.config fields and their panel ids. */
 const LIMIT_FIELDS = [
@@ -74,6 +74,7 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
       '<label for="' + f.id + '">' + f.label + '</label>'
       + '<input id="' + f.id + '" type="number" step="1" min="0" max="' + LIMIT_MAX + '" />').join('')
     + '</div>'
+    + '<button id="apply-limits-btn" type="button">apply new limits</button>'
     + '<button id="hide-ui-btn" type="button">hide UI (H)</button>';
   root.appendChild(limitsPanel);
 
@@ -122,31 +123,50 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
     cb.reseed(Number.isFinite(seed) ? seed : 0);
   });
 
-  // ---- live population limits (write straight into world.config) ----
+  // ---- live population limits (drafts, committed by "apply new limits") ----
   const limitInputs = new Map<LimitKey, HTMLInputElement>();
+  const limitDirty = new Map<LimitKey, boolean>();
   for (const field of LIMIT_FIELDS) {
     const input = $(field.id) as HTMLInputElement;
     limitInputs.set(field.key, input);
-    const apply = (): void => {
-      const world = getWorld();
-      const parsed = Number.parseInt(input.value, 10);
-      if (!Number.isFinite(parsed)) return;
-      let value = Math.min(LIMIT_MAX, Math.max(0, parsed));
-      if (field.key === 'minFish') value = Math.min(value, world.config.maxFish);
-      world.config[field.key] = value;
-      const minInput = limitInputs.get('minFish');
-      if (minInput) minInput.max = String(world.config.maxFish);
-      if (field.key === 'maxFish' && world.config.minFish > value) {
-        // A lowered fish cap drags the floor down with it.
-        world.config.minFish = value;
-        if (minInput) minInput.value = String(value);
-      }
-      // Keep the field readable while typing; normalise it once focus leaves.
-      if (document.activeElement !== input) input.value = String(value);
-    };
-    input.addEventListener('input', apply);
-    input.addEventListener('change', apply);
+    limitDirty.set(field.key, false);
+    input.addEventListener('input', () => limitDirty.set(field.key, true));
+    input.addEventListener('change', () => limitDirty.set(field.key, true));
   }
+
+  function clampLimit(n: number): number {
+    return Math.min(LIMIT_MAX, Math.max(0, Math.floor(n)));
+  }
+
+  /** Clear drafts and show the committed config values. */
+  function syncLimitInputs(): void {
+    const world = getWorld();
+    for (const field of LIMIT_FIELDS) {
+      const input = limitInputs.get(field.key);
+      if (!input) continue;
+      input.value = String(world.config[field.key]);
+      limitDirty.set(field.key, false);
+      if (field.key === 'minFish') input.max = String(world.config.maxFish);
+    }
+  }
+
+  $('apply-limits-btn').addEventListener('click', () => {
+    const world = getWorld();
+    const drafts = new Map<LimitKey, number>();
+    for (const field of LIMIT_FIELDS) {
+      const input = limitInputs.get(field.key)!;
+      const parsed = Number.parseInt(input.value, 10);
+      // A blank/garbled draft keeps the committed value instead of writing NaN.
+      drafts.set(field.key, clampLimit(Number.isFinite(parsed) ? parsed : world.config[field.key]));
+    }
+    // Resolve the fish floor against the new cap: lowering maxFish pulls
+    // minFish down with it; minFish can never exceed maxFish.
+    drafts.set('minFish', Math.min(drafts.get('minFish')!, drafts.get('maxFish')!));
+    for (const field of LIMIT_FIELDS) {
+      world.config[field.key] = drafts.get(field.key)!;
+    }
+    syncLimitInputs();
+  });
 
   // ---- hide-UI overlay toggle ----
   const restoreBtn = document.createElement('button');
@@ -264,7 +284,8 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
       for (const field of LIMIT_FIELDS) {
         const input = limitInputs.get(field.key);
         if (!input) continue;
-        if (document.activeElement !== input) input.value = String(world.config[field.key]);
+        // Unsaved drafts belong to the user until "apply new limits" is hit.
+        if (!limitDirty.get(field.key)) input.value = String(world.config[field.key]);
         if (field.key === 'minFish') input.max = String(world.config.maxFish);
       }
     },

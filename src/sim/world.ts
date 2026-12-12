@@ -50,8 +50,8 @@ const CORPSE_SINK_SPEED = 40;     // px/s downward until the corpse lands on the
 const ORGANIC_DECAY_RATE = 0.05;  // fraction of food energy leaked to the water grid per second
 const WOUND_HEAL_RATE = 0.2;      // wounds healed per second
 const PREDATOR_CREDIT_TICKS = 300; // kill credited only while the biter lives this long after biting
-const WORM_CAP = 8;               // background worm cap (they spawn rarely now)
-const DRAGONFLY_CAP = 20;         // background dragonfly cap
+const WORM_CAP = 4;               // background worm cap (they spawn rarely now)
+const DRAGONFLY_CAP = 10;         // background dragonfly cap
 const DRAGONFLY_BAND_TOP = 6;     // dragonflies live in the top visual water band
 const WORM_SINK_SPEED = 30;       // manual cursor worms sink to the seabed at this speed
 const DRAGONFLY_CLIMB_SPEED = 20; // manual cursor dragonflies climb into the top band
@@ -61,8 +61,8 @@ const SPORE_SPREAD = 24;
 const LARVA_SPREAD = 100; // wide dispersal: larvae do not pile onto the parent's water cells
 // Anti-extinction maintenance: minimum populations and their check interval.
 const MAINTENANCE_INTERVAL = 600;
-const MIN_PLANTS = 12;
-const MIN_CORALS = 6;
+const MIN_PLANTS = 6;
+const MIN_CORALS = 3;
 // Default vents: two deterministic valley sites at least this far apart.
 const VENT_SAMPLE_STEP = 4;
 const VENT_SAMPLE_MARGIN = 40;
@@ -70,10 +70,10 @@ const VENT_MIN_SEPARATION = Math.round(WORLD_W * 0.25);
 // Spatial grid resolution for fish-neighbor queries; plants/corals/foods/vents
 // are few enough to scan directly.
 const SPATIAL_CELL = 48;
-// Think staggering: fish brains every 2nd tick, plants/corals every 6th,
+// Think staggering: fish brains every 2nd tick, plants/corals every 20th,
 // both staggered by entity id so every tick processes a fixed subset.
 const FISH_THINK_EVERY = 2;
-const PLANT_THINK_EVERY = 6;
+const PLANT_THINK_EVERY = 20;
 const WORLD_DIAGONAL = Math.hypot(WORLD_W, WORLD_H);
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -275,9 +275,9 @@ export class World {
 
   // ---- spawning ----
 
-  spawnFish(x: number, y: number, genome?: Genome): Fish {
+  spawnFish(x: number, y: number, genome?: Genome, parentId = -1): Fish {
     const g = genome ?? bootstrapGenome('fish', this.rng, this.innovation);
-    const f = makeFish(this.nextId++, x, y, g, this.rng);
+    const f = makeFish(this.nextId++, x, y, g, this.rng, parentId);
     this.species.assign(g);
     this.fish.push(f);
     this.births++;
@@ -525,16 +525,18 @@ export class World {
       // plant basal metabolism feeds the water grid at the plant position (10% lost)
       if (cost > 0) ambientAdd(this.ambient, p.x, p.y, cost * 0.9);
       // photosynthesis: scaled by foliage area proxy (bushiness), the
-      // photosynthesis surface gene, grown fraction, root light level and the
-      // swim-efficiency gene as metabolic efficiency, plus the shade factor
-      // from neighboring plants (density penalty); clamped at maxEnergy
+      // photosynthesis surface gene, ABSOLUTE crown height (height/90, clamped
+      // at 2.2 — taller crowns sit in brighter water and earn more, instead of
+      // the grown fraction), the crown light level, the swim-efficiency gene
+      // as metabolic efficiency, plus the shade factor from neighboring plants
+      // (density penalty); clamped at maxEnergy
       p.energy = Math.min(
         p.maxEnergy,
         p.energy + this.config.photo
           * (0.5 + p.genome.appearance.bushiness)
           * (0.5 + p.genome.appearance.surface)
-          * (p.height / p.maxHeight)
-          * lightAt(p.y, this.config)
+          * Math.min(2.2, p.height / 90)
+          * lightAt(p.y - p.height, this.config)
           * (0.5 + p.genome.traits.efficiency)
           * shadeFactorOf(this.plants, p, this.config)
           * dt,
@@ -580,10 +582,7 @@ export class World {
         target.wounds += damage;
         target.lastBiterId = f.id;
         target.lastBiteTick = this.tick;
-        // a toxic victim poisons its attacker (scaled by the damage dealt)
-        if (target.toxicity > 0) {
-          f.energy -= target.toxicity * (1 - f.resistance) * damage;
-        }
+        // fish carry no toxin, so biting a fish never poisons the attacker
       } else {
         if (target.energy <= 0) continue;
         // successful bite: transfer 2x the attempt cost (scaled by bite force),
@@ -595,7 +594,7 @@ export class World {
         );
         target.energy -= transfer;
         f.energy = Math.min(f.maxEnergy, f.energy + transfer);
-        if (target.kind !== 'food' && target.toxicity > 0) {
+        if ((target.kind === 'plant' || target.kind === 'coral') && target.toxicity > 0) {
           f.energy -= target.toxicity * (1 - f.resistance) * transfer;
         }
       }
@@ -635,7 +634,7 @@ export class World {
       const provision = 0.4 * this.config.storagePerMass * childMass;
       const cost = provision + this.config.cRepro * f.mass;
       if (f.energy <= cost) continue;
-      const child = this.spawnFish(f.x, f.y, g);
+      const child = this.spawnFish(f.x, f.y, g, f.id);
       child.energy = provision;
       f.energy -= cost;
       f.cooldown = REPRO_COOLDOWN;
@@ -648,7 +647,7 @@ export class World {
       // spore provision = plantSporeFraction * child.maxEnergy: spores born at
       // the old cRepro*mass (~0.6% of maxEnergy) starved under the canopy
       // before they could ever reproduce — stands then could only decline
-      const childMaxEnergy = 8 * (20 + g.appearance.bushiness * 70);
+      const childMaxEnergy = 8 * (40 + g.appearance.bushiness * 140);
       const provision = this.config.plantSporeFraction * childMaxEnergy;
       const cost = provision + this.config.cRepro * plantMass(p);
       if (p.energy <= cost) continue;
@@ -1108,6 +1107,8 @@ export class World {
     for (let i = 0; i < q.length; i++) {
       const e = fishById.get(q[i]);
       if (!e || e === f || !carnivore || e.hiding || e.size > PREY_SIZE_FRACTION * f.size) continue;
+      // a parent never bites its own child (kills the replicate-then-eat loop)
+      if (e.parentId === f.id) continue;
       const dx = e.x - f.x;
       const dy = e.y - f.y;
       const d2 = dx * dx + dy * dy;
@@ -1267,6 +1268,9 @@ export class World {
       simW += w;
     }
     inp[16] = simW > 0 ? simSum / simW : 0;
+    // edgeProximity: one signed neuron, -1 at the left wall, 0 at center,
+    // +1 at the right wall
+    inp[17] = clamp(f.x / (WORLD_W / 2) - 1, -1, 1);
 
     f.brain.think(inp, f.out);
     f.lastActivationTick = this.tick;

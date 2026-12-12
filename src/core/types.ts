@@ -6,6 +6,8 @@ export type CreatureKind = 'fish' | 'plant' | 'coral';
 
 export interface Fish {
   id: number; kind: 'fish';
+  /** Id of the fish this one was spawned from (-1 for immigrants/manual spawns). */
+  parentId: number;
   x: number; y: number; vx: number; vy: number; heading: number;
   size: number;            // body length in px (6..24)
   mass: number;            // = size * size * 0.02

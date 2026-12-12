@@ -151,6 +151,22 @@ describe('stage4: serializeWorld / deserializeWorld round trip', () => {
     expect([...b.corals.find((c) => c.id === a.corals[0].id)!.out])
       .toEqual([...Float32Array.from([-1, 0.75, 0.125])]);
   });
+
+  it('round-trips fish parentId: a child keeps its parent link, immigrants stay -1', () => {
+    const a = buildWorld();
+    // an explicit parent/child pair (spawnFish(x, y, genome?, parentId))
+    const parent = a.spawnFish(320, 180);
+    const child = a.spawnFish(322, 180, undefined, parent.id);
+    expect(child.parentId).toBe(parent.id);
+    const b = deserializeWorld(serializeWorld(a));
+    const loadedChild = b.fish.find((f) => f.id === child.id)!;
+    const loadedParent = b.fish.find((f) => f.id === parent.id)!;
+    expect(loadedChild.parentId).toBe(parent.id);
+    expect(loadedParent.parentId).toBe(-1);
+    // the parent-block invariant survives the round trip: the parent still
+    // cannot bite its own child after a save/load
+    expect(b.fish.filter((f) => f.parentId === parent.id).map((f) => f.id)).toContain(child.id);
+  });
 });
 
 describe('stage4: persistence failure modes', () => {
@@ -164,12 +180,11 @@ describe('stage4: persistence failure modes', () => {
     expect(() => deserializeWorld(doc)).toThrow(/unsupported save version/);
   });
 
-  it(`saves carry SAVE_VERSION ${SAVE_VERSION} and v1/v2 saves are rejected with a clear message`, () => {
+  it(`saves carry SAVE_VERSION ${SAVE_VERSION} and older saves are rejected with a clear message`, () => {
     const a = buildWorld();
     for (let i = 0; i < 5; i++) a.step();
     expect(JSON.parse(serializeWorld(a)).version).toBe(SAVE_VERSION);
-    expect(SAVE_VERSION).toBe(3);
-    for (const old of [1, 2]) {
+    for (let old = 1; old < SAVE_VERSION; old++) {
       const doc = JSON.stringify({ version: old, seed: 1, tick: 1, rngState: 1 });
       expect(() => deserializeWorld(doc), `version ${old}`)
         .toThrow(new RegExp('unsupported save version ' + old));

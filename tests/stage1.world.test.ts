@@ -15,11 +15,11 @@ const ZERO_APPEARANCE: AppearanceGenes = {
 
 type Conn = [from: number, to: number, weight: number];
 
-/** Fish genome: inputs 1..17, outputs 18..22 (thrust, turn, bite, reproduce, seekHide). */
+/** Fish genome: inputs 1..18, outputs 19..23 (thrust, turn, bite, reproduce, seekHide). */
 function fishGenome(traits: Partial<TraitGenes>, conns: Conn[] = []): Genome {
   const nodes = [];
-  for (let i = 1; i <= 17; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 18; i <= 22; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  for (let i = 1; i <= 18; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 19; i <= 23; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return {
     type: 'fish',
     nodes,
@@ -201,14 +201,14 @@ describe('stage1 world: stats', () => {
 
 describe('stage1 world: hiding (aggregate cover)', () => {
   // Plants root on the terrain: spawnPlant ignores the y argument and plants
-  // at groundY(x). Dense plant: bushiness 1 -> maxHeight 90, height starts
-  // 0.4*90 = 36, foliage center (320, groundY(320) - 36), foliageRadius 13.
-  // Cover at distance 0 = height/30 = 1.2. Threshold = 0.6 + fish.size/10,
-  // so the smallest fish (size 6 -> 1.2) is exactly covered by one dense plant.
-  it('a small fish inside one dense plant is hidden (cover 1.2 >= 0.6 + 6/10)', () => {
+  // at groundY(x). maxHeight = 40 + 140*bushiness, height starts 0.4*maxHeight.
+  // Dense plant: bushiness 1 -> height 72, foliage center (320, groundY(320) -
+  // 72), foliageRadius 4 + 72*0.25 = 22. Cover at the foliage center =
+  // height/30 = 2.4. Threshold = 0.6 + fish.size/10.
+  it('a small fish inside one dense plant is hidden (cover 2.4 >= 0.6 + 6/10)', () => {
     const w = new World(11, { maxFish: 1 }); // keep the fish floor out of the cover assertions
     w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 }));
-    const small = w.spawnFish(320, w.groundY(320) - 36, fishGenome({ size: 0 })); // size 6, threshold 1.2
+    const small = w.spawnFish(320, w.groundY(320) - 72, fishGenome({ size: 0 })); // size 6, threshold 1.2
     // hiding is computed in the staggered perception pass (id % 2 === tick
     // parity); the two default vents take ids 1 and 2, so this fish (id 3)
     // first gets its hiding value on the second step.
@@ -217,22 +217,26 @@ describe('stage1 world: hiding (aggregate cover)', () => {
     expect(small.hiding).toBe(true);
   });
 
-  it('a large fish is not hidden by that single plant (cover 1.2 < 2.04)', () => {
+  it('a large fish is not hidden by a single mid plant (cover ~1.47 < 2.04)', () => {
+    // Mid plant: bushiness 0.5 -> height 0.4*(40+70) = 44, foliageRadius 15,
+    // cover at the foliage center = 44/30 ≈ 1.47, below the size-14.4 fish's
+    // threshold 0.6 + 14.4/10 = 2.04.
     const w = new World(11, { maxFish: 1 });
-    w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 }));
-    const large = w.spawnFish(320, w.groundY(320) - 36, fishGenome({ size: 0.6 })); // size 14.4, threshold 2.04
+    w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0.5 }));
+    const large = w.spawnFish(320, w.groundY(320) - 44, fishGenome({ size: 0.6 })); // size 14.4, threshold 2.04
     w.step();
     w.step(); // second step: id-3 fish gets its staggered hiding computation
     expect(large.hiding).toBe(false);
   });
 
   it('a nearby large coral pushes the large fish over the threshold', () => {
+    // Same mid plant (cover 44/30 ≈ 1.47 at its center) plus a size-30 coral
+    // rooted at the same x: the fish sits 44 px above the coral, so the coral
+    // contributes (30/12) * (1 - 44/60) ≈ 0.67 and the total ≈ 2.13 >= 2.04.
     const w = new World(11, { maxFish: 1 });
-    w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 }));
-    // coral size 30 (6 + 1*24), ~6 px away: cover ~30/12 * (1 - 6/60) = 2.25;
-    // plant cover 1.2 -> total ~3.45 >= 0.6 + 14.4/10 = 2.04
-    w.spawnCoral(326, WORLD_H - 36, coralGenome({ size: 1 }));
-    const large = w.spawnFish(320, w.groundY(320) - 36, fishGenome({ size: 0.6 }));
+    w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0.5 }));
+    w.spawnCoral(320, WORLD_H - 36, coralGenome({ size: 1 }));
+    const large = w.spawnFish(320, w.groundY(320) - 44, fishGenome({ size: 0.6 }));
     w.step();
     w.step(); // second step: id-3 fish gets its staggered hiding computation
     expect(large.hiding).toBe(true);
@@ -259,8 +263,8 @@ describe('stage1 world: reproduction plumbing', () => {
     // floor must not fill the world with maintenance fish around the pair
     const w = new World(13, { maxFish: 3 });
     spawnParityDummy(w);
-    // input 11 = energyFrac, output 21 = reproduce
-    const parent = w.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0 }, [[11, 21, 10]]));
+    // input 11 = energyFrac, output 22 = reproduce
+    const parent = w.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0 }, [[11, 22, 10]]));
     parent.energy = 0.9 * parent.maxEnergy;
     const energyBefore = parent.energy;
     w.step();
@@ -296,14 +300,14 @@ describe('stage1 world: reproduction plumbing', () => {
     // world so the fish floor stays out of the way.
     const below = new World(13, { maxFish: 2 }); // dummy + parent
     spawnParityDummy(below);
-    const fLow = below.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0.5 }, [[11, 21, 10]]));
+    const fLow = below.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0.5 }, [[11, 22, 10]]));
     fLow.energy = 0.42 * fLow.maxEnergy; // below the mapped threshold (0.425)
     below.step();
     expect(below.fish.length).toBe(2); // no child yet
 
     const above = new World(13, { maxFish: 3 }); // dummy + parent + child
     spawnParityDummy(above);
-    const fHigh = above.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0.5 }, [[11, 21, 10]]));
+    const fHigh = above.spawnFish(320, 180, fishGenome({ size: 0.5, repro: 0.5 }, [[11, 22, 10]]));
     fHigh.energy = 0.8 * fHigh.maxEnergy; // above threshold and above the afford gate
     above.step();
     expect(above.fish.length).toBe(3); // child spawned
@@ -349,18 +353,19 @@ describe('stage1 world: ambient grid', () => {
       if (checkpoints.includes(t)) seen.push(ambientAt(w.ambient, 100, 100));
     }
     expect(seen.length).toBe(3);
-    // the per-tick fish floor keeps this world at MIN_FISH 60 from tick 1 on,
+    // the per-tick fish floor keeps this world at MIN_FISH 30 from tick 1 on,
     // so the pulse decays while fish/plant feeding and corpse dissolution churn
     // the sampled cell (no fishless phase, no monotonic decay). Re-measured
-    // exact float32 pins on seed 19 (big-world round: 1280x720, two vents, 60
-    // floor fish; food spawns disabled, pulse included in the run; re-measured
-    // after the rng Box-Muller fix and again after the vent/death-water
-    // alignment changed the feeding churn). The doubled world dilutes the
+    // exact float32 pins on seed 19 (big-world round: 1280x720, two vents,
+    // MIN_FISH floor fish; food spawns disabled, pulse included in the run;
+    // re-measured after the rng Box-Muller fix, after the vent/death-water
+    // alignment, and after the round-5 halving of MIN_FISH to 30). The doubled
+    // world dilutes the
     // pulse across 4x the cells, so the absolute values are far smaller than
     // the round-3 pins — they are pinned exactly, not loosely:
     expect(seen[0]).toBe(8.658309980091872e-7);
     expect(seen[1]).toBe(6.677857919412666e-12);
-    expect(seen[2]).toBe(7.864418664105952e-22);
+    expect(seen[2]).toBe(7.8638981421262509e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

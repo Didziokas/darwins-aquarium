@@ -41,15 +41,15 @@ export function offspringGenome(
 interface PriorEdge { from: number; to: number; weight: number }
 
 const FISH_PRIORS: PriorEdge[] = [
-  { from: 1, to: 18, weight: 2.5 },   // visFood -> thrust
-  { from: 6, to: 19, weight: 2.5 },   // bearFood -> turn
-  { from: 1, to: 20, weight: 3.0 },   // visFood -> bite
-  { from: 2, to: 18, weight: -1.5 },  // visPredator -> thrust
-  { from: 7, to: 19, weight: -1.0 },  // bearPredator -> turn
-  { from: 11, to: 21, weight: 1.5 },  // energyFrac -> reproduce
-  { from: 3, to: 22, weight: 1.0 },   // visCover -> seekHide
-  { from: 16, to: 18, weight: -0.8 }, // hiding -> thrust
-  { from: 13, to: 18, weight: 0.15 }, // ambientDensity -> thrust (tuned down: was 0.5, pure idle burn)
+  { from: 1, to: 19, weight: 2.5 },   // visFood -> thrust
+  { from: 6, to: 20, weight: 2.5 },   // bearFood -> turn
+  { from: 1, to: 21, weight: 3.0 },   // visFood -> bite
+  { from: 2, to: 19, weight: -1.5 },  // visPredator -> thrust
+  { from: 7, to: 20, weight: -1.0 },  // bearPredator -> turn
+  { from: 11, to: 22, weight: 1.5 },  // energyFrac -> reproduce
+  { from: 3, to: 23, weight: 1.0 },   // visCover -> seekHide
+  { from: 16, to: 19, weight: -0.8 }, // hiding -> thrust
+  { from: 13, to: 19, weight: 0.15 }, // ambientDensity -> thrust (tuned down: was 0.5, pure idle burn)
 ];
 const PLANT_PRIORS: PriorEdge[] = [
   { from: 1, to: 6, weight: 2.0 },   // lightCrown -> grow (strong: floor light is
@@ -89,7 +89,8 @@ export function bootstrapGenome(
   // uniform for diversity/selection); diet near neutral (see TraitGenes.diet)
   if (type === 'fish') {
     g.traits.diet = clamp(0.5 + rng.gauss(0, 0.1), 0, 1);
-    g.traits.toxicity = clamp(0.08 + rng.gauss(0, 0.05), 0, 1);
+    // fish carry no toxin (the trait is inert for fish; plants/corals keep it)
+    g.traits.toxicity = 0;
     g.traits.resistance = clamp(0.12 + rng.gauss(0, 0.05), 0, 1);
     g.traits.biteForce = clamp(0.3 + rng.gauss(0, 0.1), 0, 1);
   } else if (type === 'plant') {

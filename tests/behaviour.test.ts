@@ -18,8 +18,8 @@
  * - Dragonfly supply: a fishless world accumulates dragonflies toward the cap
  *   while worms stay rare.
  * - Minimum fish: the per-tick fish floor tops an empty world back up past
- *   MIN_FISH 60 in one step, and the config caps are the shipped
- *   400/160/120/240/120.
+ *   MIN_FISH 30 in one step, and the config caps are the shipped
+ *   200/80/60/120/60.
  */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG, WORLD_H, WORLD_W } from '../src/core/config';
@@ -47,8 +47,8 @@ function fishGenome(
   outputBias: Record<number, number> = {},
 ): Genome {
   const nodes = [];
-  for (let i = 1; i <= 17; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 18; i <= 22; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
+  for (let i = 1; i <= 18; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 19; i <= 23; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
   return {
     type: 'fish',
     nodes,
@@ -62,9 +62,9 @@ function fishGenome(
 /** No background food spawns (tests spawn their own foods explicitly). */
 const QUIET = { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 };
 
-const THRUST_ID = IO.fish.inputs + 1; // output node id 18
-const TURN_ID = IO.fish.inputs + 2;   // 19
-const BITE_ID = IO.fish.inputs + 3;   // 20
+const THRUST_ID = IO.fish.inputs + 1; // output node id 19
+const TURN_ID = IO.fish.inputs + 2;   // 20
+const BITE_ID = IO.fish.inputs + 3;   // 21
 
 describe('behaviour: bootstrap priors', () => {
   it('spawned fish carry the 0.6 thrust bias and the visFood/bearFood priors on the ~70% prior share', () => {
@@ -83,8 +83,8 @@ describe('behaviour: bootstrap priors', () => {
       const thrustNode = g.nodes.find((n) => n.id === THRUST_ID)!;
       if (thrustNode.bias === 0.6) {
         withBias++;
-        // priors on the bias-carrying share: visFood(1)->thrust(18) ~2.5,
-        // bearFood(6)->turn(19) ~2.5, visFood(1)->bite(20) ~3.0. The overlay
+        // priors on the bias-carrying share: visFood(1)->thrust(19) ~2.5,
+        // bearFood(6)->turn(20) ~2.5, visFood(1)->bite(21) ~3.0. The overlay
         // ADDS onto a pre-existing random edge when one exists, so weights are
         // a mixture around the prior mean; pin mean and spread, not each edge.
         const w = (from: number, to: number): number | undefined =>
@@ -349,7 +349,7 @@ describe('behaviour: food motion', () => {
 
 describe('behaviour: dragonfly supply and minimum fish', () => {
   it(
-    'a 3000-tick fishless world accumulates >= 5 dragonflies (cap 20) while worms stay <= cap 8',
+    'a 3000-tick fishless world accumulates >= 5 dragonflies (cap 10) while worms stay <= cap 4',
     { timeout: 120_000 },
     () => {
       // maxFish 0 disables the fish maintenance top-up; plants/corals still refresh
@@ -367,35 +367,35 @@ describe('behaviour: dragonfly supply and minimum fish', () => {
         if (flies > maxFlies) maxFlies = flies;
         if (worms > maxWorms) maxWorms = worms;
       }
-      expect(maxFlies, 'dragonfly supply builds toward the cap of 20').toBeGreaterThanOrEqual(5);
-      expect(maxWorms, 'worms stay rare (cap 8)').toBeLessThanOrEqual(8);
+      expect(maxFlies, 'dragonfly supply builds toward the cap of 10').toBeGreaterThanOrEqual(5);
+      expect(maxWorms, 'worms stay rare (cap 4)').toBeLessThanOrEqual(4);
     },
   );
 
   it(
-    'an empty world stepped past one maintenance interval holds >= 60 fish; caps are 400/160/120/240/120',
+    'an empty world stepped past one maintenance interval holds >= 30 fish; caps are 200/80/60/120/60',
     { timeout: 60_000 },
     () => {
       const w = new World(4444);
       expect(w.fish).toHaveLength(0);
       for (let t = 0; t < 660; t++) w.step(); // one MAINTENANCE_INTERVAL plus margin
-      expect(w.fish.length, 'MIN_FISH 60 top-up').toBeGreaterThanOrEqual(60);
-      expect(w.stats().births).toBeGreaterThanOrEqual(60);
+      expect(w.fish.length, 'MIN_FISH 30 top-up').toBeGreaterThanOrEqual(30);
+      expect(w.stats().births).toBeGreaterThanOrEqual(30);
       for (const f of w.fish) {
         expect(Number.isFinite(f.x) && Number.isFinite(f.y) && Number.isFinite(f.energy), `fish ${f.id}`).toBe(true);
       }
-      // shipped caps (big-world round: doubled from 200/80/60/120/60)
-      expect(DEFAULT_CONFIG.maxFish).toBe(400);
-      expect(DEFAULT_CONFIG.maxPlants).toBe(160);
-      expect(DEFAULT_CONFIG.maxCorals).toBe(120);
-      expect(DEFAULT_CONFIG.maxFoods).toBe(240);
-      expect(DEFAULT_CONFIG.maxCorpses).toBe(120);
+      // shipped caps (halved from the big-world round 400/160/120/240/120)
+      expect(DEFAULT_CONFIG.maxFish).toBe(200);
+      expect(DEFAULT_CONFIG.maxPlants).toBe(80);
+      expect(DEFAULT_CONFIG.maxCorals).toBe(60);
+      expect(DEFAULT_CONFIG.maxFoods).toBe(120);
+      expect(DEFAULT_CONFIG.maxCorpses).toBe(60);
     },
   );
 });
 
 describe('behaviour: fish floor', () => {
-  it('a world force-reduced to 5 fish recovers to >= 60 within one tick and stays there', { timeout: 60_000 }, () => {
+  it('a world force-reduced to 5 fish recovers to >= 30 within one tick and stays there', { timeout: 60_000 }, () => {
     const w = new World(5555);
     const school: ReturnType<World['spawnFish']>[] = [];
     for (let i = 0; i < 70; i++) {
@@ -405,12 +405,12 @@ describe('behaviour: fish floor', () => {
     // (every tick, last) refills within the SAME step
     for (const f of school.slice(0, 65)) f.energy = 0;
     w.step();
-    expect(w.fish.length, 'floor refilled within 1 tick of the mass death').toBeGreaterThanOrEqual(60);
-    expect(w.fish.length, 'refill stops at MIN_FISH, not maxFish').toBeLessThanOrEqual(60);
+    expect(w.fish.length, 'floor refilled within 1 tick of the mass death').toBeGreaterThanOrEqual(30);
+    expect(w.fish.length, 'refill stops at MIN_FISH, not maxFish').toBeLessThanOrEqual(30);
     const survivors = school.slice(65).filter((f) => w.fish.includes(f));
     expect(survivors.length, 'the 5 survivors are still present').toBe(5);
     for (let t = 0; t < 10; t++) w.step();
-    expect(w.fish.length, 'stays >= MIN_FISH while below maxFish').toBeGreaterThanOrEqual(60);
+    expect(w.fish.length, 'stays >= MIN_FISH while below maxFish').toBeGreaterThanOrEqual(30);
   });
 
   it('with maxFish 0 the floor never spawns: a fishless world stays fishless', { timeout: 60_000 }, () => {

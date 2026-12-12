@@ -117,6 +117,7 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
   const geneValues = new Map<string, HTMLElement>();
   const geneNameEls = new Map<string, HTMLElement>();
   const FISH_ONLY_ROWS: readonly (keyof Genome['traits'])[] = ['biteForce', 'diet'];
+  const FISH_HIDDEN_ROWS: readonly (keyof Genome['traits'])[] = ['toxicity'];
   const FISH_ROW_LABELS: Readonly<Record<string, string>> = { biteForce: 'bite force' };
   for (const key of [...TRAIT_ROWS, ...FISH_ONLY_ROWS, ...APPEARANCE_ROWS]) {
     const name = document.createElement('span');
@@ -200,6 +201,13 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
     // plants/corals instead of showing a value with no semantics.
     for (const key of FISH_ONLY_ROWS) {
       const show = isFish ? '' : 'none';
+      geneNameEls.get(key)!.style.display = show;
+      geneValues.get(key)!.style.display = show;
+    }
+    // Fish toxicity is no longer surfaced in the inspector (resistance stays);
+    // plants and corals still show their toxicity row.
+    for (const key of FISH_HIDDEN_ROWS) {
+      const show = isFish ? 'none' : '';
       geneNameEls.get(key)!.style.display = show;
       geneValues.get(key)!.style.display = show;
     }

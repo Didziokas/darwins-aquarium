@@ -41,7 +41,7 @@ function genomeWith(
   appearance: Partial<AppearanceGenes> = {},
   outputBias: Record<number, number> = {},
 ): Genome {
-  const inputs = type === 'fish' ? 17 : 5;
+  const inputs = type === 'fish' ? 18 : 5;
   const outputs = type === 'fish' ? 5 : 3;
   const nodes = [];
   for (let i = 1; i <= inputs; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
@@ -281,7 +281,7 @@ describe('round3 predation: damage-only bites, costs and health', () => {
       noVents(w);
       // parity dummy (id 3) makes the actor id 4 -> thinks on step 1
       spawnParityDummy(w);
-      const f = w.spawnFish(320, 180, genomeWith('fish', { size: 0, biteForce }, {}, { 20: 5 }));
+      const f = w.spawnFish(320, 180, genomeWith('fish', { size: 0, biteForce }, {}, { 21: 5 }));
       const start = 0.5 * f.maxEnergy;
       f.energy = start;
       w.step();
@@ -300,7 +300,7 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     spawnParityDummy(w); // biter id 4 -> thinks on step 1
     // biter: size 22, mass 9.68
     const biter = w.spawnFish(320, 180, genomeWith(
-      'fish', { size: 1, diet: 0.9, biteForce: 0.5 }, {}, { 20: 5 },
+      'fish', { size: 1, diet: 0.9, biteForce: 0.5 }, {}, { 21: 5 },
     ));
     const victim = w.spawnFish(327, 180, genomeWith('fish', { size: 0 })); // id 3
     victim.energy = 0.5 * victim.maxEnergy;
@@ -327,7 +327,7 @@ describe('round3 predation: damage-only bites, costs and health', () => {
       spawnParityDummy(w); // attacker id 4 -> thinks on step 1
       // size 20, prey gate 15 admits both victims; damage per bite = 2 * (1 + 20/32) = 3.25
       const biter = w.spawnFish(320, 180, genomeWith(
-        'fish', { size: 1, diet: 0.9, biteForce: 0 }, {}, { 20: 5 },
+        'fish', { size: 1, diet: 0.9, biteForce: 0 }, {}, { 21: 5 },
       ));
       const victim = w.spawnFish(327, 180, genomeWith('fish', { size: victimSizeGene }));
       victim.energy = 0.5 * victim.maxEnergy;
@@ -351,7 +351,7 @@ describe('round3 predation: damage-only bites, costs and health', () => {
       noVents(w);
       spawnParityDummy(w); // attacker id 4 -> thinks on step 1
       const biter = w.spawnFish(320, 180, genomeWith(
-        'fish', { size: 1, diet: 0.9, biteForce: 0 }, {}, { 20: 5 },
+        'fish', { size: 1, diet: 0.9, biteForce: 0 }, {}, { 21: 5 },
       ));
       const victim = w.spawnFish(327, 180, genomeWith('fish', { size: 0 }));
       victim.energy = energyFrac * victim.maxEnergy;
@@ -385,7 +385,7 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     spawnParityDummy(w); // killer id 4 -> thinks on step 1
     // bf 1, size gene 1 -> size 24
     const killer = w.spawnFish(320, 180, genomeWith(
-      'fish', { size: 1, diet: 0.9, biteForce: 1 }, {}, { 20: 5 },
+      'fish', { size: 1, diet: 0.9, biteForce: 1 }, {}, { 21: 5 },
     ));
     const victim = w.spawnFish(327, 180, genomeWith('fish', { size: 0 }));
     victim.energy = 0.5 * victim.maxEnergy; // threshold 10.625 < 17.5: lethal bite
@@ -421,7 +421,7 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     // size 24, one bite deals 17.5 damage; prey gate 0.75 * 24 = 18 admits the
     // size-13 victim
     const biter = w.spawnFish(320, 180, genomeWith(
-      'fish', { size: 1, diet: 0.9, biteForce: 1 }, {}, { 20: 5 },
+      'fish', { size: 1, diet: 0.9, biteForce: 1 }, {}, { 21: 5 },
     ));
     const victim = w.spawnFish(327, 180, genomeWith('fish', { size: 0.5 })); // size 13
     victim.energy = victim.maxEnergy; // threshold 27.5 > 17.5: survives the bite
@@ -468,7 +468,7 @@ describe('round3 spawns: intervals, caps and bands', () => {
     expect(w.foods.filter((f) => f.foodKind === 'worm')).toHaveLength(1);
   }, 60_000);
 
-  it('worms cap at 8 and dragonflies cap at 20 under fast spawn intervals', () => {
+  it('worms cap at 4 and dragonflies cap at 10 under fast spawn intervals', () => {
     const w = new World(702, {
       ...ISOLATED,
       wormInterval: 5,
@@ -476,8 +476,8 @@ describe('round3 spawns: intervals, caps and bands', () => {
       maxFish: 0, maxPlants: 0, maxCorals: 0,
     });
     for (let t = 0; t < 120; t++) w.step();
-    expect(w.foods.filter((f) => f.foodKind === 'worm')).toHaveLength(8);
-    expect(w.foods.filter((f) => f.foodKind === 'dragonfly')).toHaveLength(20);
+    expect(w.foods.filter((f) => f.foodKind === 'worm')).toHaveLength(4);
+    expect(w.foods.filter((f) => f.foodKind === 'dragonfly')).toHaveLength(10);
   });
 
   it('every dragonfly hovers in y in [6, WORLD_H/4] with energy 100; worms hug the ground', () => {

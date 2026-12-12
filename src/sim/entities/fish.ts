@@ -4,7 +4,7 @@ import type { Rng } from '../../core/rng';
 import type { Genome } from '../genome';
 import { createBrain } from '../brain/brain';
 
-export function makeFish(id: number, x: number, y: number, genome: Genome, rng: Rng): Fish {
+export function makeFish(id: number, x: number, y: number, genome: Genome, rng: Rng, parentId = -1): Fish {
   const size = 6 + genome.traits.size * 14 + genome.traits.biteForce * 4;
   const mass = size * size * 0.02;
   // Factories pin the default storagePerMass constant; the child-provision
@@ -13,6 +13,9 @@ export function makeFish(id: number, x: number, y: number, genome: Genome, rng: 
   return {
     id,
     kind: 'fish',
+    // who spawned this fish (-1 for immigrants and manual cursor spawns); a
+    // parent can never bite its own child (see World.findEdible)
+    parentId,
     x, y,
     vx: 0, vy: 0,
     heading: rng.float(-Math.PI, Math.PI),
@@ -27,7 +30,9 @@ export function makeFish(id: number, x: number, y: number, genome: Genome, rng: 
     brain: createBrain(genome),
     out: new Float32Array(5),
     cooldown: 0,
-    toxicity: genome.traits.toxicity,
+    // fish carry no toxin: the trait stays in the genome for plants/corals
+    // but is inert for fish (no basal upkeep, no bite poisoning)
+    toxicity: 0,
     resistance: genome.traits.resistance,
     hiding: false,
     lastActivationTick: 0,

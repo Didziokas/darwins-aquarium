@@ -4,7 +4,8 @@ import type { Genome } from '../genome';
 import { createBrain } from '../brain/brain';
 
 export function makePlant(id: number, x: number, y: number, genome: Genome, rng: Rng): Plant {
-  const maxHeight = 20 + genome.appearance.bushiness * 70;
+  // tall plants: 40..180 px (doubled from 20..90) so crowns reach brighter water
+  const maxHeight = 40 + genome.appearance.bushiness * 140;
   const height = maxHeight * 0.4;
   const maxEnergy = 8 * maxHeight;
   return {

@@ -24,7 +24,7 @@ import { APPEARANCE_KEYS, IO, TRAIT_KEYS } from '../sim/genome';
 import { createBrain } from '../sim/brain/brain';
 import { World } from '../sim/world';
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 export const STORAGE_KEY = 'darwins-aquarium-save';
 export const AUTOSAVE_MS = 30_000;
 
@@ -144,6 +144,7 @@ export function serializeWorld(world: World): string {
       size: f.size, mass: f.mass, energy: f.energy, maxEnergy: f.maxEnergy,
       age: f.age, lifespan: f.lifespan, cooldown: f.cooldown,
       toxicity: f.toxicity, resistance: f.resistance, hiding: f.hiding,
+      parentId: f.parentId,
       lastActivationTick: f.lastActivationTick, excreta: f.excreta,
       wounds: f.wounds, lastBiterId: f.lastBiterId, lastBiteTick: f.lastBiteTick,
       // Last think outputs: fish that skip their next think tick (think gating)
@@ -287,9 +288,13 @@ function validateOut(raw: unknown, n: number, what: string): Float32Array {
 function validateFish(raw: unknown, i: number): Fish {
   const o = asObject(raw, 'fish[' + i + ']');
   const genome = validateGenome(o.genome, 'fish[' + i + '].genome');
+  // Saves predating parent links (and founders) carry -1.
+  const parentId = o.parentId === undefined ? -1 : intNum(o.parentId, 'fish[' + i + '].parentId');
+  if (parentId < -1) fail('fish[' + i + '].parentId must be >= -1');
   return {
     id: intNum(o.id, 'fish[' + i + '].id'),
     kind: 'fish',
+    parentId,
     x: finiteNum(o.x, 'fish[' + i + '].x'),
     y: finiteNum(o.y, 'fish[' + i + '].y'),
     vx: finiteNum(o.vx, 'fish[' + i + '].vx'),

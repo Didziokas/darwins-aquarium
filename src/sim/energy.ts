@@ -36,7 +36,7 @@ export function basalMultiplier(
   config: WorldConfig,
 ): number {
   const tox = config.toxBasalScale * (Math.exp(config.toxBasalK * toxicity) - 1);
-  const res = config.resBasalScale * (Math.exp(config.toxBasalK * resistance) - 1);
+  const res = config.resBasalScale * (Math.exp(config.resBasalK * resistance) - 1);
   return 1 + tox + res;
 }
 

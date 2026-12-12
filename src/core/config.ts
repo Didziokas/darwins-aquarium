@@ -100,6 +100,8 @@ export interface WorldConfig {
   toxBasalK: number;
   /** Basal-cost multiplier scale for toxicity (at toxicity 1). */
   toxBasalScale: number;
+  /** Exponential basal-cost curve steepness for resistance (separate from toxin). */
+  resBasalK: number;
   /** Basal-cost multiplier scale for resistance (at resistance 1). */
   resBasalScale: number;
   /** Per-tick fraction of each ground-grid cell diffused toward each horizontal neighbor. */
@@ -112,12 +114,12 @@ export interface WorldConfig {
 
 export const DEFAULT_CONFIG: WorldConfig = {
   seed: 12345,
-  maxFish: 400,
-  maxPlants: 160,
-  maxCorals: 120,
-  maxFoods: 240,
-  maxCorpses: 120,
-  minFish: 60,
+  maxFish: 200,
+  maxPlants: 80,
+  maxCorals: 60,
+  maxFoods: 120,
+  maxCorpses: 60,
+  minFish: 30,
   ambientCell: 16,
   wormInterval: 1200,
   dragonflyInterval: 240,
@@ -157,8 +159,9 @@ export const DEFAULT_CONFIG: WorldConfig = {
   plantMinShade: 0.15,
   growthCostK: 3,
   coralGrowthCostK: 60,
-  toxBasalK: 2.5,
-  toxBasalScale: 0.35,
+  toxBasalK: 3.0,
+  toxBasalScale: 1.0,
+  resBasalK: 2.5,
   resBasalScale: 0.25,
   groundDiffuse: 0.02,
   groundDecay: 0.9998,

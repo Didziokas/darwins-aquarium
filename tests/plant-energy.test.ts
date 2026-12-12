@@ -43,7 +43,7 @@ const QUIET = { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 };
 describe('plant energy: clamped at maxEnergy', () => {
   it('a full-energy plant in bright light never exceeds maxEnergy', { timeout: 30_000 }, () => {
     const w = new World(5, QUIET);
-    // bushiness 1 -> maxHeight 90, maxEnergy 8*90 = 720
+    // bushiness 1 -> maxHeight 180, maxEnergy 8*180 = 1440
     const p = w.spawnPlant(320, WORLD_H, plantGenome({ lifespan: 1 }, { bushiness: 1 }));
     p.energy = p.maxEnergy;
     for (let t = 0; t < 600; t++) {
@@ -104,8 +104,8 @@ describe('plant energy: surface gene multiplies the photo gain', () => {
     const expected = DEFAULT_CONFIG.photo
       * (0.5 + bush)
       * (0.5 + surface)
-      * (p.height / p.maxHeight)
-      * Math.exp(-DEFAULT_CONFIG.kLight * p.y / WORLD_H) * DEFAULT_CONFIG.light
+      * Math.min(2.2, p.height / 90)
+      * Math.exp(-DEFAULT_CONFIG.kLight * (p.y - p.height) / WORLD_H) * DEFAULT_CONFIG.light
       * (0.5 + eff)
       * DT;
     const cost = DEFAULT_CONFIG.plantBasal * Math.pow(plantMass(p), 0.75) * DT;

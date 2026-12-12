@@ -52,8 +52,8 @@ describe('stage2 bootstrap genomes', () => {
     const N = 60;
     const fish = [];
     for (let i = 0; i < N; i++) fish.push(w.spawnFish(60 + i * 8, 80).genome);
-    // priors: visFood(1)->thrust(18), visFood(1)->bite(20), energyFrac(11)->reproduce(21)
-    const withPriors = fish.filter((g) => hasEdge(g, 1, 18) && hasEdge(g, 1, 20) && hasEdge(g, 11, 21));
+    // priors: visFood(1)->thrust(19), visFood(1)->bite(21), energyFrac(11)->reproduce(22)
+    const withPriors = fish.filter((g) => hasEdge(g, 1, 19) && hasEdge(g, 1, 21) && hasEdge(g, 11, 22));
     expect(withPriors.length).toBeGreaterThan(N / 2);
   });
 

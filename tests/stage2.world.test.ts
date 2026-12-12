@@ -13,13 +13,13 @@ const CFG = {
 };
 const INITIAL_SPAWNS = 8 + 5 + 3;
 
-/** Fish genome wired to reproduce off energyFrac (input 11 -> output 21 = reproduce). */
+/** Fish genome wired to reproduce off energyFrac (input 11 -> output 22 = reproduce). */
 function wiredReproducer(): Genome {
   return makeGenome('fish', {
-    inputs: 17,
+    inputs: 18,
     outputs: 5,
     traits: { size: 0.5, repro: 0 },
-    conns: [{ from: 11, to: 21, weight: 10 }],
+    conns: [{ from: 11, to: 22, weight: 10 }],
   });
 }
 

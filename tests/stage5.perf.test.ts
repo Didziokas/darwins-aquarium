@@ -49,7 +49,7 @@ function buildWorld(fishCount: number = FISH): World {
     // stable across the window: no bite costs, no kills, no birth/cap churn —
     // perception, brains and movement stay fully random and active
     for (const n of g.nodes) {
-      if (n.type === 'output' && (n.id === 20 || n.id === 21)) n.bias = -10;
+      if (n.type === 'output' && (n.id === 21 || n.id === 22)) n.bias = -10;
     }
     w.spawnFish(
       w.rng.float(20, WORLD_W - 20),

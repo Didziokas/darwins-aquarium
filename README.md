@@ -31,19 +31,21 @@ Production build: `npm run build` then `npm run preview`.
 
 ## Controls
 
-- **Speed**: pause / 1× / 2× / 4× / 8× (fixed 60 Hz simulation; 8× runs eight steps per frame).
+- **Speed**: pause / 1× / 2× / 4× / 8× / 16× (fixed 60 Hz simulation; 8× and 16× run eight or sixteen steps per frame).
 - **Light**: global light slider — dimming slows photosynthesis and changes the tank mood.
 - **Seed / reseed**: reproducible worlds; the seed is shown in the stats panel.
 - **Nutrients**: the `nutrients` button toggles a data-only overlay — flat dark water, a continuous
   green band along the dunes, and smoothed additive-green water density (green = highest density,
   normalized to the live p95). Vent plumes are hidden while the overlay is on so only nutrient
   green is visible.
-- **Limits panel** (under the top-left stats): live-editable population caps for fish, plants,
-  corals, foods, corpses and the continuous fish minimum — changes apply on the next tick.
+- **Limits panel** (under the top-left stats): population caps for fish, plants, corals, foods,
+  corpses and the continuous fish minimum. Inputs are drafts — edit freely, then press
+  `apply new limits`; nothing changes until you apply.
 - **Hide UI**: the `hide UI (H)` button (or the `H` key) hides every panel; a small `show UI` corner
   button restores it. The simulation keeps running.
 - **Brain popout**: click the inspector's brain graph to open a large 900×520 live view with labeled
-  inputs (e.g. `visFood`, `bearFood`, `visSimilar`), hidden nodes (`h<id>`), and named outputs.
+  inputs (e.g. `visFood`, `bearFood`, `visSimilar`, `edgeProximity`), hidden nodes (`h<id>`), and
+  named outputs.
 - **Tools**: select, spawn fish/plant/coral/worm/dragonfly/vent, delete vent. Spawns use random
   (bootstrap) genomes or a clone of the selected creature.
 - **Click** a creature to open the inspector: live sprite, genes, energy/age, hiding/excreta,
@@ -56,8 +58,10 @@ Production build: `npm run build` then `npm run preview`.
 - **Terrain**: a seeded, smooth heightmap gives the floor rolling dunes; plants, corals, vents, worms,
   feces, and corpses all live on the ground curve, and fish are bounded by the ground under them.
 - Energy: `E_max = e·m`; basal `b·m^0.75`; movement `k·(1/η)·½·m·v²`; quadratic drag; bite, toxin,
-  and reproduction costs scale with mass. Toxicity and toxicity-resistance genes raise basal
-  metabolism **exponentially** — powerful defenses are expensive to maintain.
+  and reproduction costs scale with mass. Fish carry no toxicity; toxicity remains a plant/coral
+  defense and raises their basal metabolism **exponentially** (≈1.8×/4.5×/20× at 0.2/0.5/1.0), so it
+  is only worth evolving when the protection really pays. Fish resistance (vs plant/coral toxins)
+  has its own, gentler cost curve.
 - **Diet / carnivory (fish only)**: a heritable `diet` gene splits fish into herbivores (plants and
   food items), omnivores (everything edible), and carnivores (prey fish and food items only);
   plants and corals have no diet semantics. Fish bites on fish deal damage only — carnivores are
@@ -65,9 +69,13 @@ Production build: `npm run build` then `npm run preview`.
   energy, while the other half of the stored energy dissolves into the water. Health scales with
   size and current energy, and a heritable `biteForce` gene raises damage and bite cost while making
   the fish bigger — bigger fish are harder to kill, starving ones die easily.
-- **Kin sensing**: fish brains have an evolvable `visSimilar` input — a closeness-weighted measure of
-  how visually similar (hue, pattern, body/tail genes) the nearest fish look to themselves — so
-  kin recognition, shoaling, or mate preference can evolve without being hard-coded.
+- **Kin and edge sensing**: fish brains have an evolvable `visSimilar` input — a closeness-weighted
+  measure of how visually similar nearby fish look to themselves — plus `edgeProximity`, one signed
+  neuron for the side walls (−1 at the left edge, 0 at center, +1 at the right edge). Kin
+  recognition, shoaling, mate preference, and wall avoidance can all evolve without hard-coding.
+- **Plant light competition**: photosynthesis uses absolute crown height (clamped `height/90`) times
+  the depth light gradient, so taller crowns capture more light; plants can grow to 40–180 px
+  (≈2× the previous maximum), while neighbors shade each other and growth pays back over time.
 - **Two nutrient cycles**: WATER nutrients feed corals; GROUND nutrients feed plant roots. Fish
   convert 50 % of basal-metabolism energy into excreta, which dissolves directly into the local
   ground past a mass-based threshold; plant basal metabolism returns 90 % of its cost to the water;
@@ -77,7 +85,7 @@ Production build: `npm run build` then `npm run preview`.
   tall plants shade lower ones). Two water-stream vents exist by default, each seated in a floor
   valley and at least 25 % of the tank width apart, enriching the water plume (with a little ground
   diffusion). Worms are rare bottom spawns that crawl along the terrain; dragonflies are plentiful
-  high-value meals (cap 20, ~4 s spawn interval) that hover and bounce within the top visual band.
+  high-value meals (cap 10, ~4 s spawn interval) that hover and bounce within the top visual band.
   Manual worm/dragonfly spawns appear at the cursor and fall/rise into their habitat.
 - **Hiding**: aggregate cover — nearby plants and corals contribute cover based on size/proximity;
   a fish hides when summed local cover exceeds `0.6 + size/20`, so several organisms together can
@@ -85,11 +93,11 @@ Production build: `npm run build` then `npm run preview`.
   vision and bites.
 - **Brains**: NEAT with innovation numbers, add-node/add-connection mutation, crossover by
   innovation matching, and compatibility-based species clustering for diversity tracking.
-  Per-type I/O: fish 16→5 (five vision slots with bearing + internal state), plants 5→3,
-  corals 5→3. Bootstrap genomes give innate foraging/fleeing priors (fish get a forward-thrust
+  Per-type I/O: fish 18→5 (five vision slots with bearing + internal state + kin similarity + edge
+  proximity), plants 5→3, corals 5→3. Bootstrap genomes give innate foraging/fleeing priors (fish get a forward-thrust
   bias, food-closeness → thrust/bite and bearing → turn, predator avoidance, reproduction), and
   successful bites are net-positive so feeding pays; ecological selection and mutation do the rest.
-  The fish population floor is 60, and population caps are 400 fish / 160 plants / 120 corals.
+  The fish population floor is 30, and population caps are 200 fish / 80 plants / 60 corals.
   Fish lifespans run 600–2400 s, plants 3600–9000 s, corals 1800–7200 s (heritable). Species are
   shown in the roster by type (fish/plant/coral); reseeding prevents extinction spirals, with new
   fish swimming in from a random screen edge.
@@ -119,13 +127,13 @@ tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
 
 ```bash
 npm run typecheck
-npm test           # 273 tests: determinism, two-grid nutrients, predation/health, fish behavior/food motion/floor, NEAT/diet/terrain, persistence, sprites, perf, soaks
+npm test           # 296 tests: determinism, two-grid nutrients, predation/health/kinship, fish behavior/food motion/floor, NEAT/diet/terrain, persistence, sprites, perf, soaks
 npm run build
 ```
 
 - Perf gate: 200 fish + 60 plants + 30 corals + 120 foods, median step < 4.5 ms (measured
-  ~3.7–4.5 ms in the 1280×720 world under load; a 400-fish probe runs ~4–12 ms depending on
-  machine load; the pre-rework sim was ~29 ms/tick).
+  ~2.1 ms after plant/coral thinking moved to every 20th tick; a 400-fish probe runs ~4–12 ms
+  depending on machine load; the pre-rework sim was ~29 ms/tick).
 - Visual gates: sprite galleries and full-app screenshots were judged by a vision-model reader;
   fish (all sizes, 1×), corals, plants, palette variety, the vent plume/tank scene, and the
   inspector all pass.
