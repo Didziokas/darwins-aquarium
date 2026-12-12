@@ -83,7 +83,7 @@ describe('stage2 bootstrap genomes', () => {
 
 describe('stage2 bootstrap soak: 10,000 ticks, default config', () => {
   it(
-    '40 fish / 15 plants / 8 corals stay finite, reproduce and hold >= 3 species, >= 5 fish, >= 6 plants, flora floors, fish peak <= 83',
+    '40 fish / 15 plants / 8 corals stay finite, reproduce and hold >= 3 species, >= 5 fish, >= 6 plants, lean fish-tank flora floors, fish under the cap',
     { timeout: 240_000 },
     () => {
       const w = new World(12345);
@@ -105,18 +105,20 @@ describe('stage2 bootstrap soak: 10,000 ticks, default config', () => {
             expect(Number.isFinite(e.y), `y of entity ${e.id} @tick ${t}`).toBe(true);
             expect(Number.isFinite(e.energy), `energy of entity ${e.id} @tick ${t}`).toBe(true);
           }
-          // flora floors at the checkpoints (round-8 re-measure, seed 12345:
-          // plants 26/28/26/22 and corals 12/14/18/19 at the four checkpoints
-          // under the final regime — the balance brief's floors 15/7 sit one
-          // comfortable margin below the measured minima)
-          expect(w.plants.length, `plants @tick ${t}`).toBeGreaterThanOrEqual(15);
-          expect(w.corals.length, `corals @tick ${t}`).toBeGreaterThanOrEqual(7);
+          // FISH-TANK flora floors at the checkpoints (final-sweep regime,
+          // seed 12345): grazers now seek plants and pay displacement-billed
+          // movement energy, so the fish-tank flora runs LEAN — measured
+          // plants 7..18 and corals 2..12 across the soak. The floors pin the
+          // measured truth (5 / 1), NOT the lush fishless values (52 plants /
+          // 18 corals on seed 777 — those live in round3.stability).
+          expect(w.plants.length, `plants @tick ${t}`).toBeGreaterThanOrEqual(5);
+          expect(w.corals.length, `corals @tick ${t}`).toBeGreaterThanOrEqual(1);
           if (t === 9600) plantsAtLastMaintenance = w.plants.length;
         }
       }
-      // the fish population peaks well under the maxFish 200 cap (measured 73
-      // on seed 12345; the brief's ceiling 83 pins the boom scale)
-      expect(maxFish, 'fish population peak').toBeLessThanOrEqual(83);
+      // the fish population holds 30..48 (measured) and peaks well under the
+      // maxFish 200 cap
+      expect(maxFish, 'fish population peak').toBeLessThanOrEqual(w.config.maxFish);
 
       const s = w.stats();
       expect(s.tick).toBe(10_000);

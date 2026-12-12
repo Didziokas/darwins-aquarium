@@ -97,20 +97,46 @@ describe('terrain: grounded spawns and resting heights in the World', () => {
     maxFish: 1, // keep the fish floor out of these spawn/height assertions
   });
 
-  it('plants, corals and vents root exactly at groundY(x)', () => {
+  it('plants, corals and vents root exactly at groundY(x); flora anchors respect the 2 px cross-type gap', () => {
     const xs = [40, 160, 320, 500, 620];
     const plants: Plant[] = [];
     const corals: Coral[] = [];
     for (const x of xs) {
       plants.push(w.spawnPlant(x, WORLD_H));
+      // the requested x is blocked by the just-planted plant (gap 2), so the
+      // anchor walks +2 deterministically (plus tried before minus)
       corals.push(w.spawnCoral(x, WORLD_H));
     }
     const vent = w.addVent(300);
     for (let i = 0; i < xs.length; i++) {
+      // plants find their requested anchor free (the next plant is 120+ away)
+      expect(plants[i].x, `plant anchor at x=${xs[i]}`).toBe(xs[i]);
       expect(plants[i].y, `plant at x=${xs[i]}`).toBe(w.groundY(xs[i]));
-      expect(corals[i].y, `coral at x=${xs[i]}`).toBe(w.groundY(xs[i]));
+      // corals walk +2 past the same-x plant and root at THEIR anchor
+      expect(corals[i].x, `coral anchor walked +2 from x=${xs[i]}`).toBe(xs[i] + 2);
+      expect(corals[i].y, `coral at x=${corals[i].x}`).toBe(w.groundY(corals[i].x));
     }
     expect(vent.y).toBe(w.groundY(300));
+  });
+
+  it('the flora anchor walk is deterministic +/-gap and keeps every pair >= 2 px apart (same and cross type)', () => {
+    const w2 = new World(77, { maxFish: 0, maxPlants: 80, maxCorals: 60 });
+    const p1 = w2.spawnPlant(320, WORLD_H); // free anchor
+    const p2 = w2.spawnPlant(321, WORLD_H); // blocked (|321-320| = 1 < 2) -> +2 -> 323
+    const p3 = w2.spawnPlant(321, WORLD_H); // from 321: +2=323 blocked, -2=319 blocked
+    // (|319-320| = 1), so off=4: +4=325 free
+    const c1 = w2.spawnCoral(319, WORLD_H); // 319 blocked (1 from 320): +2=321 blocked,
+    // -2=317 free (3 from 320, 6 from 323)
+    const anchors = [p1.x, p2.x, p3.x, c1.x];
+    // every flora pair (plants and corals together) sits at least gap apart
+    for (let i = 0; i < anchors.length; i++) {
+      for (let j = i + 1; j < anchors.length; j++) {
+        expect(Math.abs(anchors[i] - anchors[j]), `anchors ${anchors[i]} vs ${anchors[j]}`)
+          .toBeGreaterThanOrEqual(2);
+      }
+    }
+    // deterministic walk targets (plus before minus)
+    expect([p1.x, p2.x, p3.x, c1.x]).toEqual([320, 323, 325, 317]);
   });
 
   it('worms spawn 2 px above the floor and stay there', () => {

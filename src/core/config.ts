@@ -22,6 +22,12 @@ export interface WorldConfig {
   elitePlants: boolean;
   /** Genome-less coral spawns draw recombined archive elites when on. */
   eliteCorals: boolean;
+  /** Max target distance in px for all seek behaviors (no target in range: no chase). */
+  seekRange: number;
+  /** A non-hiding fish below idleSpeedThreshold for this many seconds dies. */
+  idleDeathSeconds: number;
+  /** Speed (px/s, from vx/vy) under which a non-hiding fish counts as idle. */
+  idleSpeedThreshold: number;
   /** Continuous minimum fish population (top-up floor, live-editable). */
   minFish: number;
   /** Ambient-energy grid cell size in px. */
@@ -105,6 +111,8 @@ export interface WorldConfig {
   plantSporeFraction: number;
   /** Minimum floor distance between corals: larvae skip settlements any closer. */
   coralSpacing: number;
+  /** Minimum anchor-x gap between ANY two flora (plants and corals share the ground). */
+  floraAnchorGap: number;
 
   /** Exponential basal-cost curve steepness for toxicity/resistance. */
   toxBasalK: number;
@@ -134,6 +142,9 @@ export const DEFAULT_CONFIG: WorldConfig = {
   eliteFish: true,
   elitePlants: true,
   eliteCorals: true,
+  seekRange: 200,
+  idleDeathSeconds: 20,
+  idleSpeedThreshold: 1,
   minFish: 30,
   ambientCell: 16,
   wormInterval: 1200,
@@ -172,6 +183,7 @@ export const DEFAULT_CONFIG: WorldConfig = {
   coralReproCooldown: 1800,
   plantSporeFraction: 0.5,
   coralSpacing: 14,
+  floraAnchorGap: 2,
   light: 1,
   cBite: 0.4,
   cRepro: 0.25,

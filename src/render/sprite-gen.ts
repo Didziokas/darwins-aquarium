@@ -593,7 +593,7 @@ export function plantSprite(genome: Genome, frame: number, heightPx: number): Sp
   const f = wrap(frame, 3);
   const a = genome.appearance;
   const fam = plantFamily(a.hue);
-  const H = clampInt(heightPx, 22, 90);
+  const H = clampInt(heightPx, 22, 180);
   const bush = a.bushiness;
   const amp = H >= 24 ? 2 : 1;
   const dx = [-amp, 0, amp][f];

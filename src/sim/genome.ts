@@ -56,7 +56,7 @@ export function innovationFor(t: InnovationTracker, from: number, to: number): n
 export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNames: string[]; outputNames: string[] }> = {
   fish: {
     inputs: 25,
-    outputs: 7,
+    outputs: 9,
     inputNames: [
       'visFood', 'visPredator', 'visCover', 'visCoral', 'visMate',
       'bearFood', 'bearPredator', 'bearCover', 'bearCoral', 'bearMate',
@@ -65,7 +65,7 @@ export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNa
       'plantDx', 'plantDy', 'coralDx', 'coralDy', 'depth',
       'seedDx', 'seedDy',
     ],
-    outputNames: ['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey'],
+    outputNames: ['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed'],
   },
   plant: {
     inputs: 5,

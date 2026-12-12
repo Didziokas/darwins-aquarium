@@ -37,6 +37,10 @@ export interface Fish {
   offspring: number;
   /** Seed currently carried in the gut (eaten whole, planted on excretion). */
   carriedSeed: CarriedSeed | null;
+  /** Seconds spent below idleSpeedThreshold while not hiding; at idleDeathSeconds the fish dies. */
+  idleTime: number;
+  /** Actual displacement speed of the last movement tick (px/s), incl. seek surge — movement-energy basis. */
+  lastSpeed: number;
 }
 export interface Plant {
   id: number; kind: 'plant';

@@ -24,7 +24,7 @@ import { APPEARANCE_KEYS, IO, TRAIT_KEYS } from '../sim/genome';
 import { createBrain } from '../sim/brain/brain';
 import { World } from '../sim/world';
 
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 export const STORAGE_KEY = 'darwins-aquarium-save';
 export const AUTOSAVE_MS = 30_000;
 
@@ -161,6 +161,7 @@ export function serializeWorld(world: World): string {
       },
       lastActivationTick: f.lastActivationTick, excreta: f.excreta,
       wounds: f.wounds, lastBiterId: f.lastBiterId, lastBiteTick: f.lastBiteTick,
+      idleTime: f.idleTime, lastSpeed: f.lastSpeed,
       // Last think outputs: fish that skip their next think tick (think gating)
       // keep moving on these, so they must survive the round trip bit-exactly.
       out: Array.from(f.out),
@@ -372,6 +373,9 @@ function validateFish(raw: unknown, i: number): Fish {
     wounds: nonNegNum(o.wounds, 'fish[' + i + '].wounds'),
     lastBiterId: intNum(o.lastBiterId, 'fish[' + i + '].lastBiterId'),
     lastBiteTick: nonNegInt(o.lastBiteTick, 'fish[' + i + '].lastBiteTick'),
+    // Idle-watch fields postdate v9 saves; both start at zero on load.
+    idleTime: o.idleTime === undefined ? 0 : nonNegNum(o.idleTime, 'fish[' + i + '].idleTime'),
+    lastSpeed: o.lastSpeed === undefined ? 0 : nonNegNum(o.lastSpeed, 'fish[' + i + '].lastSpeed'),
     // Lifetime perf stats postdate v5 saves; default them to a clean slate.
     distance: o.distance === undefined ? 0 : nonNegNum(o.distance, 'fish[' + i + '].distance'),
     foodEnergy: o.foodEnergy === undefined ? 0 : nonNegNum(o.foodEnergy, 'fish[' + i + '].foodEnergy'),

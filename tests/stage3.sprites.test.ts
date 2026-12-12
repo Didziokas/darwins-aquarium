@@ -561,3 +561,18 @@ describe('stage3 sprites: tuned palette + size mapping', () => {
     expect(highlight, 'highlight pixels near the anchor at L=6').toBeGreaterThan(0);
   });
 });
+
+describe('stage3 plant sprite height clamp', () => {
+  it('the rendered plant height clamps to [22, 180] so tiny sprouts and giants both render readably', () => {
+    // the clamp pins the VISUAL height only: the sim's plant physics
+    // (height derived from the appearance genes) is unchanged. The sprite
+    // canvas is clampedH + 4 (a 2 px outline margin above and below the
+    // rooted stem), so the canvas heights are 26 / 104 / 184.
+    const g = randomGenome('plant', makeRng(9), makeInnovationTracker());
+    expect(plantSprite(g, 0, 10).h, 'a sprout below the floor renders at H=22').toBe(26);
+    expect(plantSprite(g, 0, 22).h, 'the floor value passes through').toBe(26);
+    expect(plantSprite(g, 0, 100).h, 'mid heights pass through').toBe(104);
+    expect(plantSprite(g, 0, 180).h, 'the ceiling value passes through').toBe(184);
+    expect(plantSprite(g, 0, 500).h, 'a giant renders at H=180').toBe(184);
+  });
+});

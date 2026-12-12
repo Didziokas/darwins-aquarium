@@ -229,17 +229,20 @@ describe('stage1 world: hiding (aggregate cover)', () => {
     expect(large.hiding).toBe(false);
   });
 
-  it('a nearby large coral pushes the large fish over the threshold', () => {
-    // Same mid plant (cover 44/30 ≈ 1.47 at its center) plus a size-30 coral
-    // rooted at the same x: the fish sits 44 px above the coral, so the coral
-    // contributes (30/12) * (1 - 44/60) ≈ 0.67 and the total ≈ 2.13 >= 2.04.
+  it('a nearby coral pushes a mid fish over the threshold (aggregate cover)', () => {
+    // Mid plant (cover 44/30 ≈ 1.47 at its center) plus a size-30 coral:
+    // the flora anchor gap (2 px, plants+corals cross-type) walks the coral
+    // to x+2 = 322, and the terrain there sits ~8 px lower, so the coral
+    // contributes 2.5 * (1 - d/60) ≈ 0.32 for the fish at 44 px up. The
+    // fish is size 11.6 (threshold 1.62): plant alone 1.47 and coral alone
+    // 0.32 both stay below it — only the SUM ≈ 1.79 crosses.
     const w = new World(11, { maxFish: 1 });
     w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0.5 }));
     w.spawnCoral(320, WORLD_H - 36, coralGenome({ size: 1 }));
-    const large = w.spawnFish(320, w.groundY(320) - 44, fishGenome({ size: 0.6 }));
+    const mid = w.spawnFish(320, w.groundY(320) - 44, fishGenome({ size: 0.3 }));
     w.step();
     w.step(); // second step: id-3 fish gets its staggered hiding computation
-    expect(large.hiding).toBe(true);
+    expect(mid.hiding).toBe(true);
   });
 
   it('a small fish away from any foliage is not hidden', () => {
@@ -361,12 +364,12 @@ describe('stage1 world: ambient grid', () => {
     // re-measured after the rng Box-Muller fix, after the vent/death-water
     // alignment, after the round-5 halving of MIN_FISH to 30, after the
     // round-7 balance pass (lean 25% seed decay), and after the round-8
-    // seekPrey/coral-regime round). The doubled world dilutes
+    // seekPrey/coral-regime round, and the round-9 final sweep). The doubled world dilutes
     // pulse across 4x the cells, so the absolute values are far smaller than
     // the round-3 pins — they are pinned exactly, not loosely:
     expect(seen[0]).toBe(8.658309980091872e-7);
     expect(seen[1]).toBe(6.677857919412666e-12);
-    expect(seen[2]).toBe(7.863981445837842e-22);
+    expect(seen[2]).toBe(7.8639067249329e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

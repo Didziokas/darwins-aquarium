@@ -114,13 +114,18 @@ Production build: `npm run build` then `npm run preview`.
   vision and bites.
 - **Brains**: NEAT with innovation numbers, add-node/add-connection mutation, crossover by
   innovation matching, and compatibility-based species clustering for diversity tracking.
-  Per-type I/O: fish 25→7 (five vision slots with bearing + internal state + kin similarity + edge
+  Per-type I/O: fish 25→9 (five vision slots with bearing + internal state + kin similarity + edge
   proximity + plant/coral offsets + depth + seed offsets; outputs thrust/turn/bite/reproduce/
-  seekHide/`seekDragonfly`/`seekPrey`), plants 5→4 (`dropSeed`), corals 5→3. `seekDragonfly`
-  gives surface feeding a real action: the fish steers and surges at the nearest dragonfly and, while
-  that output is active, swallows it directly without spending a bite; otherwise dragonflies must be
-  bitten. `seekPrey` chases the nearest smaller fish, but wounds/kills still require a bite.
-  Dragonflies are worth 200 energy. Bootstrap genomes give innate foraging/fleeing priors (fish get a forward-thrust
+  seekHide/`seekDragonfly`/`seekPrey`/`seekPlant`/`seekSeed`), plants 5→4 (`dropSeed`), corals 5→3.
+  All seek outputs are range-gated (200 px). `seekDragonfly` steers and surges at the nearest
+  dragonfly and, while active, swallows it directly without spending a bite; otherwise dragonflies
+  must be bitten. `seekPrey` chases smaller fish but wounds/kills still require a bite;
+  `seekPlant`/`seekSeed` approach plants/seed without auto-biting. The chase surge (35 px/s) pays
+  the same quadratic movement energy as ordinary swimming (≈6.2 E/s vs 0.9 cruising).
+  Dragonflies are worth 200 energy. A fish that stays below 1 px/s for 20 s while not hiding dies.
+- **Flora anchors**: plants and corals (including cross-type) are always at least 2 px apart in
+  anchor x — deterministic nudging prevents same-pixel stacking. Plant sprites render at the true
+  40–180 px sim height (the old 90 px render cap is gone). Bootstrap genomes give innate foraging/fleeing priors (fish get a forward-thrust
   bias, food-closeness → thrust/bite and bearing → turn, predator avoidance, reproduction), and
   successful bites are net-positive so feeding pays; ecological selection and mutation do the rest.
   The fish population floor is 30, and population caps are 200 fish / 80 plants / 60 corals.
@@ -153,13 +158,13 @@ tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
 
 ```bash
 npm run typecheck
-npm test           # 345 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, fish behavior/food motion/floor, NEAT/diet/terrain, persistence, sprites, perf, soaks
+npm test           # 359 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, fish behavior/food motion/floor, NEAT/diet/terrain, persistence, sprites, perf, soaks
 npm run build
 ```
 
 - Perf gate: 200 fish + 60 plants + 30 corals + 120 foods, median step < 4.5 ms (measured
-  ~1.7 ms after plant/coral thinking moved to every 20th tick; a 400-fish probe runs ~4–12 ms
-  depending on machine load; the pre-rework sim was ~29 ms/tick).
+  ~2.9 ms after the seek/idle round; a 400-fish probe runs ~2.5 ms in the current fixture; the
+  pre-rework sim was ~29 ms/tick).
 - Visual gates: sprite galleries and full-app screenshots were judged by a vision-model reader;
   fish (all sizes, 1×), corals, plants, palette variety, the vent plume/tank scene, and the
   inspector all pass.

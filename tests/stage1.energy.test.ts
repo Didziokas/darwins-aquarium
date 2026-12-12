@@ -30,6 +30,9 @@ function genomeWith(traits: Partial<TraitGenes>): Genome {
 function fishWith(traits: Partial<TraitGenes>, vx = 0, vy = 0): Fish {
   const f = makeFish(1, 320, 180, genomeWith(traits), makeRng(1));
   f.vx = vx;
+  // moveCost bills the ACTUAL last-tick displacement speed (f.lastSpeed),
+  // not the velocity components: the (vx, vy) arguments set that speed
+  f.lastSpeed = Math.sqrt(vx * vx + vy * vy);
   f.vy = vy;
   return f;
 }

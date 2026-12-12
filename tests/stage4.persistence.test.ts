@@ -11,6 +11,7 @@ import { WORLD_H, WORLD_W } from '../src/core/config';
 import { World } from '../src/sim/world';
 import type { Coral, Fish, Plant } from '../src/core/types';
 import type { Genome } from '../src/sim/genome';
+import { IO } from '../src/sim/genome';
 import { deserializeWorld, loadWorld, serializeWorld, SAVE_VERSION } from '../src/ui/persistence';
 
 const SEED = 777;
@@ -124,7 +125,8 @@ describe('stage4: serializeWorld / deserializeWorld round trip', () => {
     f.lastBiterId = 42;
     f.lastBiteTick = 7;
     f.excreta = 0.5;
-    f.out = Float32Array.from([0.1, -0.2, 0.3, -0.4, 0.5, 0.6, -0.7]);
+    const fishOut = Array.from({ length: IO.fish.outputs }, (_, i) => (i % 2 === 0 ? 1 : -1) * (i + 1) * 0.1);
+    f.out = Float32Array.from(fishOut);
 
     const b = deserializeWorld(serializeWorld(a));
     const g = b.fish.find((x) => x.id === f.id)!;
@@ -133,7 +135,7 @@ describe('stage4: serializeWorld / deserializeWorld round trip', () => {
     expect(g.lastBiteTick).toBe(7);
     expect(g.excreta).toBeCloseTo(0.5, 12);
     // float32 values, compared against their float32-rounded expectations
-    expect([...g.out]).toEqual([...Float32Array.from([0.1, -0.2, 0.3, -0.4, 0.5, 0.6, -0.7])]);
+    expect([...g.out]).toEqual([...Float32Array.from(fishOut)]);
     // the out vector is load-bearing between think ticks: 20 more ticks keep
     // the restored world's fish positions in lockstep with the original
     for (let i = 0; i < 20; i++) { a.step(); b.step(); }
@@ -272,7 +274,7 @@ describe('stage4: persistence failure modes', () => {
     expect(() => deserializeWorld(doc)).toThrow(/unsupported save version/);
   });
 
-  it(`saves carry SAVE_VERSION ${SAVE_VERSION} and older saves (v1..v${SAVE_VERSION - 1}, incl. the pre-seekPrey v7) are rejected with a clear message`, () => {
+  it(`saves carry SAVE_VERSION ${SAVE_VERSION} and older saves (v1..v${SAVE_VERSION - 1}, incl. the pre-surface v8) are rejected with a clear message`, () => {
     const a = buildWorld();
     for (let i = 0; i < 5; i++) a.step();
     expect(JSON.parse(serializeWorld(a)).version).toBe(SAVE_VERSION);
@@ -408,12 +410,14 @@ describe('stage4: field-level corruption rejection (syntactically valid JSON)', 
       d.fish[0].out = [0, 0, 0];
       return d;
     });
-    expect(() => deserializeWorld(json)).toThrow(/fish\[0\]\.out has length 3, expected 7/);
+    expect(() => deserializeWorld(json)).toThrow(
+      new RegExp('fish\\[0\\]\\.out has length 3, expected ' + IO.fish.outputs),
+    );
   });
 
   it('rejects a non-finite value inside a fish out vector', () => {
     const json = corrupt((d) => {
-      d.fish[0].out = [0, 0, '1e999', 0, 0, 0, 0];
+      d.fish[0].out = Array.from({ length: IO.fish.outputs }, (_, i) => (i === 2 ? '1e999' : 0));
       return d;
     });
     expect(() => deserializeWorld(json)).toThrow(/save corrupt: fish\[0\]\.out\[2\]/);

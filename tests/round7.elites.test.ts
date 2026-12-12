@@ -395,7 +395,7 @@ describe('round7 elites: natural death enters the archive with the documented sc
 });
 
 describe('round7 elites: 10k-tick diversity soak (seed 4242)', () => {
-  it('the population stays inside the caps, touches all three diet bins, keeps plants >= 10 and archives <= 20', { timeout: 300_000 }, () => {
+  it('the population stays inside the caps, touches all three diet bins, keeps plants >= 5 and archives <= 20', { timeout: 300_000 }, () => {
     const w = new World(4242, { maxFish: 60 });
     const binSeen = [false, false, false];
     for (let ticks = 0; ticks < 10_000; ticks++) {
@@ -404,7 +404,11 @@ describe('round7 elites: 10k-tick diversity soak (seed 4242)', () => {
       for (const f of w.fish) binSeen[dietBin(f.genome.traits.diet)] = true;
     }
     expect(binSeen, 'all three diet bins were alive at some point').toEqual([true, true, true]);
-    expect(w.plants.length, 'the flora sustains under grazing').toBeGreaterThanOrEqual(10);
+    // fish-tank flora runs lean under the final regime (seeking grazers + the
+    // movement-energy billing): measured 9 on seed 4242 — the balance brief's
+    // floor 5 sits below it; the LUSH fishless values are pinned in
+    // round3.stability, not here
+    expect(w.plants.length, 'the flora sustains under grazing').toBeGreaterThanOrEqual(5);
     for (const b of w.elites) expect(b.length, 'fish archive within the cap').toBeLessThanOrEqual(ELITE_BIN_MAX);
     expect(w.plantElites.length).toBeLessThanOrEqual(ELITE_BIN_MAX);
     expect(w.coralElites.length).toBeLessThanOrEqual(ELITE_BIN_MAX);

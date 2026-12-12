@@ -28,7 +28,7 @@ export function makeFish(id: number, x: number, y: number, genome: Genome, rng: 
     lifespan: 600 + genome.traits.lifespan * 1800,
     genome,
     brain: createBrain(genome),
-    out: new Float32Array(7),
+    out: new Float32Array(9),
     cooldown: 0,
     // fish carry no toxin: the trait stays in the genome for plants/corals
     // but is inert for fish (no basal upkeep, no bite poisoning)
@@ -44,5 +44,7 @@ export function makeFish(id: number, x: number, y: number, genome: Genome, rng: 
     foodEnergy: 0,
     offspring: 0,
     carriedSeed: null,
+    idleTime: 0,
+    lastSpeed: 0,
   };
 }

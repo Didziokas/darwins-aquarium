@@ -6,7 +6,7 @@ import type {
 import { hash32, makeRng } from '../core/rng';
 import type { Rng } from '../core/rng';
 import {
-  IO, makeInnovationTracker,
+  IO, innovationFor, makeInnovationTracker,
 } from './genome';
 import type { AppearanceGenes, Genome, InnovationTracker } from './genome';
 import {
@@ -39,6 +39,8 @@ const OUT_FISH_REPRO = 3;
 const OUT_FISH_SEEK = 4;
 const OUT_FISH_DRAGON = 5;
 const OUT_FISH_PREY = 6;
+const OUT_FISH_PLANT = 7;
+const OUT_FISH_SEED = 8;
 const OUT_PLANT_REPRO = 1;
 const OUT_PLANT_TOXIN = 2;
 const OUT_PLANT_SEED = 3;
@@ -67,7 +69,10 @@ const WORM_SINK_SPEED = 30;       // manual cursor worms sink to the seabed at t
 const DRAGONFLY_CLIMB_SPEED = 20; // manual cursor dragonflies climb into the top band
 const SEEK_TURN_GAIN = 3;        // proportional heading gain while chasing
 const SEEK_TURN_BOOST = 4;       // chase turn-rate multiplier over the normal rate
-const SEEK_SURGE_SPEED = 70;     // extra px/s toward the heading while chasing
+const SEEK_SURGE_SPEED = 35;     // extra px/s toward the heading while chasing
+// (70 measured 17.3 E/s seek vs 0.9 cruise at mass ~5 and collapsed the fish
+// soaks; 40 measured 7.4 E/s and still left fish-world corals at 3-7, so the
+// one allowed follow-up adjustment drops to 35: ~5.5 E/s, catches ~4 s)
 const PLANT_SENSE_R = 40;
 const CORAL_SENSE_R = 40;
 const SPORE_SPREAD = 120; // wide dispersal: spores must escape the parent's
@@ -297,6 +302,21 @@ export class World {
           g.traits.vision = rng.float(0.6, 0.95);
           g.traits.resistance = rng.float(0.1, 0.4);
         }
+        if (admitted === 0) {
+          // surface-feeder seed: the first candidate of every archive carries a
+          // strong visFood->seekDragonfly edge so surface chasing exists from
+          // the start even though the bootstrap prior is deliberately weak
+          // (constant default seeking collapsed the fish soaks)
+          const outId = IO.fish.inputs + 1 + OUT_FISH_DRAGON;
+          const seedEdge = g.connections.find((c) => c.from === 1 && c.to === outId);
+          if (seedEdge) seedEdge.weight = 2.0;
+          else {
+            g.connections.push({
+              innovation: innovationFor(this.innovation, 1, outId),
+              from: 1, to: outId, weight: 2.0, enabled: true,
+            });
+          }
+        }
         if (eliteAdmit(this.elites[bin], g, 0)) admitted++;
       }
     }
@@ -489,10 +509,48 @@ export class World {
     return f;
   }
 
+  /**
+   * Flora anchor spacing: plants and corals all anchor on the ground, so no
+   * two anchors may sit closer than floraAnchorGap px in x (same species or
+   * cross-type). Returns the requested x when free, otherwise walks outward
+   * deterministically (+gap, -gap, +2*gap, -2*gap, ... up to the world edge)
+   * and returns the first free anchor. Consumes no rng, so anchor resolution
+   * never disturbs the world's random stream. The walk always succeeds while
+   * the flora caps (maxPlants + maxCorals) stay well under
+   * WORLD_W / floraAnchorGap; the trailing integer scan is a defensive
+   * fallback that keeps that guarantee explicit.
+   */
+  private freeFloraAnchor(x: number): number {
+    const gap = this.config.floraAnchorGap;
+    const blocked = (ax: number): boolean => {
+      for (const p of this.plants) {
+        if (Math.abs(p.x - ax) < gap) return true;
+      }
+      for (const c of this.corals) {
+        if (Math.abs(c.x - ax) < gap) return true;
+      }
+      return false;
+    };
+    if (!blocked(x)) return x;
+    for (let off = gap; off <= WORLD_W; off += gap) {
+      const plus = x + off;
+      if (plus < WORLD_W && !blocked(plus)) return plus;
+      const minus = x - off;
+      if (minus >= 0 && !blocked(minus)) return minus;
+    }
+    for (let ax = 0; ax < WORLD_W; ax += gap) {
+      if (!blocked(ax)) return ax;
+    }
+    return x;
+  }
+
   spawnPlant(x: number, _y: number, genome?: Genome): Plant {
+    // anchor resolved first (no rng consumed); the anchor always exists while
+    // the flora caps stay under WORLD_W / floraAnchorGap
+    const ax = this.freeFloraAnchor(x);
     const g = genome ?? this.eliteFloraGenome('plant');
     // plants root on the sea floor; the y parameter is kept for API compatibility
-    const p = makePlant(this.nextId++, x, this.groundY(x), g, this.rng);
+    const p = makePlant(this.nextId++, ax, this.groundY(ax), g, this.rng);
     this.species.assign(g);
     this.plants.push(p);
     this.births++;
@@ -500,9 +558,10 @@ export class World {
   }
 
   spawnCoral(x: number, _y: number, genome?: Genome): Coral {
+    const ax = this.freeFloraAnchor(x);
     const g = genome ?? this.eliteFloraGenome('coral');
     // corals sit on the sea floor; the y parameter is kept for API compatibility
-    const c = makeCoral(this.nextId++, x, this.groundY(x), g, this.rng);
+    const c = makeCoral(this.nextId++, ax, this.groundY(ax), g, this.rng);
     this.species.assign(g);
     this.corals.push(c);
     this.births++;
@@ -723,15 +782,18 @@ export class World {
     }
 
     // 4. movement + drag + bounds every tick, using the last outputs
-    //    (seekHide/seekDragonfly/seekPrey steering happens before integration)
+    //    (seek steering happens before integration; later locks win heading
+    //    conflicts, so the priority order is dragonfly > prey > plant > seed)
     for (const f of this.fish) {
       const px = f.x;
       const py = f.y;
       this.applySeekHide(f, dt);
       const lockedDragon = this.applySeekDragonfly(f, dt);
       const lockedPrey = this.applySeekPrey(f, dt);
+      const lockedPlant = this.applySeekPlant(f, dt);
+      const lockedSeed = this.applySeekSeed(f, dt);
       integrateFish(f, dt, this.config);
-      if (lockedDragon || lockedPrey) {
+      if (lockedDragon || lockedPrey || lockedPlant || lockedSeed) {
         // chase surge: direct speed toward the heading on top of the
         // drag-limited physics (quadratic drag caps cruise at ~24 px/s, far
         // too slow to close a chase inside the catch window). Keyed on an
@@ -743,7 +805,18 @@ export class World {
       }
       // sea floor: the fish's lower edge rests on the terrain at its current x
       f.y = Math.min(f.y, this.groundY(f.x) - f.size / 2 - 1);
-      f.distance += Math.sqrt((f.x - px) * (f.x - px) + (f.y - py) * (f.y - py));
+      const moved = Math.sqrt((f.x - px) * (f.x - px) + (f.y - py) * (f.y - py));
+      f.distance += moved;
+      // effective speed of THIS tick (integration + surge + clamps): the
+      // movement-energy charge in step 5 bills this, so the seek surge costs
+      // energy like any other speed
+      f.lastSpeed = moved / dt;
+      // idle watch: a non-hiding fish below the speed threshold accumulates
+      // idle time and dies at idleDeathSeconds (step 14); movement or hiding
+      // resets the timer
+      if (f.hiding) f.idleTime = 0;
+      else if (Math.sqrt(f.vx * f.vx + f.vy * f.vy) < this.config.idleSpeedThreshold) f.idleTime += dt;
+      else f.idleTime = 0;
     }
 
     // 5. metabolism (basal, scaled by toxin/resistance upkeep, + move); wounds
@@ -944,14 +1017,15 @@ export class World {
           * (c.size - before);
       }
       // larvae drive OR saturation: the brain's larvae output is the usual
-      // drive, but a coral at >= 50% energy splits regardless — surveys of the
-      // fishless reef showed saturated non-spawning genotypes (their larvae
-      // output pinned low by negative weights no bias prior can fix) hoarding
-      // the vent input while the reef floor-rode at MIN_CORALS. Threshold is
-      // sensitive: 0.6 reproduces the old floor-riding trajectory, 0.5
-      // sustains a 10-16-coral reef (seed 777, 30k). Spawning still pays the
-      // full provision and respects cooldown/crowd/settlement gates.
-      const saturated = c.energy >= 0.5 * c.maxEnergy;
+      // drive, but a coral above half energy splits regardless — surveys of
+      // the fishless reef showed saturated non-spawning genotypes (their
+      // larvae output pinned low by negative weights no bias prior can fix)
+      // hoarding the vent input while the reef floor-rode at MIN_CORALS.
+      // Strictly above the 0.5 spawn energy so a fresh coral must grow before
+      // splitting; threshold is sensitive (0.6 reproduces the old
+      // floor-riding trajectory). Spawning still pays the full provision and
+      // respects cooldown/crowd/settlement gates.
+      const saturated = c.energy > 0.5 * c.maxEnergy;
       if (this.lastOut(c, OUT_CORAL_LARVAE) <= 0.5 && !saturated) continue;
       if (this.corals.length >= this.config.maxCorals) continue; // cap-safe: no spawn-then-drop
       if (c.energy <= reproThreshold(c, this.config) || c.cooldown !== 0) continue;
@@ -1293,17 +1367,20 @@ export class World {
     // 14. remove dead: fatally wounded fish always die; the death is credited
     //     as a predation kill only while the last fish that bit this one is
     //     still alive within PREDATOR_CREDIT_TICKS of the bite, otherwise it
-    //     is a normal death (falling corpse); then enforce caps
+    //     is a normal death (falling corpse); idle fish (never moved for
+    //     idleDeathSeconds while not hiding) die the same normal way; then
+    //     enforce caps
     for (let i = this.fish.length - 1; i >= 0; i--) {
       const f = this.fish[i];
       const fatallyWounded = f.wounds >= healthThreshold(f);
+      const idleDead = !f.hiding && f.idleTime >= this.config.idleDeathSeconds;
       let killer: Fish | undefined;
       if (fatallyWounded && f.lastBiterId >= 0
         && this.tick - f.lastBiteTick <= PREDATOR_CREDIT_TICKS) {
         const k = this.fishById.get(f.lastBiterId);
         if (k !== undefined && k !== f) killer = k;
       }
-      if (!fatallyWounded && f.energy > 0 && f.age <= f.lifespan) continue;
+      if (!fatallyWounded && !idleDead && f.energy > 0 && f.age <= f.lifespan) continue;
       this.fish.splice(i, 1);
       this.deaths++;
       // natural deaths (starvation, age, wounds) evaluate for the elite
@@ -1839,6 +1916,7 @@ export class World {
    */
   private applySeekDragonfly(f: Fish, dt: number): boolean {
     if (this.lastOut(f, OUT_FISH_DRAGON) <= 0.5) return false;
+    const seekR2 = this.config.seekRange * this.config.seekRange;
     let bestIdx = -1;
     let bestD2 = Infinity;
     let bx = 0;
@@ -1850,6 +1928,7 @@ export class World {
       const dx = fd.x - f.x;
       const dy = fd.y - f.y;
       const d2 = dx * dx + dy * dy;
+      if (d2 > seekR2) continue; // out of seek range: no lock, no surge
       if (d2 < bestD2) {
         bestD2 = d2;
         bestIdx = i;
@@ -1888,6 +1967,7 @@ export class World {
   private applySeekPrey(f: Fish, dt: number): boolean {
     if (this.lastOut(f, OUT_FISH_PREY) <= 0.5) return false;
     if (f.genome.traits.diet <= DIET_PREY_MIN) return false;
+    const seekR2 = this.config.seekRange * this.config.seekRange;
     let best: Fish | undefined;
     let bestD2 = Infinity;
     const fish = this.fish;
@@ -1898,9 +1978,81 @@ export class World {
       const dx = e.x - f.x;
       const dy = e.y - f.y;
       const d2 = dx * dx + dy * dy;
+      if (d2 > seekR2) continue; // out of seek range: no lock, no surge
       if (d2 < bestD2) {
         bestD2 = d2;
         best = e;
+      }
+    }
+    if (best === undefined) return false;
+    const diff = wrapAngle(Math.atan2(best.y - f.y, best.x - f.x) - f.heading);
+    f.heading = wrapAngle(
+      f.heading + clamp(SEEK_TURN_GAIN * diff, -1, 1) * SEEK_TURN_BOOST * (12 / (6 + f.size)) * dt,
+    );
+    f.out[0] = 1; // full thrust while chasing
+    f.out[1] = 0;
+    return true;
+  }
+
+  /**
+   * seekPlant: when the output fires and the fish is herbivore-leaning, it
+   * locks onto the nearest plant foliage center within seek range with the
+   * same strong steering as the other seeks. It never auto-bites: plant
+   * eating still requires the bite output (see findEdible). Carnivores have
+   * no valid target, so the output is inert for them.
+   */
+  private applySeekPlant(f: Fish, dt: number): boolean {
+    if (this.lastOut(f, OUT_FISH_PLANT) <= 0.5) return false;
+    if (f.genome.traits.diet >= DIET_PLANT_MAX) return false;
+    const seekR2 = this.config.seekRange * this.config.seekRange;
+    let best: Plant | undefined;
+    let bestD2 = Infinity;
+    const plants = this.plants;
+    for (let i = 0; i < plants.length; i++) {
+      const p = plants[i];
+      const fx = p.x;
+      const fy = p.y - p.height; // foliage center
+      const dx = fx - f.x;
+      const dy = fy - f.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > seekR2) continue; // out of seek range: no lock, no surge
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = p;
+      }
+    }
+    if (best === undefined) return false;
+    const diff = wrapAngle(Math.atan2(best.y - best.height - f.y, best.x - f.x) - f.heading);
+    f.heading = wrapAngle(
+      f.heading + clamp(SEEK_TURN_GAIN * diff, -1, 1) * SEEK_TURN_BOOST * (12 / (6 + f.size)) * dt,
+    );
+    f.out[0] = 1; // full thrust while chasing
+    f.out[1] = 0;
+    return true;
+  }
+
+  /**
+   * seekSeed: when the output fires and the fish is not a carnivore, it locks
+   * onto the nearest drifting seed within seek range with the same strong
+   * steering as the other seeks. Seeds are eaten passively on overlap (the
+   * existing seed-eating path) — this output only closes the distance.
+   */
+  private applySeekSeed(f: Fish, dt: number): boolean {
+    if (this.lastOut(f, OUT_FISH_SEED) <= 0.5) return false;
+    if (f.genome.traits.diet > DIET_PLANT_MAX) return false;
+    const seekR2 = this.config.seekRange * this.config.seekRange;
+    let best: Seed | undefined;
+    let bestD2 = Infinity;
+    const seeds = this.seeds;
+    for (let i = 0; i < seeds.length; i++) {
+      const s = seeds[i];
+      const dx = s.x - f.x;
+      const dy = s.y - f.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > seekR2) continue; // out of seek range: no lock, no surge
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = s;
       }
     }
     if (best === undefined) return false;

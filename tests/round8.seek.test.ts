@@ -1,15 +1,18 @@
 /**
- * Round-8 final contract: the two new fish outputs and the surface-feeding /
- * predation chase regime, plus the seed diet gate, the elite spawn toggles
- * and the v8 out-buffer width.
+ * Final-surface contract (rounds 8-9): the fish seek outputs and the
+ * surface-feeding / predation / grazing chase regime, plus the seed diet
+ * gate, the elite spawn toggles and the out-buffer width.
  *
  * Facts pinned here (verified against src, 2026-12-12):
- * - Fish IO is 25 inputs / 7 outputs: ids 26 thrust, 27 turn, 28 bite,
- *   29 reproduce, 30 seekHide, 31 seekDragonfly, 32 seekPrey; the live fish
- *   out buffer has 7 slots and both new outputs have bootstrap priors
- *   (visFood->31, visFood->32, pinned in stage2.bootstrap).
- * - seekDragonfly ACTIVE: a dragonfly inside bite range (size*0.8+4) is
- *   swallowed DIRECTLY in the movement stage — full remaining energy into
+ * - Fish IO is 25 inputs / 9 outputs: ids 26 thrust, 27 turn, 28 bite,
+ *   29 reproduce, 30 seekHide, 31 seekDragonfly, 32 seekPrey, 33 seekPlant,
+ *   34 seekSeed; the live fish out buffer has 9 slots. The four seek outputs
+ *   carry bootstrap priors (visFood->31/32, visCover->33, seedDx->34; pinned
+ *   in stage2.bootstrap).
+ * - ALL seeks are gated by config.seekRange (200 px): a target beyond it
+ *   produces no lock, no steering, no surge.
+ * - seekDragonfly ACTIVE: a dragonfly inside consumption range (size*0.8+4)
+ *   is swallowed DIRECTLY in the movement stage — full remaining energy into
  *   energy/foodEnergy, no bite output, no bite cost, no cooldown. INACTIVE:
  *   dragonflies go through the normal bite path (2x-attempt transfers,
  *   cooldown, food removed only when ground down to 0).
@@ -17,18 +20,22 @@
  *   nearest valid prey (size <= 0.75x, not hiding, not own child) but NEVER
  *   auto-wounds — kills still need the bite output. Inert for herbivores
  *   (diet <= 0.33) and when no valid prey exists (no surge without a lock).
+ * - seekPlant (diet < 0.67): steers at the nearest plant FOLIAGE CENTER,
+ *   never auto-bites. seekSeed (diet <= 0.67): steers at the nearest seed;
+ *   seeds are eaten passively on overlap without any output.
  * - Carnivores (diet > 0.67) cannot passively eat seeds; herbivores and
  *   omnivores (diet <= 0.67) consume an overlapping seed: +half energy,
  *   foodEnergy += half, gut carries {genome, half, parentId}.
  * - Elite toggles: eliteSpawning (master) and eliteFish/elitePlants/
  *   eliteCorals (per type) gate the genome-less spawn paths; off-path spawns
  *   fall back to bootstrapGenome.
- * - SAVE_VERSION 8 (round-trip/rejection coverage lives in stage4.persistence,
+ * - SAVE_VERSION 9 (round-trip/rejection coverage lives in stage4.persistence,
  *   which pins the version symbolically).
  */
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONFIG, WORLD_H } from '../src/core/config';
+import { DEFAULT_CONFIG, DT, WORLD_H } from '../src/core/config';
 import { World } from '../src/sim/world';
+import { basalCost, moveCost } from '../src/sim/energy';
 import { IO } from '../src/sim/genome';
 import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
 
@@ -79,31 +86,33 @@ function genomeJson(g: Genome): string {
   return JSON.stringify({ nodes: g.nodes, connections: g.connections, traits: g.traits, appearance: g.appearance });
 }
 
-describe('round8: fish output surface (7 outputs, out buffer, node ids)', () => {
-  it('fish IO declares 25 inputs / 7 outputs with seekDragonfly and seekPrey last', () => {
-    expect(IO.fish.outputs).toBe(7);
-    expect(IO.fish.outputNames.slice(5)).toEqual(['seekDragonfly', 'seekPrey']);
+describe('round9: fish output surface (9 outputs, out buffer, node ids)', () => {
+  it('fish IO declares 25 inputs / 9 outputs with the two plant-side seeks last', () => {
+    expect(IO.fish.outputs).toBe(9);
+    expect(IO.fish.outputNames.slice(5)).toEqual(['seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed']);
   });
 
-  it('a live fish carries a 7-slot out buffer whose brain covers output nodes 26..32', () => {
+  it('a live fish carries a 9-slot out buffer whose brain covers output nodes 26..34', () => {
     const w = new World(81, { ...QUIET, maxFish: 1 });
-    const f = w.spawnFish(320, 100, fishGenome({}, [], { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100 }));
-    // live buffer is 7 wide (IO.fish.outputs); persistence validates the same
+    const f = w.spawnFish(320, 100, fishGenome({}, [], {
+      26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: -100,
+    }));
+    // live buffer is 9 wide (IO.fish.outputs); persistence validates the same
     // width on save (stage4 round-trips it bit-exactly)
-    expect(f.out.length).toBe(7);
-    for (const id of [26, 27, 28, 29, 30, 31, 32]) {
+    expect(f.out.length).toBe(9);
+    for (const id of [26, 27, 28, 29, 30, 31, 32, 33, 34]) {
       expect(f.brain.nodeIds, `output node ${id} present`).toContain(id);
     }
   });
 });
 
-describe('round8: the seed diet gate (passive seed eating)', () => {
+describe('round9: the seed diet gate (passive seed eating)', () => {
   function overlapSeed(diet: number): { w: World; f: ReturnType<World['spawnFish']>; seed: ReturnType<World['spawnSeed']>; energyBefore: number } {
     const w = new World(82, { ...QUIET, maxFish: 1 });
     const f = w.spawnFish(320, 100, fishGenome(
       { diet },
       [],
-      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100 },
+      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: -100 },
     ));
     const seed = w.spawnSeed(f.x, f.y, plantGenome(), 10, 999);
     seed.vx = 0; // pin the drift so the overlap is exact
@@ -140,7 +149,7 @@ describe('round8: the seed diet gate (passive seed eating)', () => {
   });
 });
 
-describe('round8: seekDragonfly — direct swallow vs the normal bite path', () => {
+describe('round9: seekDragonfly — direct swallow vs the normal bite path', () => {
   it('seek ACTIVE swallows an in-range dragonfly whole: full energy, no bite cost, no cooldown', () => {
     const w = new World(83, { ...QUIET, maxFish: 1 });
     const f = w.spawnFish(600, 100, fishGenome(
@@ -184,7 +193,7 @@ describe('round8: seekDragonfly — direct swallow vs the normal bite path', () 
   });
 });
 
-describe('round8: seekPrey — chase without the kill', () => {
+describe('round9: seekPrey — chase without the kill', () => {
   function chaseSetup(seekerDiet: number): { w: World; seeker: ReturnType<World['spawnFish']>; prey: ReturnType<World['spawnFish']> } {
     const w = new World(85, { ...QUIET, maxFish: 2 });
     // seeker size trait 1 -> size 20 so the small fish passes the 0.75x gate
@@ -197,7 +206,7 @@ describe('round8: seekPrey — chase without the kill', () => {
     const prey = w.spawnFish(330, 100, fishGenome(
       { diet: 0.2 },
       [],
-      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100 },
+      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: -100 },
     ));
     return { w, seeker, prey };
   }
@@ -226,7 +235,7 @@ describe('round8: seekPrey — chase without the kill', () => {
   });
 });
 
-describe('round8: elite spawn toggles', () => {
+describe('round9: elite spawn toggles', () => {
   const S = 5151;
 
   function spawnSet(overrides: Partial<typeof DEFAULT_CONFIG>): {
@@ -269,14 +278,28 @@ describe('round8: elite spawn toggles', () => {
         .not.toBe(genomeJson(allOn.plants[i % 2]));
     }
     // bootstrap signature: on the ~70% prior share the thrust bias is exactly
-    // 0.6 and the full prior set rides along (deterministic for this seed)
+    // 0.6 and the full prior set rides along. Three spawns are too few to pin
+    // the 30% random share, so a dedicated 12-spawn world pins the band
+    // (deterministic for this seed: 9 of 12 carry the bias).
     let withBias = 0;
     for (const g of masterOff.fish) {
       const thrust = g.nodes.find((n) => n.id === IO.fish.inputs + 1)!;
       if (thrust.bias === 0.6) withBias++;
     }
     expect(withBias, 'bootstrap bias-0.6 share').toBeGreaterThanOrEqual(1);
-    expect(withBias, 'not every spawn is a prior carrier (30% random share)').toBeLessThan(3);
+    const sig = new World(S, { eliteSpawning: false });
+    const biasCount = (n: number): number => {
+      let c = 0;
+      for (let i = 0; i < n; i++) {
+        const g = sig.spawnFish(100 + i * 7, 100).genome;
+        const thrust = g.nodes.find((nd) => nd.id === IO.fish.inputs + 1)!;
+        if (thrust.bias === 0.6) c++;
+      }
+      return c;
+    };
+    const carriers = biasCount(12);
+    expect(carriers, 'the ~70% prior share on 12 spawns').toBeGreaterThanOrEqual(4);
+    expect(carriers, 'not every spawn is a prior carrier (30% random share)').toBeLessThan(12);
   });
 
   it('per-type toggles: elitePlants false re-randomizes ONLY plants; eliteCorals false ONLY corals', () => {
@@ -306,5 +329,232 @@ describe('round8: elite spawn toggles', () => {
       expect(genomeJson(coralsOff.corals[i]), `coral ${i} re-randomized`)
         .not.toBe(genomeJson(allOn.corals[i]));
     }
+  });
+});
+
+describe('round9: the seekRange gate (all seeks, no lock beyond 200 px)', () => {
+  it('a seek target just beyond seekRange produces NO lock: no steering, no surge, no movement', () => {
+    const w = new World(86, { ...QUIET, maxFish: 1 });
+    const f = w.spawnFish(300, 100, fishGenome(
+      { diet: 0.8 },
+      [],
+      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: 5, 32: -100, 33: -100, 34: -100 },
+    ));
+    f.out[5] = 1;
+    const fly = w.spawnDragonfly(501, 100); // d = 201 > seekRange 200
+    fly.vx = 0;
+    fly.vy = 0;
+    for (let t = 0; t < 60; t++) w.step();
+    // thrust is pinned off and no lock ever happened: bit-stationary
+    expect(f.x, 'no surge beyond seek range').toBe(300);
+    expect(f.y).toBe(100);
+    expect(w.foods.some((x) => x.id === fly.id), 'the fly is still there').toBe(true);
+  });
+
+  it('a target at exactly seekRange still locks on the first tick (the gate is inclusive)', () => {
+    const w = new World(87, { ...QUIET, maxFish: 1 });
+    const f = w.spawnFish(300, 100, fishGenome(
+      { diet: 0.8 },
+      [],
+      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: 5, 32: -100, 33: -100, 34: -100 },
+    ));
+    f.out[5] = 1;
+    const headingBefore = f.heading;
+    const fly = w.spawnDragonfly(500, 100); // d = 200: d2 == seekR2, NOT excluded
+    fly.vx = 0;
+    fly.vy = 0;
+    w.step();
+    // the lock took effect on the boundary distance itself: the chase forced
+    // full thrust and steered the heading toward the fly. (The chase does not
+    // necessarily HOLD from exactly-at-range: the first surge pushes along
+    // the still-random heading, which can drift the fish a fraction past the
+    // gate before the turn converges — pinned here is the inclusive gate.)
+    expect(f.out[0], 'the chase forced full thrust on the boundary lock').toBe(1);
+    expect(f.heading, 'the heading steered toward the target').not.toBe(headingBefore);
+  });
+
+  it('a target just inside seekRange is locked, chased down and swallowed', () => {
+    const w = new World(87, { ...QUIET, maxFish: 1 });
+    const f = w.spawnFish(300, 100, fishGenome(
+      { diet: 0.8 },
+      [],
+      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: 5, 32: -100, 33: -100, 34: -100 },
+    ));
+    f.out[5] = 1;
+    f.heading = 0; // face the target: a chase that starts with the target
+    // behind a pinned-off-thrust brain can drift out of the gate before the
+    // boosted turn converges (the surge fires along the stale heading), so
+    // the deterministic catch pins the aimed geometry
+    const fly = w.spawnDragonfly(499, 100); // d = 199 < seekRange 200
+    fly.vx = 0;
+    fly.vy = 0;
+    let caught = -1;
+    for (let t = 0; t < 900 && caught < 0; t++) {
+      w.step();
+      if (!w.foods.some((x) => x.id === fly.id)) caught = t;
+    }
+    expect(caught, 'the inside-range target is locked and swallowed').toBeGreaterThanOrEqual(0);
+    expect(caught, 'the catch window (~5 s) stays bounded').toBeLessThanOrEqual(900);
+    void f;
+  });
+});
+
+describe('round9: seekPlant / seekSeed steer but never auto-bite', () => {
+  it('seekPlant (herbivore) closes on the foliage center; the plant is never bitten', () => {
+    const w = new World(88, { ...QUIET, maxFish: 1, maxPlants: 2 });
+    // bushiness 1 -> height 72: the foliage center sits 72 px above the floor
+    const p = w.spawnPlant(330, WORLD_H, plantGenome({ bushiness: 1 }));
+    const f = w.spawnFish(300, w.groundY(300) - 60, fishGenome(
+      { diet: 0.2 },
+      [],
+      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: 5, 34: -100 },
+    ));
+    f.out[7] = 1; // OUT_FISH_PLANT (index 7)
+    const d0 = Math.hypot(p.x - f.x, (p.y - p.height) - f.y);
+    let minD = d0;
+    for (let t = 0; t < 120; t++) {
+      w.step();
+      minD = Math.min(minD, Math.hypot(p.x - f.x, (p.y - p.height) - f.y));
+    }
+    expect(minD, 'the chase closed on the foliage center').toBeLessThan(d0 - 15);
+    expect(f.foodEnergy, 'no bite ever fired (bite output pinned off)').toBe(0);
+    expect(w.plants.some((x) => x.id === p.id), 'the plant survives untouched').toBe(true);
+  });
+
+  it('seekPlant is inert for a carnivore: no lock, no surge, no movement', () => {
+    const w = new World(89, { ...QUIET, maxFish: 1, maxPlants: 2 });
+    w.spawnPlant(330, WORLD_H, plantGenome({ bushiness: 1 }));
+    const f = w.spawnFish(300, w.groundY(300) - 60, fishGenome(
+      { diet: 0.8 },
+      [],
+      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: 5, 34: -100 },
+    ));
+    f.out[7] = 1;
+    for (let t = 0; t < 30; t++) w.step();
+    expect(f.x, 'carnivores never lock onto plants').toBe(300);
+    expect(f.y).toBe(w.groundY(300) - 60);
+  });
+
+  it('seekSeed closes the distance and the seed is eaten PASSIVELY on overlap (+half, no bite)', () => {
+    const w = new World(90, { ...QUIET, maxFish: 1, maxSeeds: 8 });
+    const f = w.spawnFish(300, 100, fishGenome(
+      { diet: 0.2 },
+      [],
+      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: 5 },
+    ));
+    f.out[8] = 1; // OUT_FISH_SEED (index 8)
+    const seed = w.spawnSeed(330, 100, plantGenome(), 10, 999);
+    seed.vx = 0;
+    seed.vy = 0;
+    let eaten = -1;
+    for (let t = 0; t < 300 && eaten < 0; t++) {
+      w.step();
+      if (w.seeds.length === 0) eaten = t;
+    }
+    expect(eaten, 'the chase reached the seed').toBeGreaterThanOrEqual(0);
+    // the EAT was the passive overlap path (+half), not a bite (2x attempt)
+    expect(f.foodEnergy, 'passive half credit, not a bite transfer').toBe(5);
+    expect(f.carriedSeed, 'the gut carries the seed').not.toBeNull();
+    expect(f.carriedSeed!.parentId).toBe(999);
+  });
+
+  it('seekSeed is inert for a carnivore (they cannot eat seeds at all)', () => {
+    const w = new World(91, { ...QUIET, maxFish: 1, maxSeeds: 8 });
+    const f = w.spawnFish(300, 100, fishGenome(
+      { diet: 0.9 },
+      [],
+      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: 5 },
+    ));
+    f.out[8] = 1;
+    const seed = w.spawnSeed(330, 100, plantGenome(), 10, 999);
+    seed.vx = 0;
+    seed.vy = 0;
+    for (let t = 0; t < 30; t++) w.step();
+    expect(f.x, 'carnivores never lock onto seeds').toBe(300);
+    expect(w.seeds.some((x) => x.id === seed.id), 'the seed drifts on untouched').toBe(true);
+  });
+});
+
+describe('round9: the idle rule (20 s still, hiding and movement reset)', () => {
+  it('a motionless non-hiding fish dies at exactly idleDeathSeconds (20 s = 1200 ticks) as a normal corpse', () => {
+    const w = new World(92, { ...QUIET, maxFish: 1 });
+    const f = w.spawnFish(320, 100, fishGenome({}, [], {
+      26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: -100,
+    }));
+    let deathTick = -1;
+    for (let t = 1; t <= 1300 && deathTick < 0; t++) {
+      w.step();
+      if (!w.fish.some((x) => x.id === f.id)) deathTick = t;
+    }
+    expect(deathTick, 'the idle death lands exactly at 20 s').toBe(1200);
+    expect(w.corpses.length, 'an idle death leaves a normal corpse').toBeGreaterThanOrEqual(1);
+  });
+
+  it('hiding resets the idle timer: a hidden motionless fish survives past 20 s', () => {
+    const w = new World(93, { ...QUIET, maxFish: 1, maxPlants: 2 });
+    // dense plant (bushiness 1, height 72): a size-6 fish at its foliage
+    // center is hidden (cover 2.4 >= 1.2, see the stage1 hiding pins)
+    w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
+    const f = w.spawnFish(320, w.groundY(320) - 72, fishGenome({}, [], {
+      26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: -100,
+    }));
+    for (let t = 0; t < 1260; t++) w.step();
+    expect(w.fish.some((x) => x.id === f.id), 'alive well past the 20 s idle death').toBe(true);
+    expect(f.idleTime, 'hiding keeps the timer at zero').toBe(0);
+  });
+
+  it('movement resets the idle timer: a swimming fish survives past 20 s with a zero timer', () => {
+    const w = new World(94, { ...QUIET, maxFish: 1 });
+    // full thrust: ~20 px/s cruise; from x=320 the fish cannot reach a wall
+    // inside 21 s, so the speed stays above the threshold the whole window
+    const f = w.spawnFish(320, 100, fishGenome({}, [], {
+      26: 5, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: -100,
+    }));
+    f.out[0] = 1; // pre-seed thrust: the first think lands on tick 1 (think parity)
+    for (let t = 0; t < 1260; t++) {
+      w.step();
+      expect(f.idleTime, `timer reset at tick ${t}`).toBe(0);
+    }
+    expect(w.fish.some((x) => x.id === f.id), 'alive well past the 20 s idle death').toBe(true);
+  });
+});
+
+describe('round9: the seek surge is billed by actual displacement', () => {
+  it('a chasing fish records lastSpeed >= the surge and pays the displacement-billed move cost exactly', () => {
+    const w = new World(95, { ...QUIET, maxFish: 1 });
+    const f = w.spawnFish(600, 100, fishGenome(
+      { diet: 0.8 },
+      [],
+      { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: 5, 32: -100, 33: -100, 34: -100 },
+    ));
+    f.out[5] = 1;
+    const fly = w.spawnDragonfly(630, 100); // 30 px away: locked, not yet in consume range
+    fly.vx = 0;
+    fly.vy = 0;
+    const e0 = f.energy;
+    w.step();
+    // the surge alone adds SEEK_SURGE_SPEED (35 px/s) of displacement this
+    // tick, so the recorded effective speed clears it
+    expect(f.lastSpeed, 'displacement includes the surge').toBeGreaterThanOrEqual(35);
+    // the energy ledger bills exactly that displacement: basal + moveCost on
+    // f.lastSpeed (the sim's own accounting, recomputed here)
+    const expected = e0
+      - basalCost(f.mass, DT, DEFAULT_CONFIG) * 1
+      - moveCost(f, DT, DEFAULT_CONFIG);
+    expect(f.energy).toBeCloseTo(expected, 9);
+    // at surge speed the movement term dominates the basal term
+    expect(moveCost(f, DT, DEFAULT_CONFIG), 'the surge costs more than idle basal')
+      .toBeGreaterThan(basalCost(f.mass, DT, DEFAULT_CONFIG));
+    void fly;
+  });
+
+  it('a stationary fish records lastSpeed 0 and pays no movement cost', () => {
+    const w = new World(96, { ...QUIET, maxFish: 1 });
+    const f = w.spawnFish(600, 100, fishGenome({}, [], {
+      26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: -100,
+    }));
+    w.step();
+    expect(f.lastSpeed).toBe(0);
+    expect(moveCost(f, DT, DEFAULT_CONFIG)).toBe(0);
   });
 });

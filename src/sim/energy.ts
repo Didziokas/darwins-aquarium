@@ -9,11 +9,15 @@ export function lightAt(y: number, config: WorldConfig): number {
 
 /**
  * P_move = moveCostK * (1/eta) * 0.5 * m * v^2 over dt, where the swim
- * efficiency gene sets eta = 0.5 + traits.efficiency (0.5..1.5).
+ * efficiency gene sets eta = 0.5 + traits.efficiency (0.5..1.5). The speed is
+ * the ACTUAL displacement of the last movement tick (f.lastSpeed, recorded
+ * after integration + seek surge + terrain clamps), so direct seek-surge
+ * displacement is billed like any other speed instead of riding free on the
+ * pre-surge velocity.
  */
 export function moveCost(f: Fish, dt: number, config: WorldConfig): number {
   const eta = 0.5 + f.genome.traits.efficiency;
-  return (config.moveCostK * (1 / eta) * 0.5 * f.mass * (f.vx * f.vx + f.vy * f.vy)) * dt;
+  return (config.moveCostK * (1 / eta) * 0.5 * f.mass * f.lastSpeed * f.lastSpeed) * dt;
 }
 
 /** P_basal = basal * m^0.75 over dt. */
