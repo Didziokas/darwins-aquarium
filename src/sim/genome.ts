@@ -13,7 +13,7 @@ export interface TraitGenes {
   repro: number;       // 0..1 -> reproduction energy threshold 0.4..0.9 of max
   /** 0..1 -> reproduction invest fraction 20%..60% of adult maxEnergy per litter. */
   reproEnergy: number;
-  /** 0..1 -> litter size 1..4 (round(young * 3) + 1). */
+  /** 0..1 -> litter size 2..4 (round(young * 2) + 2); one child is a clone. */
   young: number;
   lifespan: number;    // 0..1 -> 60..240 s
   diet: number;        // 0..1 herbivore..carnivore; plants eaten below 0.67, fish prey above 0.33
@@ -126,7 +126,8 @@ export const TRAIT_KEYS: readonly Exclude<keyof TraitGenes, 'efficiency'>[] = ['
  * Trait defaults for saves written before a trait existed (validated saves
  * predate the diet, reproEnergy, young and defense genes): diet defaults to
  * dietary neutrality, reproEnergy to the invest midpoint, young to a
- * single-child litter, defense to always-defend (the pre-defense behavior).
+ * two-child litter (the minimum), defense to always-defend (the pre-defense
+ * behavior).
  * Applied by the persistence validateGenome path.
  */
 export const TRAIT_DEFAULTS: Partial<Record<Exclude<keyof TraitGenes, 'efficiency'>, number>> = {

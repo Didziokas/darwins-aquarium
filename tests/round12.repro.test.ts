@@ -1,9 +1,10 @@
 /**
  * Round-12 reproduction contract (fish):
  *
- * - `young` gene -> litter size 1 + round(young * 3) = 1..4 children per
+ * - `young` gene -> litter size 2 + round(young * 2) = 2..4 children per
  *   birth, all spawned in the same step; the `offspring` stat increments by
- *   the whole (room-clamped) litter.
+ *   the whole (room-clamped) litter. The first child is an exact clone of the
+ *   spawning parent; the rest take the normal recombined/mutated path.
  * - `reproEnergy` gene -> invest fraction 0.2 + 0.4 * reproEnergy of the
  *   parent's ADULT maxEnergy (20%..60%); the parent pays invest + cRepro*mass
  *   and must be able to afford the whole cost or nothing happens.
@@ -74,10 +75,10 @@ function reproWorld(seed: number, maxFish: number): { w: World; spawnParent: (tr
   return { w, spawnParent };
 }
 
-describe('round12 repro: young gene -> litter 1..4', () => {
-  // litter = 1 + Math.round(clamp(young, 0, 1) * 3)
+describe('round12 repro: young gene -> litter 2..4', () => {
+  // litter = 2 + Math.round(clamp(young, 0, 1) * 2)
   const CASES: [young: number, litter: number][] = [
-    [0, 1], [0.2, 2], [0.4, 2], [0.6, 3], [1, 4],
+    [0, 2], [0.2, 2], [0.4, 3], [0.6, 3], [1, 4],
   ];
 
   for (const [young, litter] of CASES) {
@@ -90,13 +91,17 @@ describe('round12 repro: young gene -> litter 1..4', () => {
       expect(parent.offspring, 'offspring increments by the litter').toBe(litter);
       const children = w.fish.filter((f) => f.parentId === parent.id);
       expect(children).toHaveLength(litter);
-      // every child carries a fresh recombined/mutated genome (speciesId 0
-      // until the registry re-clusters it)
       for (const c of children) {
         expect(c.parentId).toBe(parent.id);
         expect(c.id, 'children are distinct fish').not.toBe(parent.id);
       }
       expect(new Set(children.map((c) => c.id)).size).toBe(litter);
+      // exactly the first child is an exact genome clone of the spawning parent
+      const clone = children.filter(
+        (c) => JSON.stringify(c.genome) === JSON.stringify(parent.genome),
+      );
+      expect(clone, 'one child is an exact clone of the parent').toHaveLength(1);
+      expect(clone[0]).toBe(children[0]);
     });
   }
 

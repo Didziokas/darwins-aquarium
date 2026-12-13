@@ -252,7 +252,7 @@ function validateGenome(raw: unknown, what: string): Genome {
   for (const key of TRAIT_KEYS) {
     if (!(key in traitsRaw)) {
       // saves written before a gene existed default it (diet neutrality,
-      // reproEnergy invest midpoint, single-child young litter)
+      // reproEnergy invest midpoint, the two-child minimum young litter)
       const dflt = TRAIT_DEFAULTS[key];
       if (dflt !== undefined) {
         traits[key] = dflt;

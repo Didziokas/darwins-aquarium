@@ -14,7 +14,7 @@
  *   cost is paid, and enforceCap never performs birth-time replacement (even
  *   a maximum-litter young=1 reproducer).
  * - Round-12 litter contract: a wired reproducer spawns its whole litter
- *   (young gene 1..4) in one step, offspring increments by the litter, the
+ *   (young gene 2..4) in one step, offspring increments by the litter, the
  *   children split 0.9 * invest (invest = reproEnergy-mapped fraction of the
  *   ADULT maxEnergy) and are born at half the parent's current size.
  * - Lifetime performance stats accumulate (fish distance/foodEnergy/offspring,
@@ -354,7 +354,7 @@ describe('round7 elites: performance stats accumulate', () => {
     ));
     parent.energy = 0.9 * parent.maxEnergy;
     for (let t = 0; t < 30 && parent.offspring === 0; t++) w.step();
-    // litter = 1 + round(young * 3) = 4: offspring jumped by the whole litter
+    // litter = 2 + round(young * 2) = 4: offspring jumped by the whole litter
     expect(parent.offspring, 'offspring counts the whole litter').toBe(4);
     const children = w.fish.filter((x) => x.parentId === parent.id);
     expect(children, 'every child carries the parent link').toHaveLength(4);

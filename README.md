@@ -99,11 +99,12 @@ Production build: `npm run build` then `npm run preview`.
   (0.33 < diet ≤ 0.67: everything edible) and carnivores (diet > 0.67: prey fish, worms and
   dragonflies). Omnivores pay a **50 % gain penalty on every source** (the target loses exactly
   what the omnivore gains — energy stays conserved). Fish bites on fish deal damage only —
-  fish-eaters are paid only on a full kill, with 50 % of the victim's size-contained energy +
+  fish-eaters are paid only on a full kill, with 50 % of an **adult** victim's body value +
   50 % of its stored energy (omnivores: half of that), while the other half of the stored energy
-  dissolves into the water; a herbivore kill (possible via `seekPrey`) pays nothing; an unrelated
-  carnivore victim is half-value flesh (50 % of the normal reward), and killing a fish related
-  within 10 generations (kin-gated cannibalism) pays nothing. Herbivores and
+  dissolves into the water; **pre-adult victims pay only their stored energy** (a half-size newborn
+  must not be worth an adult body), a herbivore kill (possible via `seekPrey`) pays nothing; an
+  unrelated carnivore victim is half-value flesh (50 % of the normal reward), and killing a fish
+  related within 10 generations (kin-gated cannibalism) pays nothing. Herbivores and
   omnivores also **counter-bite any fish that bites them** automatically: 50 % / 75 % of the normal
   bite cost for the same damage, no energy for herbivores and 10 % of the regular transfer taken
   from the attacker for omnivores. The counter is fish-only and never chains into another defense;
@@ -112,14 +113,15 @@ Production build: `npm run build` then `npm run preview`.
   with size and current energy, and a heritable `biteForce` gene raises damage and bite cost while
   making the fish bigger — bigger fish are harder to kill, starving ones die easily.
 - **Reproduction (fish)**: two heritable genes shape it — `reproEnergy` scales the invested energy
-  from 20 % to 60 % of the parent's adult `maxEnergy`, and `young` sets the litter size 1–4.
+  from 20 % to 60 % of the parent's adult `maxEnergy`, and `young` sets the litter size 2–4.
   A parent above its `repro` energy threshold pays `invest + cRepro·mass` and spawns its litter at
   its own position; the children split **90 % of the invest** evenly as their starting energy
-  (capped by each child's adult storage capacity). Every child is born at **half the parent's
-  current size** and grows linearly to its adult size (12–48 px, from the `size`/`biteForce`
-  genes) over its first 10 s. Hand-edited save files missing these traits default to
-  `reproEnergy = 0.5` and `young = 0` (single-child litters); saves from before the 2x-tank
-  round (format v9) are rejected by version, not silently migrated.
+  (capped by each child's adult storage capacity). **One child is an exact clone of the spawning
+  parent** (no mutation); the rest take the normal recombined/mutated path. Every child is born at
+  **half the parent's current size** and grows linearly to its adult size (12–48 px, from the
+  `size`/`biteForce` genes) over its first 10 s. Hand-edited save files missing these traits default
+  to `reproEnergy = 0.5` and `young = 0` (a two-child litter, the minimum); saves from before the
+  2x-tank round (format v9) are rejected by version, not silently migrated.
 - **Tank scale**: the world is 2560×1440 (2× the original 1280×720; the canvas CSS-scales to the
   viewport), with adult fish 12–48 px long, plants 80–360 px tall and corals 12–60 px wide. The
   plant and coral sprites roughly doubled in width with their bodies (plant canvas max 47 px vs

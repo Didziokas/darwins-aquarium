@@ -267,8 +267,8 @@ describe('stage1 world: reproduction plumbing', () => {
     // floor must not fill the world with maintenance fish around the pair
     const w = new World(13, { maxFish: 3 });
     spawnParityDummy(w);
-    // input 11 = energyFrac, output 29 = reproduce; young 0 -> litter 1,
-    // reproEnergy 0.5 (the trait default) -> invest = 0.4 * ADULT maxEnergy
+    // input 11 = energyFrac, output 29 = reproduce; young 0 -> litter 2, but
+    // this world has room for only one child, reproEnergy 0.5 -> invest 0.4*max
     const parent = w.spawnFish(320, 180, fishGenome(
       { size: 0.5, repro: 0, young: 0, reproEnergy: 0.5 }, [[11, 29, 10]],
     ));
@@ -382,13 +382,15 @@ describe('stage1 world: ambient grid', () => {
     // the round-13 scale-match tuning (fish mass = size^2 * 0.01 — the ulp
     // shift comes from the floor fish's changed metabolism feeding the grid),
     // and the round-16 kill-reward fix (small newborn/adult reward changes
-    // shift the long-tail corpse decay by ~2e-7 relative).
+    // shift the long-tail corpse decay by ~2e-7 relative), and the round-17
+    // two-child/clone reproduction change (one extra newborn per litter shifts
+    // the same trace by another ~3e-7 relative).
     // The 4x-linear-larger world dilutes the pulse across 16x the cells, so
     // the absolute values are far smaller than the round-3 pins — they are
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    expect(seen[2]).toBe(5.541935923617413e-22);
+    expect(seen[2]).toBe(5.541919262875094e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

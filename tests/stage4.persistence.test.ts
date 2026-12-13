@@ -514,7 +514,7 @@ describe('stage4: old saves default round-12 fish fields', () => {
     // birthSize/adultSize fall back to the saved size (no growth in progress)
     expect(loaded.birthSize).toBe(loaded.size);
     expect(loaded.adultSize).toBe(loaded.size);
-    // reproEnergy invest midpoint, single-child young litter (TRAIT_DEFAULTS)
+    // reproEnergy invest midpoint, young 0 = the two-child minimum (TRAIT_DEFAULTS)
     expect(loaded.genome.traits.reproEnergy).toBe(0.5);
     expect(loaded.genome.traits.young).toBe(0);
   });

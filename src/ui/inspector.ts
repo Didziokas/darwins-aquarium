@@ -226,9 +226,9 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       geneValues.get('biteForce')!.textContent = genome.traits.biteForce.toFixed(2);
       geneValues.get('defense')!.textContent = genome.traits.defense.toFixed(2);
       geneValues.get('reproEnergy')!.textContent = genome.traits.reproEnergy.toFixed(2);
-      // the young gene reads as its litter-size meaning: 1..4 children
+      // the young gene reads as its litter-size meaning: 2..4 children
       const young = genome.traits.young;
-      geneValues.get('young')!.textContent = (1 + Math.round(young * 3)) + ' (' + young.toFixed(2) + ')';
+      geneValues.get('young')!.textContent = (2 + Math.round(young * 2)) + ' (' + young.toFixed(2) + ')';
     }
     for (const key of APPEARANCE_ROWS) {
       geneValues.get(key)!.textContent = genome.appearance[key].toFixed(2);

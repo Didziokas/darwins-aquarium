@@ -1290,10 +1290,12 @@ export class World {
       if (this.lastOut(f, OUT_FISH_REPRO) <= 0.5) continue;
       if (f.cooldown !== 0) continue;
       if (f.energy <= reproThreshold(f, this.config)) continue;
-      // litter of 1..4 (young gene), invest 20%..60% of the parent's ADULT
-      // maxEnergy; children are born at half the parent's current size (task-1
-      // growth plumbing) and split 90% of the invest as their endowment
-      const litter = 1 + Math.round(clamp(f.genome.traits.young, 0, 1) * 3);
+      // litter of 2..4 (young gene; two is the floor), invest 20%..60% of the
+      // parent's ADULT maxEnergy; children are born at half the parent's
+      // current size (task-1 growth plumbing) and split 90% of the invest as
+      // their endowment. The first child is an EXACT clone of the spawning
+      // parent (no mutation); the rest use the normal recombined/mutated path.
+      const litter = 2 + Math.round(clamp(f.genome.traits.young, 0, 1) * 2);
       const room = this.config.maxFish - this.fish.length;
       if (room <= 0) break;
       const n = Math.min(litter, room);
@@ -1303,7 +1305,9 @@ export class World {
       const mate = this.findMate(f);
       const endowment = 0.9 * invest / n; // the full 0.9*invest total splits over the spawned children
       for (let c = 0; c < n; c++) {
-        const g = offspringGenome(f.genome, mate ? mate.genome : null, this.rng, this.innovation);
+        const g = c === 0
+          ? cloneGenome(f.genome)
+          : offspringGenome(f.genome, mate ? mate.genome : null, this.rng, this.innovation);
         const child = this.spawnFish(f.x, f.y, g, f.id, 0.5 * f.size);
         child.energy = Math.min(child.maxEnergy, endowment);
       }
