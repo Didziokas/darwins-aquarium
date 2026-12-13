@@ -57,6 +57,15 @@ export interface Plant {
   height: number;                   // px grown so far (8..90)
   maxHeight: number;
   energy: number; maxEnergy: number;
+  /**
+   * Ground-nutrient pool (round-19 two-resource model): photosynthesis fills
+   * `energy` only; ground uptake fills `nutrient` only. Growth and both
+   * reproduction paths spend nutrient, so the shared ground flux (fishless:
+   * vents + coral cycling; with fish: excreta/corpses on top) sets the
+   * flora's carrying capacity. On death the stored nutrient returns to the
+   * ground cell at the plant's x (conservative).
+   */
+  nutrient: number; nutrientMax: number;
   age: number; lifespan: number;
   foliageRadius: number;            // current hide zone radius
   genome: Genome; brain: Brain;
@@ -97,20 +106,31 @@ export interface Food {
   x: number; y: number; vx: number; vy: number;
   energy: number; age: number; ttl: number;
 }
-/** A drifting plant seed: half food for any fish that touches it, half a
- *  potential plant when a carrier excretes it over the sea floor. */
+/** A drifting plant seed: a small instant-food share for any fish that
+ *  touches it (SEED_EATEN_SHARE), most of it a potential plant when a carrier
+ *  excretes it over the sea floor (SEED_CARRIED_SHARE). Round-19: the seed
+ *  also carries its seedling's ground-nutrient establishment endowment
+ *  (`nutrient`), paid by the parent at drop time. */
 export interface Seed {
   id: number; kind: 'seed';
   x: number; y: number; vx: number; vy: number;
   energy: number; age: number; ttl: number;
+  /** Ground-nutrient establishment endowment for the planted seedling. */
+  nutrient: number;
   genome: Genome;
   /** Id of the plant that dropped this seed (offspring credit on planting). */
   parentId: number;
 }
-/** The half of a seed a fish stores in its gut until its next excretion. */
+/** The carried share of a seed a fish stores in its gut until its next excretion. */
 export interface CarriedSeed {
   genome: Genome;
   energy: number;
+  /**
+   * Ground-nutrient establishment endowment (rides with the energy share).
+   * Optional in the TYPE only so pre-round-19 hand-built CarriedSeed literals
+   * (tests) still typecheck; world code treats absent as 0.
+   */
+  nutrient?: number;
   parentId: number;
 }
 export interface Vent { id: number; kind: 'vent'; x: number; y: number; strength: number; radius: number }

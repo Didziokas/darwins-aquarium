@@ -92,6 +92,7 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
     + ELITE_FIELDS.map((f) =>
       '<label><input id="' + f.id + '" type="checkbox" checked /> ' + f.label + '</label>').join('')
     + '</div>'
+    + '<label class="elite-master"><input id="dragonfly-spawns" type="checkbox" checked /> spawn dragonflies</label>'
     + '</div>'
     + '<button id="apply-limits-btn" type="button">apply new limits</button>'
     + '<button id="hide-ui-btn" type="button">hide UI (H)</button>';
@@ -217,6 +218,13 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
     syncEliteDisabled();
   });
   syncEliteDisabled();
+
+  // ---- background dragonfly toggle (round-19): writes through live, so a
+  // stopped stream leaves existing dragonflies to age out naturally
+  const dragonflyToggle = $('dragonfly-spawns') as HTMLInputElement;
+  dragonflyToggle.addEventListener('change', () => {
+    getWorld().config.dragonflySpawns = dragonflyToggle.checked;
+  });
 
   // ---- hide-UI overlay toggle ----
   const restoreBtn = document.createElement('button');
@@ -346,6 +354,8 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
         if (input && document.activeElement !== input) input.checked = world.config[field.key];
       }
       syncEliteDisabled();
+      // reflect live/save-loaded worlds (a loaded save carries its own flag)
+      if (document.activeElement !== dragonflyToggle) dragonflyToggle.checked = world.config.dragonflySpawns;
     },
     setSpeed(speed: number): void {
       for (let i = 0; i < SPEEDS.length; i++) {

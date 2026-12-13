@@ -20,10 +20,11 @@ import type { Rng } from '../core/rng';
 import { makeRng } from '../core/rng';
 import { makeInnovationTracker } from '../sim/genome';
 import type { Genome, InnovationTracker, NodeGene } from '../sim/genome';
-import { APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } from '../sim/genome';
+import { APPEARANCE_DEFAULTS, APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } from '../sim/genome';
 import { createBrain } from '../sim/brain/brain';
 import type { Brain } from '../sim/brain/brain';
-import { World } from '../sim/world';
+import { SEED_NUTRIENT_ENDOW, World } from '../sim/world';
+import { plantMaxHeight, plantMaxNutrient } from '../sim/entities/plant';
 
 export const SAVE_VERSION = 10;
 export const STORAGE_KEY = 'darwins-aquarium-save';
@@ -33,7 +34,7 @@ const FOOD_KINDS = ['worm', 'dragonfly', 'larva'] as const;
 const SEED_KINDS = ['seed'] as const;
 const GENOME_TYPES = ['fish', 'plant', 'coral'] as const;
 const NODE_TYPES = ['input', 'hidden', 'output'] as const;
-const BOOLEAN_CONFIG_KEYS = ['eliteSpawning', 'eliteFish', 'elitePlants', 'eliteCorals'] as const;
+const BOOLEAN_CONFIG_KEYS = ['eliteSpawning', 'eliteFish', 'elitePlants', 'eliteCorals', 'dragonflySpawns'] as const;
 
 type BooleanConfigKey = (typeof BOOLEAN_CONFIG_KEYS)[number];
 
@@ -214,6 +215,67 @@ export function serializeWorld(world: World): string {
 
 // ---- deserialization -------------------------------------------------------
 
+/**
+ * Round-19 plant-brain IO migration, applied in place with SAVE_VERSION kept
+ * at 10. v10 saves were written while IO.plant had 5 inputs / 4 outputs:
+ * input ids 1..5, output ids 6..9. The round-19 sensors widened the plant IO
+ * to 8 inputs, which renumbers the outputs to 9..12 — compileNet maps node id
+ * i to sensor i-1 and output slot i-inputs-1, so an unmigrated old genome
+ * would misroute every plant output (id 9 "dropSeed" would evaluate as grow)
+ * and the sim would read all-zero plant outputs. The migration, for PLANT
+ * genomes only (plants, drifting seeds and fish-carried seeds):
+ *   1. output nodes 6..9 -> 9..12 (bias travels with the node),
+ *   2. connection endpoints through the same map (inputs 1..5, hidden 1000+,
+ *      delta 10000+ ids are unaffected),
+ *   3. input nodes 6..8 appended with bias 0 where missing (the new sensors
+ *      start disconnected: neutral 0 = "no fish/coral nearby"),
+ *   4. the caller pads a restored brainPrev.inputs from length 5 to 8 with
+ *      zeros (padPlantBrainPrev below).
+ * Detection: an OLD plant genome has no 'output' node with id >= 10. Every
+ * new-format genome carries outputs 9..12 unless structural mutation removed
+ * them; a mutated new genome that lost all three of outputs 10..12 would be
+ * misread as old and its remaining output 9 renumbered to 12 — accepted as a
+ * rare, bounded risk because the alternative (not migrating a genuine old
+ * genome) zeroes every plant output.
+ */
+function migratePlantGenomeIo(genome: Genome): boolean {
+  const old = !genome.nodes.some((n) => n.type === 'output' && n.id >= 10);
+  if (!old) return false;
+  const remap = (id: number): number => (id >= 6 && id <= 9 ? id + 3 : id);
+  for (const n of genome.nodes) n.id = remap(n.id);
+  for (const c of genome.connections) {
+    c.from = remap(c.from);
+    c.to = remap(c.to);
+  }
+  for (let id = 6; id <= 8; id++) {
+    if (genome.nodes.some((n) => n.id === id)) continue;
+    // keep the node list sorted by id (insert before the first larger id)
+    let at = 0;
+    while (at < genome.nodes.length && genome.nodes[at].id < id) at++;
+    genome.nodes.splice(at, 0, { id, type: 'input', bias: 0 });
+  }
+  return true;
+}
+
+/**
+ * Pad a restored plant brainPrev.inputs from the old 5-input shape to the
+ * round-19 8-input shape with zeros (the new sensors read "nothing nearby").
+ * Applied only to migrated old genomes; a new-format genome's brainPrev must
+ * already have the right length and stays strictly validated.
+ */
+function padPlantBrainPrev(raw: unknown, migrated: boolean): void {
+  if (!migrated || raw === null || typeof raw !== 'object') return;
+  const inputs = (raw as { inputs?: unknown }).inputs;
+  if (!Array.isArray(inputs)) return;
+  while (inputs.length < IO.plant.inputs) inputs.push(0);
+}
+
+/** validateGenome + round-19 plant IO migration (plants, seeds, carried seeds). */
+function validatePlantGenome(raw: unknown, what: string): { genome: Genome; migrated: boolean } {
+  const genome = validateGenome(raw, what);
+  return { genome, migrated: migratePlantGenomeIo(genome) };
+}
+
 function validateGenome(raw: unknown, what: string): Genome {
   const g = asObject(raw, what);
   const type = enumVal(g.type, GENOME_TYPES, what + '.type');
@@ -264,7 +326,17 @@ function validateGenome(raw: unknown, what: string): Genome {
   }
   const appearance = {} as Genome['appearance'];
   for (const key of APPEARANCE_KEYS) {
-    if (!(key in appearanceRaw)) fail(what + '.appearance is missing ' + String(key));
+    if (!(key in appearanceRaw)) {
+      // saves written before an appearance gene existed default it (the
+      // round-19 plant anchor gene defaults to the 8.5 px midpoint, see
+      // APPEARANCE_DEFAULTS in genome.ts)
+      const dflt = APPEARANCE_DEFAULTS[key];
+      if (dflt !== undefined) {
+        appearance[key] = dflt;
+        continue;
+      }
+      fail(what + '.appearance is missing ' + String(key));
+    }
     appearance[key] = gene01(appearanceRaw[key], what + '.appearance.' + key);
   }
   return { type, nodes, connections, traits, appearance, speciesId: 0 };
@@ -372,9 +444,16 @@ function validateCarriedSeed(raw: unknown, what: string): CarriedSeed | null {
   const o = asObject(raw, what);
   const parentId = o.parentId === undefined ? -1 : intNum(o.parentId, what + '.parentId');
   if (parentId < -1) fail(what + '.parentId must be >= -1');
+  // a carried seed is always a plant genome: apply the round-19 IO migration
+  const { genome } = validatePlantGenome(o.genome, what + '.genome');
   return {
-    genome: validateGenome(o.genome, what + '.genome'),
+    genome,
     energy: nonNegNum(o.energy, what + '.energy'),
+    // round-19: the ground-nutrient establishment endowment (old saves lack
+    // it; default to the seed-endowment share of the seedling's pool)
+    nutrient: o.nutrient === undefined
+      ? plantMaxNutrient(plantMaxHeight(genome.appearance.bushiness)) * SEED_NUTRIENT_ENDOW
+      : nonNegNum(o.nutrient, what + '.nutrient'),
     parentId,
   };
 }
@@ -383,6 +462,8 @@ function validateSeed(raw: unknown, i: number): Seed {
   const o = asObject(raw, 'seeds[' + i + ']');
   const parentId = o.parentId === undefined ? -1 : intNum(o.parentId, 'seeds[' + i + '].parentId');
   if (parentId < -1) fail('seeds[' + i + '].parentId must be >= -1');
+  // seeds are always plant genomes: apply the round-19 IO migration
+  const { genome } = validatePlantGenome(o.genome, 'seeds[' + i + '].genome');
   return {
     id: intNum(o.id, 'seeds[' + i + '].id'),
     kind: enumVal(o.kind, SEED_KINDS, 'seeds[' + i + '].kind'),
@@ -391,7 +472,12 @@ function validateSeed(raw: unknown, i: number): Seed {
     vx: finiteNum(o.vx, 'seeds[' + i + '].vx'),
     vy: finiteNum(o.vy, 'seeds[' + i + '].vy'),
     energy: nonNegNum(o.energy, 'seeds[' + i + '].energy'),
-    genome: validateGenome(o.genome, 'seeds[' + i + '].genome'),
+    // round-19: the ground-nutrient establishment endowment (old saves lack
+    // it; default to the seed-endowment share of the seedling's pool)
+    nutrient: o.nutrient === undefined
+      ? plantMaxNutrient(plantMaxHeight(genome.appearance.bushiness)) * SEED_NUTRIENT_ENDOW
+      : nonNegNum(o.nutrient, 'seeds[' + i + '].nutrient'),
+    genome,
     parentId,
     age: nonNegNum(o.age, 'seeds[' + i + '].age'),
     ttl: nonNegNum(o.ttl, 'seeds[' + i + '].ttl'),
@@ -462,9 +548,24 @@ function validateFish(raw: unknown, i: number): Fish {
 
 function validatePlant(raw: unknown, i: number): Plant {
   const o = asObject(raw, 'plants[' + i + ']');
-  const genome = validateGenome(o.genome, 'plants[' + i + '].genome');
+  // round-19: plant genomes migrate from the old 5-input IO in place, and a
+  // migrated genome's restored delta memory is padded 5 -> 8 with zeros before
+  // the strict length validation
+  const { genome, migrated } = validatePlantGenome(o.genome, 'plants[' + i + '].genome');
+  padPlantBrainPrev(o.brainPrev, migrated);
   const brain = createBrain(genome);
   validateBrainPrev(o.brainPrev, brain, IO.plant.inputs, 'plants[' + i + ']');
+  // round-19 two-resource model: the ground-nutrient pool. Old saves lack
+  // both fields — nutrientMax derives from the saved maxEnergy (the same
+  // 0.5 ratio as plantMaxNutrient) and nutrient defaults to half the pool
+  // (the fresh-spawn default in makePlant), keeping SAVE_VERSION 10.
+  const maxEnergy = posNum(o.maxEnergy, 'plants[' + i + '].maxEnergy');
+  const nutrientMax = o.nutrientMax === undefined
+    ? maxEnergy * 0.5
+    : posNum(o.nutrientMax, 'plants[' + i + '].nutrientMax');
+  const nutrient = o.nutrient === undefined
+    ? nutrientMax * 0.5
+    : nonNegNum(o.nutrient, 'plants[' + i + '].nutrient');
   return {
     id: intNum(o.id, 'plants[' + i + '].id'),
     kind: 'plant',
@@ -473,7 +574,9 @@ function validatePlant(raw: unknown, i: number): Plant {
     height: nonNegNum(o.height, 'plants[' + i + '].height'),
     maxHeight: posNum(o.maxHeight, 'plants[' + i + '].maxHeight'),
     energy: nonNegNum(o.energy, 'plants[' + i + '].energy'),
-    maxEnergy: posNum(o.maxEnergy, 'plants[' + i + '].maxEnergy'),
+    maxEnergy,
+    nutrientMax,
+    nutrient,
     age: nonNegNum(o.age, 'plants[' + i + '].age'),
     lifespan: posNum(o.lifespan, 'plants[' + i + '].lifespan'),
     foliageRadius: nonNegNum(o.foliageRadius, 'plants[' + i + '].foliageRadius'),

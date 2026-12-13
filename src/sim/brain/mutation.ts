@@ -54,7 +54,9 @@ export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker, sc
   }
   for (const k of APPEARANCE_KEYS) {
     if (rng.next() < prob(GENE_MUTATE_PROB)) {
-      g.appearance[k] = clamp(g.appearance[k] + rng.gauss(0, GENE_MUTATE_SD * s), 0, 1);
+      // the optional anchor gene (pre-round-19 hand-built genomes) mutates
+      // from its default midpoint
+      g.appearance[k] = clamp((g.appearance[k] ?? 0.5) + rng.gauss(0, GENE_MUTATE_SD * s), 0, 1);
     }
   }
 }

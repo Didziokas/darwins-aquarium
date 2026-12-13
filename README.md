@@ -69,7 +69,10 @@ Production build: `npm run build` then `npm run preview`.
   drafts — edit freely, then press
   `apply new limits`; nothing changes until you apply. An **elite generation** master switch plus
   per-type `fish` / `plant` / `coral` switches choose whether random spawns come from the elite
-  archive or from fresh random genomes.
+  archive or from fresh random genomes. A **spawn dragonflies** switch (round 19) stops the
+  background dragonfly stream when unticked — existing dragonflies age out naturally and manual
+  cursor spawns still work; worms are unaffected. The switch writes through live and is saved with
+  the world (old saves default to on).
 - **Hide UI**: the `hide UI (H)` button (or the `H` key) hides every panel; a small `show UI` corner
   button restores it. The simulation keeps running.
 - **Brain popout**: click the inspector's brain graph to open a large 900×520 live view with labeled
@@ -191,7 +194,11 @@ Production build: `npm run build` then `npm run preview`.
   convert 50 % of basal-metabolism energy into excreta, which dissolves directly into the local
   ground past a mass-based threshold; plant basal metabolism returns 90 % of its cost to the water;
   coral basal metabolism enriches the ground. A non-predated fish corpse splits 50/50 into water and
-  ground where it lands. Fish cannot eat excrement.
+  ground where it lands. Fish cannot eat excrement. Round 19: ground nutrients are a SECOND required
+  plant resource — uptake fills a per-plant nutrient pool (never its energy), and growth plus both
+  reproduction paths (spore, fish-carried seed) spend it, so the ground flux sets the flora's
+  carrying capacity (~100 plants fishless; fish excreta/corpses lift that toward ~200). Stored
+  nutrient returns to the ground when a plant dies; the plant inspector shows the pool.
 - **Light & vents**: depth-attenuated light drives plant photosynthesis (surface area from genes,
   tall plants shade lower ones). Two water-stream vents exist by default, each seated in a floor
   valley and at least 25 % of the tank width apart, enriching the water plume (with a little ground

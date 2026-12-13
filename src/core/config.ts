@@ -37,6 +37,13 @@ export interface WorldConfig {
   /** Background worm spawn interval (ticks) and cap. */
   wormInterval: number;
   dragonflyInterval: number;
+  /**
+   * Master switch for background dragonfly spawning (round-19 user toggle):
+   * false stops NEW background dragonflies (manual cursor spawns and existing
+   * ones are unaffected — they live out their TTL or get eaten). Worms are
+   * untouched. Live-editable; defaults on.
+   */
+  dragonflySpawns: boolean;
   /** Basal metabolism coefficient (fish; plants use plantBasal). */
   basal: number;
   /** Basal metabolism coefficient for plants (they do not swim). */
@@ -153,11 +160,19 @@ export const DEFAULT_CONFIG: WorldConfig = {
   ambientCell: 32,
   wormInterval: 1200,
   dragonflyInterval: 240,
+  dragonflySpawns: true,
   basal: 0.05,
   // round-14 size doubling: plant mass doubled, and basal scales with
   // mass^0.75 (1.68x) — plantBasal drops by the same factor so the burn-to-
   // income ratio per genome is unchanged (0.004 / 1.68)
-  plantBasal: 0.0024,
+  // round-19: 0.0024 -> 0.0036 (1.5x). Part of the fishless carrying-capacity
+  // retune: in a dense stand shade clamps income, and upkeep is what turns a
+  // clamped plant from "slowly banks a spore anyway" into "runs at ~zero
+  // surplus", so the stand thins toward the nutrient/upkeep equilibrium
+  // (~200 plants) instead of saturating maxPlants. Open-ground plants still
+  // earn 5-13 E/s against <=0.3 E/s of upkeep, and the grazer margins of the
+  // round-19 income raise are untouched (sprout income 2.2 vs upkeep ~0.1).
+  plantBasal: 0.0036,
   storagePerMass: 40,
   moveCostK: 0.0005,
   drag: 0.9,
@@ -167,7 +182,17 @@ export const DEFAULT_CONFIG: WorldConfig = {
   // (424242 collapsed to 49, 777777 floor-rode at 18) while seed 20261 still
   // saturated the cap — its overshoot is a DENSE-stand effect, so it is
   // braked by shade strength below, not by global income.
-  photo: 27,
+  photo: 30,
+  // round-19: 27 -> 30. Two raises ride along: the crown term gained a 0.45
+  // floor (short plants earn far more, see world.ts) and the plant brain
+  // reference size moved to the new 8-input fresh size (net +~5% for evolved
+  // small-brain plants). Goal: a 12 px grazer taking small bites nets +0.3 E/s
+  // while a mid/tall sunlit plant regenerates faster than the grazer drains,
+  // and even a floor-height sprout out-earns one small grazer. 32 was probed
+  // first and overshot the fishless carrying capacity (all seeds pinned the
+  // 320 plant cap), so the stand-level brakes below (plantBasal, spore
+  // provision) and this 30 do the equilibrium work; the anchor gene shapes
+  // placement, not the count.
   plantReproLo: 0.04,
   plantReproSpan: 0.1,
   // coral establishment pass: healthy residents equilibrate at 0.1-0.3 energy
@@ -204,9 +229,18 @@ export const DEFAULT_CONFIG: WorldConfig = {
   // so the wall-clock cooldown doubles implicitly; 1000 ticks keeps the
   // larvae-per-resident cadence of the old ~50-stand target.
   coralReproCooldown: 1000,
-  plantSporeFraction: 0.25,
+  // round-19: 0.25 -> 0.30. The spore is the fishless fallback and stays the
+  // EXPENSIVE reproduction path (~1100 E + cRepro*mass per recruit for a mid
+  // plant); the fish-carried seed (80 E per drop, 75% planted) is the cheap
+  // fish-assisted strategy. The costlier provision also brakes fishless
+  // recruitment toward the ~200 carrying capacity (see plantBasal above).
+  plantSporeFraction: 0.3,
   coralSpacing: 14,
   floraAnchorGap: 2,
+  // plant-vs-plant anchor spacing is no longer a config constant (round-19):
+  // it is the evolvable plant appearance gene `anchor` (4 + 9*gene = 4..13 px,
+  // see plantAnchorGap in entities/plant.ts); corals keep floraAnchorGap 2
+  // against everything so they nest between the plants
   light: 1,
   cBite: 0.4,
   cRepro: 0.25,
@@ -218,7 +252,13 @@ export const DEFAULT_CONFIG: WorldConfig = {
   theta: 0.35,
   excretionFrac: 0.5,
   excretaPerMass: 0.15,
-  plantUptake: 0.15,
+  // round-19: 0.15 -> 0.20 — grazed plants recover faster from the ground
+  // grid (fish excreta / coral metabolism), so a small grazer leaning on one
+  // plant drains the bank, not the tissue. Round-19 two-resource model: this
+  // now fills the plant's NUTRIENT pool (growth/reproduction capital), not
+  // its energy — the ground flux through this coefficient is what sets the
+  // flora's carrying capacity. Shade remains the local density brake.
+  plantUptake: 0.2,
   // coral establishment pass: the fishless reef was vent-input-limited at ~3
   // residents running at 0.01-0.3 energy (starving out after ~100 s) — a
   // stronger filter intake lifts the water-budget carrying capacity; plants
@@ -237,17 +277,46 @@ export const DEFAULT_CONFIG: WorldConfig = {
   // point (20261 at 282/106, off the cap); the establishment failures it
   // caused on the sparse seeds are addressed by the density-dependent
   // recruitment aid in world.ts, not by more global income knobs
-  plantShadeStrength: 0.75,
-  // lowered from 0.25 (third pass): the clamp keeps a shaded plant alive, but
-  // a lower clamp lets a saturated stand thin itself toward the band
-  plantMinShade: 0.15,
+  // Round-19: 0.75 -> 1.5. Measured flow decomposition (tmp/round19
+  // probe-diag, seed 20261 fishless) showed the minShade floor only binding
+  // the densest clusters: avgShade 0.063 at 262 plants, photo/s 81 E/s vs
+  // basal 19 E/s — the best-lit subset kept banking recruits and the stand
+  // climbed to the cap. A ~2x stronger per-neighbor attenuation saturates
+  // the floor near the ~100-plant fishless target instead of near the cap;
+  // the floor (plantMinShade) then makes dense-stand income lose to basal.
+  plantShadeStrength: 1.5,
+  // Round-19 carrying-capacity brake: 0.15 -> 0.005. This clamp is what makes
+  // NUTRIENTS (not anchors) set the flora's population ceiling. In a dense
+  // stand every plant's shade clamps at this floor, so its photosynthetic
+  // income bottoms out AT OR BELOW its basal upkeep (crownLight ~0.19 measured
+  // on evolved mid stands: floor income = photo*~0.19*minShade ~ 0.03-0.07 E/s
+  // vs plantBasal upkeep ~0.07-0.11 E/s) — a dense-stand plant cannot bank the
+  // ~1300 E spore provision from light alone and can only fund a recruit from
+  // the SHARED ground-nutrient flux (plantUptake), which the stand's own size
+  // divides. Fishless that flux is vents + coral metabolism (~100-plant
+  // equilibrium); fish excreta/corpses roughly double it, lifting the same
+  // world toward ~200 plants with fish. (0.03 and 0.01 were probed first:
+  // both still cleared basal for evolved bright-crown stands — 0.03 pinned
+  // the 320 cap by 50k, 0.01 still climbed 293 by 40k — so the floor sits at
+  // ~0.005 where floor income ~0.05-0.08 E/s loses to basal upkeep.) Sparse
+  // stands are unclamped (shade 1) so recovery is never blocked; shade stays
+  // the local density brake.
+  plantMinShade: 0.005,
   growthCostK: 3,
   coralGrowthCostK: 60,
   toxBasalK: 3.0,
   toxBasalScale: 1.0,
   resBasalK: 2.5,
   resBasalScale: 0.25,
-  groundDiffuse: 0.02,
+  // round-19: 0.02 -> 0.1. Under the two-resource model the ground flux IS
+  // the flora's carrying capacity, so plants must be able to REACH it: at
+  // 0.02 the nutrient only spread ~+-160 px from its source before ground
+  // decay ate it, plants captured ~20% of the flux (measured: 1.5 E/s of
+  // ~7.4 E/s fishless) and the fishless stand pinned at ~28 (the flux-limited
+  // equilibrium N* ~ flux*lifespan/spore-nutrient-endow ~ 7.4*6000/400).
+  // Tank-wide spread lets the roots capture ~all of the flux, putting N* at
+  // ~110 fishless; fish excreta/corpses roughly double the flux -> ~200.
+  groundDiffuse: 0.1,
   groundDecay: 0.9998,
   groundCell: 16,
 };

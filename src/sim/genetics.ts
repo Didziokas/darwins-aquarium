@@ -48,7 +48,9 @@ export function offspringGenome(
 // bearCover, bearCoral, bearMate, energyFrac, ageFrac, ambientDensity,
 // localToxicity, neighborDensity, hiding, visSimilar, edgeProximity,
 // plantDx, plantDy, coralDx, coralDy, depth, seedDx, seedDy), outputs 26..34;
-// plant inputs 1..5, outputs 6..9; coral inputs 1..5, outputs 6..8 in IO order.
+// plant inputs 1..8 (lightCrown, energyFrac, sizeFrac, crowding,
+// ambientToxicity, fishProximity, fishDensity, coralProximity), outputs 9..12;
+// coral inputs 1..5, outputs 6..8 in IO order.
 
 interface PriorEdge { from: number; to: number; weight: number }
 
@@ -76,11 +78,22 @@ const FISH_PRIORS: PriorEdge[] = [
   // reason; seeds are still eaten passively on overlap without the output)
 ];
 const PLANT_PRIORS: PriorEdge[] = [
-  { from: 1, to: 6, weight: 2.0 },   // lightCrown -> grow (strong: floor light is
+  { from: 1, to: 9, weight: 2.0 },   // lightCrown -> grow (strong: floor light is
   // ~0.125 after depth attenuation, so sprouts must push hard to escape the canopy)
-  { from: 2, to: 7, weight: 1.5 },   // energyFrac -> reproduce
-  { from: 4, to: 7, weight: -0.8 },  // crowding -> reproduce
-  { from: 5, to: 8, weight: 1.0 },   // ambientToxicity -> toxin
+  { from: 2, to: 10, weight: 1.5 },  // energyFrac -> reproduce
+  { from: 4, to: 10, weight: -0.8 }, // crowding -> reproduce
+  { from: 5, to: 11, weight: 1.0 },  // ambientToxicity -> toxin
+  // Round-19 symbiosis sensors (weak instincts; 0 input = no faunal stimulus):
+  { from: 6, to: 11, weight: 0.6 },  // fishProximity -> toxin (a fish at the
+  // stem is usually a grazer: defend when touched)
+  { from: 7, to: 12, weight: 1.2 },  // fishDensity -> dropSeed (many fish
+  // nearby means eager dispersers: release a seed into the traffic; weight
+  // raised from 0.6 after the round-19 seed-vs-spore probe measured spores
+  // outnumbering planted seeds ~10:1 with the weaker prior — the spore path
+  // has the strong reproduce prior and bias, so the seed instinct needs the
+  // louder voice to make fish-carried dispersal the default fish-on strategy)
+  { from: 8, to: 9, weight: -0.3 },  // coralProximity -> grow (stinging
+  // neighbor on the shared ground: do not grow into it)
 ];
 const CORAL_PRIORS: PriorEdge[] = [
   { from: 1, to: 6, weight: 1.2 },   // ambientDensity -> grow

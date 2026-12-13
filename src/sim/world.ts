@@ -21,7 +21,7 @@ import { SpeciesRegistry } from './brain/species';
 import type { SpeciesRosterEntry } from './brain/species';
 import { makeCoral } from './entities/coral';
 import { makeFish } from './entities/fish';
-import { makePlant, plantMaxEnergy, plantMaxHeight } from './entities/plant';
+import { makePlant, plantAnchorGap, plantMaxEnergy, plantMaxHeight, plantMaxNutrient } from './entities/plant';
 import { makeDragonfly, makeWorm } from './entities/food';
 import { integrateFish, SpatialHash, wrapAngle } from './physics';
 import {
@@ -94,12 +94,62 @@ const SEEK_SURGE_SPEED = 35;     // extra px/s toward the heading while chasing
 // one allowed follow-up adjustment drops to 35: ~5.5 E/s, catches ~4 s)
 const PLANT_SENSE_R = 40;
 const CORAL_SENSE_R = 40;
+// Round-19 plant faunal sensors (plant inputs 6..8): a plant is rooted, so it
+// senses what walks/drifts past it instead of looking around.
+const PLANT_FISH_SENSE_R = 200;   // fishProximity range (nearest fish)
+const PLANT_FISH_DENSITY_R = 120; // fishDensity range (closeness-weighted count)
+// A single fish resting on the plant (weighted count 1) already saturates
+// half of fishDensity: with the fishDensity->dropSeed prior 1.2 the output
+// crosses 0.5 from one grazer alone, so a lone visitor is enough of a
+// dispersal cue (round-19 probe: with the initial norm 4, plants almost
+// never fired dropSeed — 130 drops per 10k tank-wide — because one grazer
+// only moved the input to 0.25).
+const PLANT_FISH_DENSITY_NORM = 2;
+const PLANT_CORAL_SENSE_R = 120;  // coralProximity range (nearest stinging neighbor)
 const SPORE_SPREAD = 240; // wide dispersal (2x the old 120): spores must escape the parent's
 // shade shadow, and the doubled canopies cast it twice as wide
-const SEED_COOLDOWN = 900;       // ticks between seed drops on one plant
+// Seed economics (round-19): a fish-carried seed must beat the spore as the
+// parent's reproductive strategy. Old numbers: drop cost clamp(0.12*maxEnergy,
+// 16..120) (every plant's pool >= 1280 E -> always the 120 clamp), cooldown
+// 900, split 50% eaten / 50% carried, planted child got 0.5*cost = 60 E —
+// 60 E of offspring per 120 E per 15 s. New numbers: cost clamp(0.08*maxEnergy,
+// 8..80) (again always the 80 clamp), cooldown 600, split 25% eaten / 75%
+// carried, planted child gets the carried 0.75*cost = 60 E — the SAME child
+// endowment per drop for 2/3 of the parent's cost, 1.5x more often: 60 E of
+// offspring per 80 E per 10 s, i.e. 2.25x the old seed efficiency. Against the
+// spore (provision 0.25*childMaxEnergy ~ 880 E + cRepro*mass ~ 39 E for a mid
+// plant, one offspring per event): a seed offspring costs the parent ~1/11 of
+// a spore offspring in energy and 2.25x less wall-clock. Energy conservation:
+// the parent pays exactly `cost`, the fish eats 25% of it (scaled by its diet
+// class) and the planted child banks the carried 75% — nothing minted. The
+// ground-nutrient endowment (SEED_NUTRIENT_ENDOW of the child's nutrientMax)
+// is paid by the parent for BOTH paths and rides the seed/carried seed whole.
+const SEED_COOLDOWN = 600;       // ticks between seed drops on one plant
 const SEED_TTL = 30;             // seconds a seed floats before decaying (=1800 ticks)
-const SEED_COST_MIN = 16;        // clamp(0.12 * maxEnergy, 16, 120) — 2x with the doubled flora pools
-const SEED_COST_MAX = 120;
+const SEED_COST_MIN = 8;         // clamp(0.08 * maxEnergy, 8, 80)
+const SEED_COST_MAX = 80;
+const SEED_EATEN_SHARE = 0.25;   // instant food share; the rest rides in the gut
+const SEED_CARRIED_SHARE = 0.75; // gut share, planted whole on the next excretion
+// Round-19 two-resource model (nutrients are a SECOND required resource, not
+// a second energy income): ground uptake fills the plant's `nutrient` pool —
+// never its energy — and growth plus BOTH reproduction paths spend nutrient,
+// so the shared ground flux sets the flora's carrying capacity (fishless
+// vents/coral cycling ~100 plants; fish excreta/corpses lift it toward ~200).
+const PLANT_NUTRIENT_PER_PX = 4; // nutrient E per px grown (a full sprout->max
+// build costs ~0.3 of the pool: nutrientMax = 8*maxHeight, growth span 0.6*maxHeight)
+// Nutrient upkeep: tissue maintenance also consumes ground nutrient (a 1/3
+// fraction of the energy basal coefficient). Without a continuous burn the
+// pools sequester their uptake and the stand takes generations to move; with
+// it the ground flux F flows through the stand and the fishless equilibrium
+// is N* ~ F / (upkeep + endow/lifespan) — measured F ~ 7.4 E/s (vents 10%
+// ground share + coral basal detritus), upkeep ~0.05 E/s per plant,
+// endow ~130 E, lifespan ~6000 s -> N* ~ 100 fishless; fish excreta/corpses
+// roughly double F -> N* ~ 200 with fish. This burn is what makes NUTRIENTS
+// (not anchors, not light) set the flora's carrying capacity.
+const PLANT_NUTRIENT_UPKEEP = 0.0012;
+export const SEED_NUTRIENT_ENDOW = 0.08; // fraction of the child's nutrientMax that a
+// spore parent pays (and the child banks) / a seed carries for its seedling —
+// enough to establish, never enough to skip uptake
 const LARVA_SPREAD = 200; // wide dispersal (2x the old 100): larvae do not pile onto the parent's water cells
 // Anti-extinction maintenance: minimum populations and their check interval.
 // The plant floor is config.minPlants (live-editable, mirrors minFish); the
@@ -708,45 +758,68 @@ export class World {
   }
 
   /**
-   * Flora anchor spacing: plants and corals all anchor on the ground, so no
-   * two anchors may sit closer than floraAnchorGap px in x (same species or
-   * cross-type). Returns the requested x when free, otherwise walks outward
-   * deterministically (+gap, -gap, +2*gap, -2*gap, ... up to the world edge)
-   * and returns the first free anchor. Consumes no rng, so anchor resolution
-   * never disturbs the world's random stream. The walk always succeeds while
-   * the flora caps (maxPlants + maxCorals) stay well under
-   * WORLD_W / floraAnchorGap; the trailing integer scan is a defensive
-   * fallback that keeps that guarantee explicit.
+   * Flora anchor spacing (round-19 per-type, evolvable): plants and corals
+   * all anchor on the ground. A PLANT anchor must clear, against every
+   * resident plant, `max(candidate gap, resident gap)` where each gap is the
+   * plant's own heritable anchor gene (plantAnchorGap: 4..13 px) — both
+   * strains' space requirements are respected, so strains can evolve sparser
+   * or denser placement. Against corals (and for CORAL candidates against
+   * everything) the historical floraAnchorGap (2 px) applies, so corals nest
+   * in the gaps between even densely anchored plants (the coral settlement
+   * gate adds coralSpacing=14 between corals on top). Returns the requested
+   * x when free, otherwise walks outward deterministically in
+   * floraAnchorGap steps (+2, -2, +4, -4, ... up to the world edge) and
+   * returns the first free anchor — the small step is what lets a coral slot
+   * between two plants. Consumes no rng, so anchor resolution never disturbs
+   * the world's random stream. The walk always succeeds while the flora caps
+   * (maxPlants + maxCorals) stay well under WORLD_W / floraAnchorGap; the
+   * trailing integer scan is a defensive fallback that keeps that guarantee
+   * explicit. The anchors shape PLACEMENT only — the flora's population
+   * equilibrium is set by nutrients/upkeep/repro economics, not here.
    */
-  private freeFloraAnchor(x: number): number {
-    const gap = this.config.floraAnchorGap;
+  private freeFloraAnchor(x: number, type: 'plant' | 'coral', plantGap = 0): number {
+    const floraGap = this.config.floraAnchorGap;
+    const step = floraGap;
     const blocked = (ax: number): boolean => {
+      if (type === 'coral') {
+        for (const c of this.corals) {
+          if (Math.abs(c.x - ax) < floraGap) return true;
+        }
+        for (const p of this.plants) {
+          if (Math.abs(p.x - ax) < floraGap) return true;
+        }
+        return false;
+      }
       for (const p of this.plants) {
-        if (Math.abs(p.x - ax) < gap) return true;
+        if (Math.abs(p.x - ax) < Math.max(plantGap, plantAnchorGap(p.genome.appearance.anchor))) {
+          return true;
+        }
       }
       for (const c of this.corals) {
-        if (Math.abs(c.x - ax) < gap) return true;
+        if (Math.abs(c.x - ax) < floraGap) return true;
       }
       return false;
     };
     if (!blocked(x)) return x;
-    for (let off = gap; off <= WORLD_W; off += gap) {
+    for (let off = step; off <= WORLD_W; off += step) {
       const plus = x + off;
       if (plus < WORLD_W && !blocked(plus)) return plus;
       const minus = x - off;
       if (minus >= 0 && !blocked(minus)) return minus;
     }
-    for (let ax = 0; ax < WORLD_W; ax += gap) {
+    for (let ax = 0; ax < WORLD_W; ax += step) {
       if (!blocked(ax)) return ax;
     }
     return x;
   }
 
   spawnPlant(x: number, _y: number, genome?: Genome, seedling = false): Plant {
-    // anchor resolved first (no rng consumed); the anchor always exists while
-    // the flora caps stay under WORLD_W / floraAnchorGap
-    const ax = this.freeFloraAnchor(x);
+    // genome first (the anchor gene lives on it), then the anchor walk — the
+    // walk consumes no rng, so the random stream is in the same order as
+    // before; the anchor always exists while the flora caps stay under
+    // WORLD_W / floraAnchorGap
     const g = genome ?? this.eliteFloraGenome('plant');
+    const ax = this.freeFloraAnchor(x, 'plant', plantAnchorGap(g.appearance.anchor));
     // plants root on the sea floor; the y parameter is kept for API compatibility
     const p = makePlant(this.nextId++, ax, this.groundY(ax), g, this.rng);
     if (seedling) {
@@ -769,7 +842,7 @@ export class World {
   }
 
   spawnCoral(x: number, _y: number, genome?: Genome): Coral {
-    const ax = this.freeFloraAnchor(x);
+    const ax = this.freeFloraAnchor(x, 'coral');
     const g = genome ?? this.eliteFloraGenome('coral');
     // corals sit on the sea floor; the y parameter is kept for API compatibility
     const c = makeCoral(this.nextId++, ax, this.groundY(ax), g, this.rng);
@@ -782,9 +855,10 @@ export class World {
 
   /**
    * A plant releases a drifting seed at its foliage center: a mutated clone of
-   * the plant's genome with the paid seed energy, drifting horizontally away.
+   * the plant's genome with the paid seed energy and the seedling's
+   * ground-nutrient establishment endowment, drifting horizontally away.
    */
-  spawnSeed(x: number, y: number, genome: Genome, energy: number, parentId: number): Seed {
+  spawnSeed(x: number, y: number, genome: Genome, energy: number, parentId: number, nutrient = 0): Seed {
     const dir = this.rng.float(0, 1) < 0.5 ? -1 : 1;
     const s: Seed = {
       id: this.nextId++, kind: 'seed',
@@ -792,6 +866,7 @@ export class World {
       vx: dir * this.rng.float(6, 14),
       vy: this.rng.float(-2, 2),
       energy, age: 0, ttl: SEED_TTL,
+      nutrient,
       genome, parentId,
     };
     this.seeds.push(s);
@@ -1150,13 +1225,18 @@ export class World {
       // dissolves into the ground grid once the mass-scaled threshold trips
       f.excreta += this.config.excretionFrac * basalCost(f.mass, dt, this.config);
       if (f.excreta >= this.config.excretaPerMass * f.mass) {
-        // seed dispersal: a carried seed is planted here (fish are the gardeners);
-        // at the plant cap the fish keeps carrying (no replacement, no loss)
+        // seed dispersal: a carried seed is planted here (fish are the
+        // gardeners); the child banks exactly the carried gut share
+        // (SEED_CARRIED_SHARE of the drop cost — see the seed-economics
+        // comment at the constants above), so parent cost = fish food + child
+        // endowment with nothing minted. At the plant cap the fish keeps
+        // carrying (no replacement, no loss).
         if (f.carriedSeed && this.plants.length < this.config.maxPlants) {
           const carried: CarriedSeed = f.carriedSeed;
           f.carriedSeed = null;
           const child = this.spawnPlant(f.x, 0, carried.genome);
           child.energy = Math.min(child.maxEnergy, carried.energy);
+          child.nutrient = Math.min(child.nutrientMax, carried.nutrient ?? 0);
           const parent = this.plants.find((p) => p.id === carried.parentId);
           if (parent) parent.offspring++;
         }
@@ -1176,28 +1256,33 @@ export class World {
       // plant basal metabolism feeds the water grid at the plant position (10% lost)
       if (cost > 0) ambientAdd(this.ambient, p.x, p.y, cost * 0.9);
       // photosynthesis: scaled by foliage area proxy (bushiness), the
-      // photosynthesis surface gene, ABSOLUTE crown height (height/180 —
-      // doubled with the doubled plant heights, preserving the 0.44..2.0
-      // crown-brightness range — clamped at 2.2: taller crowns sit in brighter
-      // water and earn more, instead of the grown fraction), the crown light
-      // level, the computed brain efficiency (log-scaled brain size) as
-      // metabolic efficiency, plus the shade factor from neighboring plants
-      // (density penalty); clamped at maxEnergy
+      // photosynthesis surface gene, ABSOLUTE crown height with a floor
+      // (round-19: 0.45 + height/180, clamped at 2.2 — the pure height/180
+      // term left a floor-height sprout earning ~0.6 E/s, which one small
+      // grazer out-drained; the 0.45 floor lifts short plants ~3.5x while the
+      // clamp keeps tall crowns unchanged, so shade remains the density
+      // brake), the crown light level, the computed brain efficiency
+      // (log-scaled brain size) as metabolic efficiency, plus the shade
+      // factor from neighboring plants (density penalty); clamped at maxEnergy
       p.energy = Math.min(
         p.maxEnergy,
         p.energy + this.config.photo
           * (0.5 + p.genome.appearance.bushiness)
           * (0.5 + p.genome.appearance.surface)
-          * Math.min(2.2, p.height / 180)
+          * Math.min(2.2, 0.45 + p.height / 180)
           * lightAt(p.y - p.height, this.config)
           * p.brain.efficiency
           * this.shadeOf(p, pi, this.config)
           * dt,
       );
       // nutrient uptake from the ground grid at the root column
-      // (fish excreta / coral metabolism -> ground -> plant roots)
+      // (fish excreta / coral metabolism -> ground -> plant roots). Round-19
+      // two-resource model: this fills the plant's NUTRIENT pool only — never
+      // its energy — so ground nutrients gate growth/reproduction while light
+      // gates metabolism (see the PLANT_NUTRIENT_* constants above)
       const uptake = Math.min(
         groundAt(this.ground, p.x),
+        p.nutrientMax - p.nutrient,
         this.config.plantUptake
           * (0.5 + p.genome.appearance.bushiness)
           * (p.height / p.maxHeight)
@@ -1205,8 +1290,13 @@ export class World {
       );
       if (uptake > 0) {
         groundAdd(this.ground, p.x, -uptake);
-        p.energy = Math.min(p.maxEnergy, p.energy + uptake);
+        p.nutrient += uptake;
       }
+      // nutrient upkeep (round-19 two-resource model, see PLANT_NUTRIENT_UPKEEP):
+      // tissue maintenance consumes ground nutrient at a fraction of the energy
+      // basal coefficient — this keeps the ground flux FLOWING through the
+      // stand instead of sequestering in full pools
+      p.nutrient = Math.max(0, p.nutrient - PLANT_NUTRIENT_UPKEEP * Math.pow(plantMass(p), 0.75) * dt);
       p.energy -= cost;
     }
     for (const c of this.corals) {
@@ -1325,22 +1415,36 @@ export class World {
       // the old cRepro*mass (~0.6% of maxEnergy) starved under the canopy
       // before they could ever reproduce — stands then could only decline.
       // Centralized in plant.ts (plantMaxEnergy/plantMaxHeight) so this copy
-      // cannot drift from makePlant.
+      // cannot drift from makePlant. Round-19: the spore stays the fishless
+      // fallback and is deliberately the EXPENSIVE path (~920 E per offspring
+      // for a mid plant, provision + cRepro*mass); the fish-carried seed is
+      // the cheap high-cadence strategy (see the seed-economics comment at
+      // the SEED_* constants), so a parent with fish visitors profits far
+      // more per invested energy from seed dispersal than from sporing.
       const childMaxEnergy = plantMaxEnergy(plantMaxHeight(g.appearance.bushiness));
       const provision = this.config.plantSporeFraction * childMaxEnergy;
+      // round-19 two-resource model: the spore ALSO costs ground nutrient —
+      // the parent pays the child's establishment endowment (a share of the
+      // child's nutrient pool, never enough to skip uptake) from its own
+      // nutrient bank, so a nutrient-drained stand cannot spore no matter how
+      // much light it banks. This is what makes the shared ground flux (not
+      // light) set the flora's carrying capacity.
+      const endow = SEED_NUTRIENT_ENDOW * plantMaxNutrient(plantMaxHeight(g.appearance.bushiness));
       // sparse-stand aid: the seed carries the full provision regardless; a
       // sparse stand pays a discounted share (see SPARSE_STAND_REF above)
       const sparse = clamp(1 - this.plants.length / SPARSE_STAND_REF, 0, 1);
       const cost = provision * (1 - SPARSE_COST_DISCOUNT * sparse)
         + this.config.cRepro * plantMass(p);
-      if (p.energy <= cost) continue;
+      if (p.energy <= cost || p.nutrient < endow) continue;
       const child = this.spawnPlant(
         clamp(p.x + this.rng.float(-SPORE_SPREAD, SPORE_SPREAD), 0, WORLD_W),
         p.y,
         g,
       );
       child.energy = provision;
+      child.nutrient = endow;
       p.energy -= cost;
+      p.nutrient -= endow;
       p.cooldown = REPRO_COOLDOWN;
       p.offspring++;
     }
@@ -1476,9 +1580,11 @@ export class World {
     }
 
     // 8b. seeds drift (no gravity) and are eaten PASSIVELY by overlapping fish
-    //     (no bite output, no bite cost): half the energy is food now, the
-    //     other half rides in the gut until the next excretion plants it.
-    //     Expired seeds decay half/half into the water and ground grids.
+    //     (no bite output, no bite cost): SEED_EATEN_SHARE of the energy is
+    //     food now, the SEED_CARRIED_SHARE remainder rides in the gut until
+    //     the next excretion plants it whole (see the seed-economics comment
+    //     at the constants above). Expired seeds decay quarter/quarter into
+    //     the water and ground grids.
     for (let i = this.seeds.length - 1; i >= 0; i--) {
       const s = this.seeds[i];
       s.x += s.vx * dt;
@@ -1513,12 +1619,21 @@ export class World {
       }
       if (eaterIdx >= 0) {
         const f = fish[eaterIdx];
-        // omnivores gain only half of each half (eaten now and gut-carried)
-        const half = s.energy * 0.5 * dietGainScale(f.genome.traits.diet);
-        f.energy = Math.min(f.maxEnergy, f.energy + half);
-        f.foodEnergy += half;
+        // the seed itself is intact: the carrier banks the full CARRIED share
+        // regardless of diet, and the instant-food share is what the diet
+        // class scales (omnivores gain only half of it — destruction, not
+        // transfer, mirroring the old half/half omnivore penalty)
+        const eatenShare = s.energy * SEED_EATEN_SHARE * dietGainScale(f.genome.traits.diet);
+        f.energy = Math.min(f.maxEnergy, f.energy + eatenShare);
+        f.foodEnergy += eatenShare;
         if (!f.carriedSeed) {
-          f.carriedSeed = { genome: s.genome, energy: half, parentId: s.parentId };
+          f.carriedSeed = {
+            genome: s.genome,
+            energy: s.energy * SEED_CARRIED_SHARE,
+            // the establishment endowment rides in the gut with the carried share
+            nutrient: s.nutrient,
+            parentId: s.parentId,
+          };
         }
         eaten = true;
       }
@@ -1526,11 +1641,14 @@ export class World {
         // fishless decay is deliberately lean (25% of the energy, split
         // water/ground): seeds are a fish-powered dispersal strategy, and
         // generous decay was fertilizing ungrazed stands into coral-thugging
-        // monocultures. The eaten path still credits the full half/half.
+        // monocultures. The eaten path still credits eaten 25% + carried 75%.
+        // The nutrient endowment is NOT lean: it returns to the ground whole
+        // (it is establishment capital, not food) when no fish collects it.
         if (!eaten && s.energy > 0) {
           ambientAdd(this.ambient, s.x, s.y, s.energy * 0.125);
           groundAdd(this.ground, s.x, s.energy * 0.125);
         }
+        if (!eaten && s.nutrient > 0) groundAdd(this.ground, s.x, s.nutrient);
         this.seeds.splice(i, 1);
       }
     }
@@ -1748,7 +1866,8 @@ export class World {
     if (this.tick % this.config.wormInterval === 0 && worms < WORM_CAP && this.foods.length < this.config.maxFoods) {
       this.spawnWorm();
     }
-    if (this.tick % this.config.dragonflyInterval === 0 && flies < DRAGONFLY_CAP && this.foods.length < this.config.maxFoods) {
+    if (this.config.dragonflySpawns
+      && this.tick % this.config.dragonflyInterval === 0 && flies < DRAGONFLY_CAP && this.foods.length < this.config.maxFoods) {
       this.spawnDragonfly();
     }
     // anti-extinction maintenance: keep a minimal random-genome breeding
@@ -1781,21 +1900,34 @@ export class World {
       const p = this.plants[pi];
       const grow = Math.max(0, this.lastOut(p, OUT_GROW));
       if (grow > 0 && p.height < p.maxHeight) {
-        const before = p.height;
-        p.height = Math.min(p.maxHeight, p.height + 2 * grow * dt);
-        if (p.height > p.maxHeightReached) p.maxHeightReached = p.height;
-        // benefit-matched growth cost: the same factors as the photosynthesis
-        // rate per px at the crown (light * shade * surface genes), scaled by
-        // growthCostK — growing a px costs roughly what that px earns over the
-        // payback horizon encoded in growthCostK, so no height is strictly
-        // dominant and crowded plants do not grow into their own shade
-        p.energy -= this.config.growthCostK
-          * (0.5 + p.genome.appearance.bushiness)
-          * (0.5 + p.genome.appearance.surface)
-          * lightAt(p.y - p.height, this.config)
-          * this.shadeOf(p, pi, this.config)
-          * p.brain.efficiency
-          * (p.height - before);
+        // round-19 two-resource model: growth spends BOTH resources — the
+        // benefit-matched energy cost below AND a flat nutrient cost per px
+        // (PLANT_NUTRIENT_PER_PX) drawn from the ground-fed nutrient pool.
+        // Without nutrient the grow drive simply stalls (the pool, not the
+        // brain, caps the build), so a dense stand cannot grow — only the
+        // shared ground flux can fund new tissue.
+        const dh = Math.min(
+          2 * grow * dt,
+          p.maxHeight - p.height,
+          p.nutrient / PLANT_NUTRIENT_PER_PX,
+        );
+        if (dh > 0) {
+          p.height += dh;
+          if (p.height > p.maxHeightReached) p.maxHeightReached = p.height;
+          // benefit-matched growth cost: the same factors as the photosynthesis
+          // rate per px at the crown (light * shade * surface genes), scaled by
+          // growthCostK — growing a px costs roughly what that px earns over the
+          // payback horizon encoded in growthCostK, so no height is strictly
+          // dominant and crowded plants do not grow into their own shade
+          p.energy -= this.config.growthCostK
+            * (0.5 + p.genome.appearance.bushiness)
+            * (0.5 + p.genome.appearance.surface)
+            * lightAt(p.y - p.height, this.config)
+            * this.shadeOf(p, pi, this.config)
+            * p.brain.efficiency
+            * dh;
+          p.nutrient -= PLANT_NUTRIENT_PER_PX * dh;
+        }
       }
       p.foliageRadius = 4 + p.height * 0.25;
       const toxin = Math.max(0, this.lastOut(p, OUT_PLANT_TOXIN));
@@ -1811,20 +1943,29 @@ export class World {
       }
       // seed output: drop when the brain says so, the plant can comfortably
       // afford it, its seed cooldown has elapsed, and a seed slot is free
-      // (cap-safe: no eviction, the plant just keeps its energy and retries)
-      const seedCost = Math.min(SEED_COST_MAX, Math.max(SEED_COST_MIN, 0.12 * p.maxEnergy));
+      // (cap-safe: no eviction, the plant just keeps its energy and retries).
+      // Round-19: the seed also carries the seedling's ground-nutrient
+      // establishment endowment, paid from the parent's nutrient pool.
+      const seedCost = Math.min(SEED_COST_MAX, Math.max(SEED_COST_MIN, 0.08 * p.maxEnergy));
       if (this.lastOut(p, OUT_PLANT_SEED) > 0.5 && p.seedCooldown === 0
         && this.seeds.length < this.config.maxSeeds && p.energy >= seedCost * 3) {
-        p.energy -= seedCost;
-        p.seedsDropped++;
-        p.seedCooldown = SEED_COOLDOWN;
-        this.spawnSeed(
-          p.x,
-          p.y - p.height,
-          offspringGenome(p.genome, null, this.rng, this.innovation),
-          seedCost,
-          p.id,
-        );
+        const seedGenome = offspringGenome(p.genome, null, this.rng, this.innovation);
+        const seedNutrient = SEED_NUTRIENT_ENDOW
+          * plantMaxNutrient(plantMaxHeight(seedGenome.appearance.bushiness));
+        if (p.nutrient >= seedNutrient) {
+          p.energy -= seedCost;
+          p.nutrient -= seedNutrient;
+          p.seedsDropped++;
+          p.seedCooldown = SEED_COOLDOWN;
+          this.spawnSeed(
+            p.x,
+            p.y - p.height,
+            seedGenome,
+            seedCost,
+            p.id,
+            seedNutrient,
+          );
+        }
       }
       p.swayPhase = (p.swayPhase + dt * 2) % TAU;
     }
@@ -1905,6 +2046,10 @@ export class World {
           p.genome,
           plantEliteScore(p.age, p.offspring, p.maxHeightReached, p.seedsDropped, p.toxicity),
         );
+        // round-19 two-resource model: the stored nutrient is conservative —
+        // it returns to the ground cell at the plant's x (the energy corpse
+        // keeps its existing water/ground split below)
+        if (p.nutrient > 0) groundAdd(this.ground, p.x, p.nutrient);
         this.plants.splice(i, 1);
         this.deaths++;
         this.corpses.push({
@@ -2462,11 +2607,45 @@ export class World {
       crowding++;
       if (t.toxicity > ambientTox) ambientTox = t.toxicity;
     }
+    // round-19 faunal sensors: nearest fish closeness over the wide range,
+    // closeness-weighted fish count in the tighter traffic range, and nearest
+    // coral closeness (plants share the ground with stinging corals). All
+    // allocation-free grid queries, same pattern as thinkCoral.
+    let fishProximity = 0;
+    let fishDensity = 0;
+    const fish = this.fish;
+    const fn = this.fishHash.queryCount(p.x, p.y, PLANT_FISH_SENSE_R, this.fishQ);
+    for (let i = 0; i < fn; i++) {
+      const e = fish[this.fishQ[i]];
+      const dx = e.x - p.x;
+      const dy = e.y - p.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > PLANT_FISH_SENSE_R * PLANT_FISH_SENSE_R) continue;
+      const d = Math.sqrt(d2);
+      fishProximity = Math.max(fishProximity, 1 - d / PLANT_FISH_SENSE_R);
+      if (d2 <= PLANT_FISH_DENSITY_R * PLANT_FISH_DENSITY_R) {
+        fishDensity += 1 - d / PLANT_FISH_DENSITY_R;
+      }
+    }
+    let coralProximity = 0;
+    const cn = this.coralHash.queryCount(p.x, p.y, PLANT_CORAL_SENSE_R, this.coralQ);
+    const corals = this.corals;
+    for (let i = 0; i < cn; i++) {
+      const t = corals[this.coralQ[i]];
+      const dx = t.x - p.x;
+      const dy = t.y - p.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > PLANT_CORAL_SENSE_R * PLANT_CORAL_SENSE_R) continue;
+      coralProximity = Math.max(coralProximity, 1 - Math.sqrt(d2) / PLANT_CORAL_SENSE_R);
+    }
     inp[0] = lightAt(p.y - p.height, this.config);
     inp[1] = p.energy / p.maxEnergy;
     inp[2] = p.height / p.maxHeight;
     inp[3] = Math.min(1, crowding / CROWDING_NORM);
     inp[4] = ambientTox;
+    inp[5] = fishProximity;
+    inp[6] = Math.min(1, fishDensity / PLANT_FISH_DENSITY_NORM);
+    inp[7] = coralProximity;
     p.brain.think(inp, p.out);
   }
 

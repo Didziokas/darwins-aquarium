@@ -38,6 +38,17 @@ export interface AppearanceGenes {
   bushiness: number;      // 0..1
   coralShape: number;     // 0..1 branch/fan/knob
   surface: number;        // 0..1 -> photosynthesis surface factor
+  /**
+   * 0..1 (plants only) -> heritable anchor spacing 4..13 px (see
+   * plantAnchorGap in entities/plant.ts): how far a strain keeps its kind
+   * from the next plant anchor, so plant strains evolve sparser or denser
+   * placement. Fish and corals ignore it.
+   * Optional in the TYPE only so pre-round-19 hand-built genomes (tests,
+   * legacy in-memory construction) still typecheck: randomGenome always sets
+   * it and old v10 saves default to 0.5 (8.5 px) via APPEARANCE_DEFAULTS;
+   * plantAnchorGap treats undefined as that default.
+   */
+  anchor?: number;
 }
 export interface Genome {
   type: CreatureKind;
@@ -96,9 +107,17 @@ export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNa
     outputNames: ['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed'],
   },
   plant: {
-    inputs: 5,
+    // Round-19 symbiosis pass: three faunal sensors widen the plant IO from
+    // 5 inputs to 8 (fishProximity / fishDensity / coralProximity). Node ids
+    // are positional: inputs 1..8, outputs 9..12 — old v10 saves carry
+    // 5-input genomes whose outputs sit at 6..9 and are renumbered in place by
+    // the persistence loader (see migratePlantGenomeIo in ui/persistence.ts).
+    inputs: 8,
     outputs: 4,
-    inputNames: ['lightCrown', 'energyFrac', 'sizeFrac', 'crowding', 'ambientToxicity'],
+    inputNames: [
+      'lightCrown', 'energyFrac', 'sizeFrac', 'crowding', 'ambientToxicity',
+      'fishProximity', 'fishDensity', 'coralProximity',
+    ],
     outputNames: ['grow', 'reproduce', 'toxin', 'dropSeed'],
   },
   coral: {
@@ -114,7 +133,13 @@ export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNa
  * smaller nets are more efficient, scaling logarithmically so doubling brain
  * size lowers eta by 0.35 instead of halving it. Clamped to [0.5, 1.5].
  */
-export const BRAIN_REF_SIZE: Record<CreatureKind, number> = { fish: 100, plant: 16, coral: 13 };
+export const BRAIN_REF_SIZE: Record<CreatureKind, number> = { fish: 100, plant: 24, coral: 13 };
+// plant reference 16 -> 24 (round-19): the three added faunal sensors raise a
+// fresh bootstrap plant from ~16 to ~24 nodes+edges, which alone would drop
+// its fresh brain efficiency from ~1.0 to ~0.82 (a 18% photosynthesis cut on
+// every newly spawned plant). Re-anchoring the reference at the new fresh size
+// keeps fresh-genome eta ~1.0 and modestly lifts evolved small-brain plants
+// instead (part of the round-19 plant-income raise); fish/coral unchanged.
 
 export function brainEfficiency(kind: CreatureKind, nodeCount: number, enabledEdgeCount: number): number {
   const size = Math.max(1, nodeCount + enabledEdgeCount);
@@ -142,7 +167,18 @@ export const TRAIT_DEFAULTS: Partial<Record<Exclude<keyof TraitGenes, 'efficienc
 export const APPEARANCE_KEYS: readonly (keyof AppearanceGenes)[] = [
   'hue', 'bodyDepth', 'taper', 'tailKind', 'tailLen', 'dorsal', 'finSize',
   'patternKind', 'patternHue', 'eyeSize', 'plantLeaf', 'bushiness', 'coralShape', 'surface',
+  'anchor',
 ];
+
+/**
+ * Appearance defaults for saves written before an appearance gene existed
+ * (applied by the persistence validateGenome path, like TRAIT_DEFAULTS):
+ * the round-19 plant anchor gene defaults to the range midpoint (0.5 -> an
+ * 8.5 px plant anchor gap) so migrated stands keep their historical density.
+ */
+export const APPEARANCE_DEFAULTS: Partial<Record<keyof AppearanceGenes, number>> = {
+  anchor: 0.5,
+};
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;

@@ -7,6 +7,7 @@
 import type { Coral, Fish, Plant } from '../core/types';
 import type { Genome, NodeGene } from '../sim/genome';
 import { deltaInputIndex, IO, isDeltaInputId } from '../sim/genome';
+import { plantAnchorGap } from '../sim/entities/plant';
 import type { World } from '../sim/world';
 import { coralFrame, fishFrame, plantFrame } from '../render/animation';
 import { coralSprite, fishSprite, plantSprite, spriteKey } from '../render/sprite-gen';
@@ -49,6 +50,8 @@ const TRAIT_ROWS: readonly Exclude<keyof Genome['traits'], 'efficiency'>[] = [
 const APPEARANCE_ROWS: readonly (keyof Genome['appearance'])[] = [
   'hue', 'bodyDepth', 'tailKind', 'patternKind',
 ];
+// Plant-only appearance rows: shown with their px meaning, hidden elsewhere.
+const PLANT_ONLY_ROWS: readonly string[] = ['anchor'];
 
 const POS_COLOR = '44,232,245';   // cyan for positive weights / activations
 const NEG_COLOR = '228,59,68';    // red for negative
@@ -123,8 +126,9 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
   const FISH_ROW_LABELS: Readonly<Record<string, string>> = {
     biteForce: 'bite force',
     reproEnergy: 'repro energy',
+    anchor: 'anchor gap',
   };
-  for (const key of [...TRAIT_ROWS, ...FISH_ONLY_ROWS, ...APPEARANCE_ROWS]) {
+  for (const key of [...TRAIT_ROWS, ...FISH_ONLY_ROWS, ...APPEARANCE_ROWS, ...PLANT_ONLY_ROWS]) {
     const name = document.createElement('span');
     name.textContent = FISH_ROW_LABELS[key] ?? key;
     const value = document.createElement('span');
@@ -201,7 +205,7 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
     pctx.drawImage(c, 0, 0, w, h);
   }
 
-  function drawGenes(genome: Genome, isFish: boolean): void {
+  function drawGenes(genome: Genome, isFish: boolean, isPlant: boolean): void {
     for (const key of TRAIT_ROWS) {
       geneValues.get(key)!.textContent = genome.traits[key].toFixed(2);
     }
@@ -232,7 +236,17 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       geneValues.get('young')!.textContent = (2 + Math.round(young * 2)) + ' (' + young.toFixed(2) + ')';
     }
     for (const key of APPEARANCE_ROWS) {
-      geneValues.get(key)!.textContent = genome.appearance[key].toFixed(2);
+      geneValues.get(key)!.textContent = (genome.appearance[key] ?? 0).toFixed(2);
+    }
+    // The plant anchor gene reads as its px meaning (4..13 px); fish/corals
+    // have no anchor semantics, so the row is hidden for them.
+    for (const key of PLANT_ONLY_ROWS) {
+      const show = isPlant ? '' : 'none';
+      geneNameEls.get(key)!.style.display = show;
+      geneValues.get(key)!.style.display = show;
+    }
+    if (isPlant) {
+      geneValues.get('anchor')!.textContent = plantAnchorGap(genome.appearance.anchor).toFixed(1) + ' px';
     }
   }
 
@@ -499,6 +513,13 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
         const perf = fishPerfText(e);
         perfEl.textContent = perf;
         perfEl.style.display = perf ? '' : 'none';
+      } else if (e.kind === 'plant') {
+        // round-19 two-resource model: show the ground-nutrient pool next to
+        // the energy bar (photosynthesis fills energy, ground uptake nutrient)
+        statusEl.style.display = '';
+        statusEl.textContent = 'nutrient: ' + e.nutrient.toFixed(0) + ' / ' + e.nutrientMax.toFixed(0);
+        perfEl.style.display = 'none';
+        perfEl.textContent = '';
       } else {
         statusEl.style.display = 'none';
         statusEl.textContent = '';
@@ -506,7 +527,7 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
         perfEl.textContent = '';
       }
       energyFill.style.width = (Math.max(0, Math.min(1, e.energy / e.maxEnergy)) * 100).toFixed(1) + '%';
-      drawGenes(e.genome, e.kind === 'fish');
+      drawGenes(e.genome, e.kind === 'fish', e.kind === 'plant');
       drawBrain(e.genome, e);
       if (modalOpen) drawModalBrain(e);
     },
