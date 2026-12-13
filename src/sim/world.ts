@@ -881,10 +881,13 @@ export class World {
     let carnivore = 0;
     for (const f of this.fish) {
       totalFishEnergy += f.energy;
-      // Same bins as the elite archive, so the graph bands match the sim/UI.
-      const bin = dietBin(f.genome.traits.diet);
-      if (bin === 0) herbivore++;
-      else if (bin === 1) omnivore++;
+      // Bands match the inspector/ecology labels and the behaviour gates:
+      // diet <= 0.33 is a herbivore (canEatFish is strict > 0.33), diet
+      // <= 0.67 is an omnivore. The elite archive's dietBin differs only at
+      // the exact 0.33 boundary; the graph must describe behaviour.
+      const d = f.genome.traits.diet;
+      if (d <= DIET_PREY_MIN) herbivore++;
+      else if (d <= DIET_PLANT_MAX) omnivore++;
       else carnivore++;
     }
     return {

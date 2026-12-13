@@ -16,6 +16,10 @@ import { findCreature, mountInspector } from './ui/inspector';
 import type { InspectorHandle } from './ui/inspector';
 import { mountCharts } from './ui/charts';
 import type { ChartHandle } from './ui/charts';
+import { SAMPLE_EVERY, createPopulationHistory } from './ui/population-history';
+import type { PopulationHistory } from './ui/population-history';
+import { FF_SPEEDS, mountFastForward } from './ui/fastforward';
+import type { FastForwardHandle, FFSpeed } from './ui/fastforward';
 import {
   deserializeWorld, downloadJson, loadWorld, readJsonFile,
   saveWorld, serializeWorld, startAutosave,
@@ -25,6 +29,14 @@ const MAX_STEPS_PER_FRAME = 32;
 /** Max wall-clock ms a single frame may spend stepping; a slower machine
  *  degrades to a lower effective speed instead of a multi-hundred-ms freeze. */
 const SIM_BUDGET_MS = 25;
+// Fast-forward: the sim keeps stepping but nothing is rendered, so nearly the
+// whole frame budget goes to simulation. The target speeds are ceilings — a
+// slower machine simply achieves a lower measured effective multiplier, which
+// the overlay reports honestly instead of the target.
+const FF_BUDGET_MS = 90;            // per-frame stepping budget; keeps Return/Escape responsive
+const FF_MAX_STEPS_PER_FRAME = 512; // hard per-frame cap; the budget usually binds first
+const FF_UPDATE_MS = 100;           // overlay refresh ~10 Hz
+const FF_WINDOW_MS = 1000;          // effective-speed measurement window
 // 4x the old 30/12/6 starter, matching the 4x tank area of the 2560x1440 world.
 const INITIAL_FISH = 120;
 const INITIAL_PLANTS = 48;
@@ -50,6 +62,17 @@ let world = createWorld(randomSeed());
 let selectionId = -1;
 let speed = 1;
 let showNutrients = false;
+
+// ---- fast-forward state -----------------------------------------------------
+// While ffSpeed is set the loop steps without rendering and skips every normal
+// DOM/chart throttle; the FF overlay shows the tick-sampled population graph.
+let ffSpeed: FFSpeed | null = null;
+let priorSpeed = 1;      // speed restored on return (pause included)
+let ffAcc = 0;           // simulated seconds owed to the accumulator
+let ffWindowTick = 0;    // rolling >=1 s measurement window anchors
+let ffWindowTime = 0;
+let ffEffective = NaN;   // NaN = no full window yet; never report the target
+let nextFfUpdateAt = 0;
 
 function randomSeed(): number {
   return Math.floor(Math.random() * 0x7fffffff);
@@ -79,7 +102,56 @@ function replaceWorld(next: World): void {
   world = next;
   selectionId = -1;
   charts.reset();
+  history.reset();
   panels.refresh();
+}
+
+// ---- fast-forward -----------------------------------------------------------
+
+const history: PopulationHistory = createPopulationHistory();
+
+/** Sample the tick-keyed history at exact 60-tick multiples (one stats() pass
+ *  per simulated second, in both normal play and fast-forward). */
+function recordHistory(): void {
+  if (world.tick % SAMPLE_EVERY !== 0) return;
+  history.record(world.stats());
+}
+
+function isFfSpeed(v: number | undefined): v is FFSpeed {
+  return v === FF_SPEEDS[0] || v === FF_SPEEDS[1] || v === FF_SPEEDS[2];
+}
+
+function enterFastForward(requested?: number): void {
+  if (ffSpeed !== null) {
+    // Already fast-forwarding: a repeat entry just retargets the speed.
+    if (isFfSpeed(requested)) {
+      ffSpeed = requested;
+      ff.setSpeed(requested);
+    }
+    return;
+  }
+  priorSpeed = speed;
+  ffSpeed = isFfSpeed(requested) ? requested : 100;
+  ffAcc = 0;
+  ffWindowTick = world.tick;
+  ffWindowTime = performance.now();
+  ffEffective = NaN;
+  nextFfUpdateAt = 0;
+  ff.show(ffSpeed);
+}
+
+function returnToTank(): void {
+  if (ffSpeed === null) return;
+  ffSpeed = null;
+  ffAcc = 0;
+  accumulator = 0;
+  last = performance.now();
+  ff.hide();
+  speed = priorSpeed;
+  panels.setSpeed(speed);
+  // One immediate sparkline refresh so the small charts are not a
+  // fast-forward-era snapshot; the next frame repaints the tank.
+  charts.update(world);
 }
 
 // ---- overlay UI ------------------------------------------------------------
@@ -119,6 +191,9 @@ const panels: PanelHandle = mountPanels(uiRoot, () => world, {
   setNutrients(on: boolean): void {
     showNutrients = on;
   },
+  onFastForward(): void {
+    enterFastForward();
+  },
 });
 panels.setSpeed(speed);
 
@@ -131,6 +206,15 @@ const tools: ToolHandle = mountTools(uiRoot, {
 
 const inspector: InspectorHandle = mountInspector(uiRoot);
 const charts: ChartHandle = mountCharts(uiRoot);
+const ff: FastForwardHandle = mountFastForward(uiRoot, {
+  onReturn(): void {
+    returnToTank();
+  },
+  onSpeed(s: FFSpeed): void {
+    // Retarget mid-run; the effective multiplier keeps measuring honestly.
+    ffSpeed = s;
+  },
+});
 
 startAutosave(() => world);
 
@@ -169,6 +253,40 @@ function frame(now: number): void {
   const dt = Math.min((now - last) / 1000, 0.25);
   last = now;
 
+  if (ffSpeed !== null) {
+    // Fast-forward: keep stepping, render nothing, skip every normal
+    // panel/inspector/chart throttle. The tank keeps its last painted frame
+    // behind the overlay; the next frame after Return repaints it fresh.
+    ffAcc += dt * ffSpeed;
+    let steps = 0;
+    const frameStart = performance.now();
+    while (ffAcc >= STEP && steps < FF_MAX_STEPS_PER_FRAME) {
+      world.step();
+      ffAcc -= STEP;
+      steps++;
+      recordHistory();
+      // 500x cannot keep up (~3.5 ms/step at ~200 fish); stop within the
+      // budget so Escape/Return stay responsive, then drop the unmet backlog.
+      if (performance.now() - frameStart >= FF_BUDGET_MS) break;
+    }
+    // Drop any backlog beyond the catch-up cap so we never spiral.
+    if (ffAcc > STEP) ffAcc = 0;
+    // Honest effective multiplier over a rolling >=1 s window; the window
+    // resets each second so a long run never averages in startup skew.
+    if (now - ffWindowTime >= FF_WINDOW_MS) {
+      const seconds = (now - ffWindowTime) / 1000;
+      ffEffective = (world.tick - ffWindowTick) / TICK_HZ / seconds;
+      ffWindowTick = world.tick;
+      ffWindowTime = now;
+    }
+    if (now >= nextFfUpdateAt) {
+      ff.update(world.stats(), history, ffEffective);
+      nextFfUpdateAt = now + FF_UPDATE_MS;
+    }
+    requestAnimationFrame(frame);
+    return;
+  }
+
   if (speed > 0) {
     accumulator += dt * speed;
     let steps = 0;
@@ -177,6 +295,7 @@ function frame(now: number): void {
       world.step();
       accumulator -= STEP;
       steps++;
+      recordHistory();
       // 32x at full caps can't finish 32 steps in one frame (~12 ms/step);
       // stop within the budget so the UI never freezes on the backlog.
       if (performance.now() - frameStart >= SIM_BUDGET_MS) break;
@@ -227,5 +346,22 @@ requestAnimationFrame((n) => {
   setNutrients(on: boolean): void {
     showNutrients = on;
     panels.setNutrients(on);
+  },
+  fastForward(speed?: 100 | 200 | 500): void {
+    enterFastForward(speed);
+  },
+  returnToTank(): void {
+    returnToTank();
+  },
+  get fastForwardState(): {
+    active: boolean; speed: FFSpeed | null; effective: number; tick: number;
+  } {
+    return {
+      active: ffSpeed !== null,
+      speed: ffSpeed,
+      // NaN (nothing measured yet) serializes as null over CDP.
+      effective: ffEffective,
+      tick: world.tick,
+    };
   },
 };

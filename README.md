@@ -41,6 +41,19 @@ Production build: `npm run build` then `npm run preview`.
   fixture ~0.7× (a live 800-fish tank is slower still). The doubled 400-px seek ranges and larger
   population are the main cost. A faster desktop raises these numbers, but full 4x caps at a true
   32× remains CPU-bound.
+- **Fast forward**: the `fast forward` toolbar button stops rendering the tank and puts the
+  simulation into a gear as high as the CPU allows: target speeds **100× / 200× / 500×** (default
+  100×) with a large population graph (total fish plus herbivore/omnivore/carnivore lines, sampled
+  every 60 simulated ticks) and a live legend. The targets are **ceilings, not guarantees** — the
+  sim is CPU-bound, so the overlay always shows the honest **effective** multiplier measured over
+  rolling 1 s wall-time windows instead of the target (at ~200 fish the sim costs ~3.5 ms/step, so
+  even 100× can outrun the machine; expect far less than the target and judge by the measured
+  number). Each frame spends at most 90 ms stepping and then drops the unmet backlog, exactly like
+  the normal loop drops its backlog at 32×, so the UI never freezes. `return to tank` (or `Escape`,
+  or clicking the backdrop) exits fast-forward, restores the previous speed — including pause — and
+  repaints the tank with every simulated tick applied. The 30 s synchronous autosave still runs
+  during fast-forward and may cause a visible hitch; population history and speed are in-memory
+  only and not saved.
 - **Light**: global light slider — dimming slows photosynthesis and changes the tank mood.
 - **Seed / reseed**: reproducible worlds; the seed is shown in the stats panel.
 - **Nutrients**: the `nutrients` button toggles a data-only overlay — flat dark water, a continuous
@@ -249,7 +262,7 @@ tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
 
 ```bash
 npm run typecheck
-npm test           # 478 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, lineage cannibalism, plant floor/seedling subsidy, 1-per-10s immigration, doubled flora sizes/sprites, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks
+npm test           # 482 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, lineage cannibalism, plant floor/seedling subsidy, 1-per-10s immigration, doubled flora sizes/sprites, fast-forward history/diet stats, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks
 npm run build
 ```
 
@@ -264,8 +277,8 @@ npm run build
   plant/coral sprites and the large-flora tank scene, and the inspector all pass. The short-window
   limits layout hides the supplemental history card below 720 px so `apply new limits` stays
   visible.
-- Independent verifier: PASS — 39 files/**478 tests**, tsc/build clean (`index-qN0ET7CL.js`,
-  115.63 kB); verified the live-editable plant floor (max 8 seedlings per 600-tick pass at floors
+- Independent verifier (round 14): PASS — 39 files/**478 tests**, tsc/build clean; verified the
+  live-editable plant floor (max 8 seedlings per 600-tick pass at floors
   18/200/320; injected 0.48 kE at 18 and 4.65 kE over 160 seedlings at 200/320, versus 464 kE for
   one legacy adult refill — ~100×), the 1,500-herbivore adversarial collapse (1,904 → 492 with only
   3.53 kE of floor energy), exact 1-per-600-tick immigration (cap-bounded, `maxFish:0` fishless),
@@ -277,5 +290,16 @@ npm run build
   row edited live 18 → 40, pause frozen, 32× control, selection + defense row, zero console
   errors. Honest 32× ratio was 0.95× in software-rendered headless Edge, within the documented
   ceiling caveat rather than a true 32× at full caps.
-- Screenshots and galleries live in `tmp/visual-eval/`; verifier screenshots in
-  `tmp/verify-round14/qa/`; the build plan and settle records are in `PLAN.md`.
+- Fast-forward verification (round 15): 41 files/**482 tests**, tsc/build clean
+  (`index-KbhpuzNv.js`, 121.65 kB). Headless-Edge QA: the toolbar button opens the overlay with
+  the four-line graph (total/herbivore/omnivore/carnivore), 100×/200×/500× retarget with the active
+  button tracked, Return and Escape close it and restore the prior speed (pause included), the tank
+  advances by every simulated tick, the overlay fits 1280×760 and 1280×668 with no clipping, and
+  zero console errors. Honest effective multipliers in software-rendered headless Edge were
+  **2.2× at a 100× target and 3.0× at 500×** on a loaded run (5.6×/6.7× on an earlier run) — far
+  below the targets because the sim, not rendering, is the bottleneck. A vision-model pass on four
+  screenshots (100×, 500×, returned tank, short window) confirmed the four distinct lines, legend
+  counts, readable stat line, and clean exit.
+- Screenshots and galleries live in `tmp/visual-eval/` (round-15 fast-forward shots in
+  `tmp/visual-eval/round15/`); verifier screenshots in `tmp/verify-round14/qa/`; the build plan and
+  settle records are in `PLAN.md`.

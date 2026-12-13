@@ -18,6 +18,8 @@ export interface PanelCallbacks {
   importFile(file: File): void;
   /** Toggle the nutrient heatmap overlay. */
   setNutrients(on: boolean): void;
+  /** Enter fast-forward (unrendered stepping with the population overlay). */
+  onFastForward(): void;
 }
 
 export interface PanelHandle {
@@ -102,6 +104,7 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
     = '<div class="toolbar-row" id="speed-buttons"></div>'
     + '<label>light <input id="light-slider" type="range" min="0" max="1" step="0.01" value="1" /></label>'
     + '<div class="toolbar-row">'
+    + '<button id="ff-open" type="button">fast forward</button>'
     + '<button id="nutrients-btn" type="button">nutrients</button>'
     + '<button id="save-btn" type="button">save</button>'
     + '<button id="load-btn" type="button">load</button>'
@@ -255,6 +258,7 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
 
   $('save-btn').addEventListener('click', () => cb.save());
   $('load-btn').addEventListener('click', () => cb.load());
+  $('ff-open').addEventListener('click', () => cb.onFastForward());
   $('export-btn').addEventListener('click', () => cb.exportFile());
   const fileInput = $('import-file') as HTMLInputElement;
   $('import-btn').addEventListener('click', () => fileInput.click());

@@ -395,6 +395,85 @@ label {
   outline: 1px solid var(--panel-border);
 }
 
+/* ---- fast-forward overlay (tank rendering paused, sim keeps stepping) ----
+   Deliberately independent of .charts: the short-window media query below
+   hides the sparkline card, but the fast-forward graph must always show. */
+
+.ff-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 10001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.78);
+}
+
+.ff-modal[hidden] {
+  display: none;
+}
+
+.ff-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 94vw;
+  padding: 10px 12px 12px;
+}
+
+.ff-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ff-title {
+  color: var(--accent);
+  font-weight: bold;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ff-speeds {
+  display: flex;
+  gap: 4px;
+}
+
+.ff-head #ff-return {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.ff-statline {
+  color: #8b9bb4;
+  white-space: nowrap;
+}
+
+#ff-canvas {
+  display: block;
+  background: #10141f;
+  outline: 1px solid var(--panel-border);
+}
+
+.ff-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: #8b9bb4;
+}
+
+.ff-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ff-count {
+  color: var(--text);
+}
+
 /* Short windows: the history card at the bottom would overlap the limits
    panel's apply button; the tank and controls stay the priority, so hide the
    supplemental sparklines below 720 px of viewport height. */

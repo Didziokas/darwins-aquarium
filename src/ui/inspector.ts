@@ -222,7 +222,7 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
     if (isFish) {
       const diet = genome.traits.diet;
       geneValues.get('diet')!.textContent = diet.toFixed(2) + ' ('
-        + (diet < 0.33 ? 'herbivore' : diet <= 0.67 ? 'omnivore' : 'carnivore') + ')';
+        + (diet <= 0.33 ? 'herbivore' : diet <= 0.67 ? 'omnivore' : 'carnivore') + ')';
       geneValues.get('biteForce')!.textContent = genome.traits.biteForce.toFixed(2);
       geneValues.get('defense')!.textContent = genome.traits.defense.toFixed(2);
       geneValues.get('reproEnergy')!.textContent = genome.traits.reproEnergy.toFixed(2);
