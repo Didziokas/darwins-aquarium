@@ -74,7 +74,13 @@ export interface WorldConfig {
   waterSettle: number;
   /** Vision FOV half-angle (rad). */
   theta: number;
-  /** Fraction of basal metabolism excreted as nutrient energy (fish still pays 100% basal). */
+  /**
+   * Fraction of basal metabolism excreted as nutrient energy (fish still pays
+   * 100% basal). Round-19: 0.5 -> 0.7 — fish are the extra ground-nutrient
+   * source that lifts the flora's carrying capacity from ~100 (fishless) to
+   * ~120-190 plants; the fish energy budget is untouched (they pay the same
+   * basal either way), only where it goes changes.
+   */
   excretionFrac: number;
   /** Accumulated excreta per unit mass that triggers evacuation into the ground grid. */
   excretaPerMass: number;
@@ -188,11 +194,12 @@ export const DEFAULT_CONFIG: WorldConfig = {
   // reference size moved to the new 8-input fresh size (net +~5% for evolved
   // small-brain plants). Goal: a 12 px grazer taking small bites nets +0.3 E/s
   // while a mid/tall sunlit plant regenerates faster than the grazer drains,
-  // and even a floor-height sprout out-earns one small grazer. 32 was probed
-  // first and overshot the fishless carrying capacity (all seeds pinned the
-  // 320 plant cap), so the stand-level brakes below (plantBasal, spore
-  // provision) and this 30 do the equilibrium work; the anchor gene shapes
-  // placement, not the count.
+  // and even a floor-height sprout out-earns one small grazer. Round-19
+  // two-resource model: photo income is the plant's ONLY energy source (ground
+  // uptake feeds the nutrient pool instead), so this coefficient also sets how
+  // fast a grazed plant recovers and how hard the shade floor starves a dense
+  // stand (the death side of the nutrient-set equilibrium); the anchor gene
+  // shapes placement, not the count.
   plantReproLo: 0.04,
   plantReproSpan: 0.1,
   // coral establishment pass: healthy residents equilibrate at 0.1-0.3 energy
@@ -232,8 +239,10 @@ export const DEFAULT_CONFIG: WorldConfig = {
   // round-19: 0.25 -> 0.30. The spore is the fishless fallback and stays the
   // EXPENSIVE reproduction path (~1100 E + cRepro*mass per recruit for a mid
   // plant); the fish-carried seed (80 E per drop, 75% planted) is the cheap
-  // fish-assisted strategy. The costlier provision also brakes fishless
-  // recruitment toward the ~200 carrying capacity (see plantBasal above).
+  // fish-assisted strategy. Under the two-resource model a spore also pays the
+  // SEED_NUTRIENT_ENDOW ground-nutrient endowment, so the shared ground flux —
+  // not this provision — sets the recruitment cadence (see PLANT_NUTRIENT_*
+  // constants in world.ts).
   plantSporeFraction: 0.3,
   coralSpacing: 14,
   floraAnchorGap: 2,
@@ -250,15 +259,17 @@ export const DEFAULT_CONFIG: WorldConfig = {
   ambientDiffuse: 0.01,
   waterSettle: 0.05,
   theta: 0.35,
-  excretionFrac: 0.5,
+  excretionFrac: 0.7,
   excretaPerMass: 0.15,
-  // round-19: 0.15 -> 0.20 — grazed plants recover faster from the ground
-  // grid (fish excreta / coral metabolism), so a small grazer leaning on one
-  // plant drains the bank, not the tissue. Round-19 two-resource model: this
-  // now fills the plant's NUTRIENT pool (growth/reproduction capital), not
-  // its energy — the ground flux through this coefficient is what sets the
-  // flora's carrying capacity. Shade remains the local density brake.
-  plantUptake: 0.2,
+  // round-19: 0.15 -> 0.20 -> 0.6 (two-resource model). This now fills the
+  // plant's NUTRIENT pool (growth/reproduction capital), not its energy, so
+  // the ground flux through this coefficient is the flora's carrying
+  // capacity. At 0.2 the per-plant draw (~0.07 E/s: rate*local-ground with
+  // root cells drained to ~1 E) captured only ~55% of the fishless flux and
+  // the stand pinned at ~65-70; 0.6 lets the roots capture ~all of the shared
+  // flux, putting the equilibrium at the ~100 (fishless) / ~200 (fish)
+  // flux/upkeep split. Shade remains the local density brake.
+  plantUptake: 0.6,
   // coral establishment pass: the fishless reef was vent-input-limited at ~3
   // residents running at 0.01-0.3 energy (starving out after ~100 s) — a
   // stronger filter intake lifts the water-budget carrying capacity; plants
@@ -284,7 +295,7 @@ export const DEFAULT_CONFIG: WorldConfig = {
   // climbed to the cap. A ~2x stronger per-neighbor attenuation saturates
   // the floor near the ~100-plant fishless target instead of near the cap;
   // the floor (plantMinShade) then makes dense-stand income lose to basal.
-  plantShadeStrength: 1.5,
+  plantShadeStrength: 1.2,
   // Round-19 carrying-capacity brake: 0.15 -> 0.005. This clamp is what makes
   // NUTRIENTS (not anchors) set the flora's population ceiling. In a dense
   // stand every plant's shade clamps at this floor, so its photosynthetic
@@ -301,7 +312,7 @@ export const DEFAULT_CONFIG: WorldConfig = {
   // ~0.005 where floor income ~0.05-0.08 E/s loses to basal upkeep.) Sparse
   // stands are unclamped (shade 1) so recovery is never blocked; shade stays
   // the local density brake.
-  plantMinShade: 0.005,
+  plantMinShade: 0.025,
   growthCostK: 3,
   coralGrowthCostK: 60,
   toxBasalK: 3.0,

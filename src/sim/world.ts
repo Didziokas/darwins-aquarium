@@ -146,7 +146,7 @@ const PLANT_NUTRIENT_PER_PX = 4; // nutrient E per px grown (a full sprout->max
 // endow ~130 E, lifespan ~6000 s -> N* ~ 100 fishless; fish excreta/corpses
 // roughly double F -> N* ~ 200 with fish. This burn is what makes NUTRIENTS
 // (not anchors, not light) set the flora's carrying capacity.
-const PLANT_NUTRIENT_UPKEEP = 0.0012;
+const PLANT_NUTRIENT_UPKEEP = 0.0022;
 export const SEED_NUTRIENT_ENDOW = 0.08; // fraction of the child's nutrientMax that a
 // spore parent pays (and the child banks) / a seed carries for its seedling —
 // enough to establish, never enough to skip uptake
@@ -938,8 +938,13 @@ export class World {
     // vent strength 7.0 (was 2.5): the doubled coral bodies burn ~2.8x more
     // (basal ~ mass^0.75, mass = size^2*0.02 with sizes doubled), so the
     // fishless reef needs a proportionally stronger water flux to hold a
-    // ~50-resident stand
-    const v: Vent = { id: this.nextId++, kind: 'vent', x, y: this.groundY(x), strength: 7, radius: 70 };
+    // ~50-resident stand. Round-19 two-resource model: 7 -> 10 — the ground
+    // flux (10% of the vent) is the flora's carrying capacity and the water
+    // plume (90%) feeds the coral reef; the measured fishless equilibrium sat
+    // at ~70 plants / ~20 corals, below the ~100 plants / ~50 corals targets,
+    // and a stronger vent lifts both (corals -> more basal detritus -> more
+    // ground nutrient -> plants)
+    const v: Vent = { id: this.nextId++, kind: 'vent', x, y: this.groundY(x), strength: 8, radius: 70 };
     this.vents.push(v);
     return v;
   }
@@ -1430,12 +1435,17 @@ export class World {
       // much light it banks. This is what makes the shared ground flux (not
       // light) set the flora's carrying capacity.
       const endow = SEED_NUTRIENT_ENDOW * plantMaxNutrient(plantMaxHeight(g.appearance.bushiness));
-      // sparse-stand aid: the seed carries the full provision regardless; a
-      // sparse stand pays a discounted share (see SPARSE_STAND_REF above)
+      // sparse-stand aid: the child banks the FULL provision and endowment
+      // regardless; a sparse stand pays a discounted share of both (see
+      // SPARSE_STAND_REF above) — without the nutrient discount a sparse
+      // stand (whose plants never accumulate a full endowment from the shared
+      // flux) could never bootstrap and floor-rode at minPlants (measured:
+      // seed 424242 pinned at 18 for a whole 40k fishless soak)
       const sparse = clamp(1 - this.plants.length / SPARSE_STAND_REF, 0, 1);
       const cost = provision * (1 - SPARSE_COST_DISCOUNT * sparse)
         + this.config.cRepro * plantMass(p);
-      if (p.energy <= cost || p.nutrient < endow) continue;
+      const nutrientCost = endow * (1 - SPARSE_COST_DISCOUNT * sparse);
+      if (p.energy <= cost || p.nutrient < nutrientCost) continue;
       const child = this.spawnPlant(
         clamp(p.x + this.rng.float(-SPORE_SPREAD, SPORE_SPREAD), 0, WORLD_W),
         p.y,
@@ -1444,7 +1454,7 @@ export class World {
       child.energy = provision;
       child.nutrient = endow;
       p.energy -= cost;
-      p.nutrient -= endow;
+      p.nutrient -= nutrientCost;
       p.cooldown = REPRO_COOLDOWN;
       p.offspring++;
     }
