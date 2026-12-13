@@ -41,8 +41,9 @@ function genomeWith(
   appearance: Partial<AppearanceGenes> = {},
   outputBias: Record<number, number> = {},
 ): Genome {
-  const inputs = type === 'fish' ? 23 : 5;
-  const outputs = type === 'fish' ? 5 : 3;
+  // round-19: the plant IO widened to 8 inputs (outputs 9..12)
+  const inputs = type === 'fish' ? 23 : type === 'plant' ? 8 : 5;
+  const outputs = type === 'fish' ? 5 : type === 'plant' ? 4 : 3;
   const nodes = [];
   for (let i = 1; i <= inputs; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
   for (let i = inputs + 1; i <= inputs + outputs; i++) {
@@ -98,7 +99,7 @@ function gridSum(g: { values: Float32Array }): number {
   return g.values.reduce((s, v) => s + v, 0);
 }
 
-describe('round3 two grids: plant root uptake drains GROUND and raises plant energy', () => {
+describe('round3 two grids: plant root uptake drains GROUND and fills the plant nutrient pool', () => {
   it('a seeded ground column feeds the plant root exactly per the uptake formula', () => {
     const seeded = new World(501, ISOLATED);
     noVents(seeded);
@@ -114,10 +115,12 @@ describe('round3 two grids: plant root uptake drains GROUND and raises plant ene
     );
     seeded.step();
     bare.step();
-    // the seeded plant gained exactly `uptake` more than its unseeded twin
-    // (photosynthesis is off via light 0; both pay the same basal cost)
-    expect(p.energy - q.energy).toBeCloseTo(uptake, 13);
-    expect(p.energy).toBeGreaterThan(q.energy);
+    // round-19 two-resource model: the seeded plant's NUTRIENT pool gained
+    // exactly `uptake` more than its unseeded twin (photosynthesis is off via
+    // light 0; both pay the same basal cost) — uptake never touches energy
+    expect(p.nutrient - q.nutrient).toBeCloseTo(uptake, 13);
+    expect(p.nutrient).toBeGreaterThan(q.nutrient);
+    expect(p.energy).toBeCloseTo(q.energy, 12);
     // the root column drained by exactly the uptake compared to a plantless
     // twin seeded identically (decay convention cancels in the comparison)
     const empty = new World(501, ISOLATED);
@@ -138,8 +141,9 @@ describe('round3 two grids: plant root uptake drains GROUND and raises plant ene
     noVents(w);
     const p = w.spawnPlant(320, WORLD_H, genomeWith('plant', {}, { bushiness: 0 }));
     const before = p.energy;
+    // round-20: plant mass scales with the CURRENTLY BUILT height
     const cost = DEFAULT_CONFIG.plantBasal
-      * Math.pow(p.maxHeight * (0.4 + p.genome.appearance.bushiness * 0.6), 0.75) * DT;
+      * Math.pow(p.height * (0.4 + p.genome.appearance.bushiness * 0.6), 0.75) * DT;
     w.step();
     expect(p.energy).toBeCloseTo(before - cost, 12);
   });
@@ -150,8 +154,9 @@ describe('round3 two grids: basal metabolism feeds the opposite grid', () => {
     const w = new World(502, ISOLATED);
     noVents(w);
     const p = w.spawnPlant(320, WORLD_H, genomeWith('plant', {}, { bushiness: 0 }));
+    // round-20: plant mass scales with the CURRENTLY BUILT height
     const cost = DEFAULT_CONFIG.plantBasal
-      * Math.pow(p.maxHeight * (0.4 + p.genome.appearance.bushiness * 0.6), 0.75) * DT;
+      * Math.pow(p.height * (0.4 + p.genome.appearance.bushiness * 0.6), 0.75) * DT;
     // water settling (big-world round): each cell passes waterSettle (0.05) of
     // its content to the cell below, stopping at the column's seabed row. If
     // the deposit cell IS the seabed row, it additionally receives 5% of the

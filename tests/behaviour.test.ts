@@ -59,13 +59,13 @@ function fishGenome(
   };
 }
 
-/** Crafted plant genome (5 inputs, outputs 6..9): toxin-free so the herbivory
- *  ledger tests the bite economics alone (elite-derived default plants can
- *  carry high toxicity, which is a separate equilibrium question). */
+/** Crafted plant genome (round-19 IO: 8 inputs, outputs 9..12): toxin-free so
+ *  the herbivory ledger tests the bite economics alone (elite-derived default
+ *  plants can carry high toxicity, which is a separate equilibrium question). */
 function plantGenome(appearance: Partial<AppearanceGenes> = {}, conns: Conn[] = []): Genome {
   const nodes = [];
-  for (let i = 1; i <= 5; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 6; i <= 9; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  for (let i = 1; i <= 8; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 9; i <= 12; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return {
     type: 'plant',
     nodes,
@@ -283,13 +283,16 @@ describe('behaviour: carnivory', () => {
     // maxFish 2 = predator + prey: the fish floor must not add bystanders
     const w = new World(909, { ...QUIET, maxFish: 2 });
     // predator first (id 3 — the vents take ids 1-2 — so it thinks from step 2
-    // on): bite pinned high, zero thrust
+    // on): bite pinned high, zero thrust. Start at 0.6*maxEnergy (not 0.9):
+    // round-20 overflow-eating reproduction would fund a mutated child from a
+    // kill gain that overflows maxEnergy, which is its own dedicated coverage
+    // (round20.repro) — this test pins the plain kill-reward gain.
     const predator = w.spawnFish(320, 180, fishGenome(
       { diet: 0.9, size: 0.5 },
       [[1, BITE_ID, 5]],
       { [BITE_ID]: 5 },
     ));
-    predator.energy = 0.9 * predator.maxEnergy;
+    predator.energy = 0.6 * predator.maxEnergy;
     // prey (id 4): smaller (size 6 vs 13, gate 0.75*13 = 9.75), immobile
     const prey = w.spawnFish(326, 180, fishGenome({ size: 0 }));
     prey.energy = 0.5 * prey.maxEnergy;
@@ -431,9 +434,13 @@ describe('behaviour: fish floor', () => {
     // the 5 survivors are size-40 adults: the prey size gate (0.75x predator
     // size, so at most 36 < 40) makes them unbiteable, which isolates them
     // from the auto-bite feeding frenzy of the refill wave without weakening
-    // the floor intent (they are still ordinary live fish the floor counts)
+    // the floor intent (they are still ordinary live fish the floor counts).
+    // They rest mid-water (60 px above the floor): a fish spawned below the
+    // terrain takes its first-step clamp jump as displacement and the
+    // displacement-billed move cost can kill it before the floor readout.
     for (let i = 0; i < 5; i++) {
-      school.push(w.spawnFish(w.rng.float(30, WORLD_W - 30), w.rng.float(30, WORLD_H - 30), fishGenome({ size: 1 })));
+      const sx = w.rng.float(30, WORLD_W - 30);
+      school.push(w.spawnFish(sx, w.groundY(sx) - 60, fishGenome({ size: 1 })));
     }
     // force-kill 65 of 70: the mass death resolves in step 14 and the floor
     // (every tick, last) refills within the SAME step

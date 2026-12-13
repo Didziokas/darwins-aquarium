@@ -76,6 +76,28 @@ const NEIGHBOR_DENSITY_NORM = 10; // this many neighbors in range saturates the 
 const CROWDING_NORM = 5;          // this many same-kind neighbors saturate crowding at 1
 const BITE_COOLDOWN = 20;
 const REPRO_COOLDOWN = 600;
+// Round-20 overflow reproduction: when an eating gain would push a fish past
+// maxEnergy, the overflow funds ONE mutated child instead of being clamped
+// away (energy-conserving: the parent keeps the share that fits, the child
+// banks the overflow, and the parent tops up any shortfall to the child's
+// minimum endowment). AUTO_REPRO_COOLDOWN (same cadence as REPRO_COOLDOWN)
+// stops a saturated fish from spawning a child on every bite;
+// MIN_OVERFLOW_ENDOW guarantees a viable child even when the overflow is tiny;
+// the parent pays the part of that endowment that exceeds the unstoreable gain
+// out of its own stored energy (so a nearly full fish can drop up to this
+// fraction below its cap).
+const AUTO_REPRO_COOLDOWN = 600;
+const MIN_OVERFLOW_ENDOW = 0.15; // fraction of the child's maxEnergy
+// Round-20 height-asymmetric shading: a shorter neighbor no longer shades a
+// taller plant; a taller neighbor shades a shorter one at full strength; equal
+// heights keep a reduced density shade (SHADE_EQUAL_HEIGHT). This lets tall
+// crowns escape their short neighbors' symmetric shade (long runs previously
+// collapsed to all-short stands) while tall-over-short shading still brakes
+// dense canopies. The total attenuation per neighbor pair is therefore
+// (height/180) * (1 - d/r) * strength * vertical, with vertical 0 for a
+// strictly shorter neighbor, SHADE_EQUAL_HEIGHT at equal heights and up to ~1
+// for a much taller one.
+const SHADE_EQUAL_HEIGHT = 0.25;
 const CORPSE_TTL = 900;
 const CORPSE_SINK_SPEED = 40;     // px/s downward until the corpse lands on the floor
 const ORGANIC_DECAY_RATE = 0.05;  // fraction of food energy leaked to the water grid per second
@@ -135,8 +157,12 @@ const SEED_CARRIED_SHARE = 0.75; // gut share, planted whole on the next excreti
 // never its energy — and growth plus BOTH reproduction paths spend nutrient,
 // so the shared ground flux sets the flora's carrying capacity (fishless
 // vents/coral cycling ~100 plants; fish excreta/corpses lift it toward ~200).
-const PLANT_NUTRIENT_PER_PX = 4; // nutrient E per px grown (a full sprout->max
-// build costs ~0.3 of the pool: nutrientMax = 8*maxHeight, growth span 0.6*maxHeight)
+const PLANT_NUTRIENT_PER_PX = 4; // nutrient E per px grown (round-20 keeps 4:
+// the all-short collapse was caused by symmetric shade + full-genetic-mass
+// upkeep, not by the build capital — with height-asymmetric shading and
+// built-height mass the tall build cycle closes again at the original cost,
+// and 4 is what holds the count equilibrium under 200 at long runs; at 2-3
+// the count drifts up toward maxPlants as coral/fish flux accumulates)
 // Nutrient upkeep: tissue maintenance also consumes ground nutrient (a 1/3
 // fraction of the energy basal coefficient). Without a continuous burn the
 // pools sequester their uptake and the stand takes generations to move; with
@@ -146,7 +172,7 @@ const PLANT_NUTRIENT_PER_PX = 4; // nutrient E per px grown (a full sprout->max
 // endow ~130 E, lifespan ~6000 s -> N* ~ 100 fishless; fish excreta/corpses
 // roughly double F -> N* ~ 200 with fish. This burn is what makes NUTRIENTS
 // (not anchors, not light) set the flora's carrying capacity.
-const PLANT_NUTRIENT_UPKEEP = 0.0022;
+const PLANT_NUTRIENT_UPKEEP = 0.0033;
 export const SEED_NUTRIENT_ENDOW = 0.08; // fraction of the child's nutrientMax that a
 // spore parent pays (and the child banks) / a seed carries for its seedling —
 // enough to establish, never enough to skip uptake
@@ -226,9 +252,17 @@ function distToSegmentSq(px: number, py: number, ax: number, ay: number, bx: num
   return dx * dx + dy * dy;
 }
 
-/** Plant mass for energy bookkeeping (the Plant type itself carries no mass field). */
+/**
+ * Plant mass for energy bookkeeping (the Plant type itself carries no mass
+ * field). Round-20: mass scales with the CURRENTLY BUILT height, not the
+ * genetic maxHeight — a tall-genome sprout has not built tall tissue yet, and
+ * charging it the adult upkeep from birth (plus the 4x nutrient endowment and
+ * the slow height/maxHeight uptake ramp) made tall genotypes unviable, which
+ * is what drove long runs to the all-short collapse. Adult plants are
+ * unchanged (height == maxHeight at full growth).
+ */
 function plantMass(p: Plant): number {
-  return p.maxHeight * (0.4 + p.genome.appearance.bushiness * 0.6);
+  return p.height * (0.4 + p.genome.appearance.bushiness * 0.6);
 }
 
 /**
@@ -934,6 +968,58 @@ export class World {
     if (idx >= 0) foods.splice(idx, 1);
   }
 
+  /**
+   * Round-20 overflow eating: credit an EATING gain to a fish. When the gain
+   * fits inside maxEnergy this is the plain clamp (as every gain site did
+   * before). When the gain would overflow maxEnergy and the fish's overflow
+   * birth cooldown has elapsed and the fish cap allows, the overflow funds ONE
+   * mutated child (`offspringGenome`, mutation gene applies; an exact clone at
+   * mutation 0) spawned beside the parent at half its current size, instead of
+   * the energy being wasted at the clamp. Energy is conserved EXACTLY:
+   *   childE = min(child.maxEnergy, max(overflow, MIN_OVERFLOW_ENDOW * child.maxEnergy), before + gain)
+   *   parent  = min(maxEnergy, before + gain - childE)
+   * so parentAfter + childE === before + gain whenever the child's pool can
+   * hold the endowment (any excess the child cannot hold is lost — cap-safe,
+   * like the old clamp). The parent pays the child's top-up above the overflow
+   * out of its own stored energy, so a saturated fish drops below maxEnergy by
+   * the top-up: birth is never free. The normal reproduce-output pipeline
+   * (step 7) is untouched and does not share this cooldown. If the cap or the
+   * cooldown blocks the birth, the gain clamps as before (excess lost).
+   * Called from every eating gain site (bite transfer, passive seed share,
+   * dragonfly swallow, predation kill reward, plant collateral); NOT from the
+   * defensive counter-bite (that is a wound refund, not food).
+   */
+  private gainEnergy(f: Fish, gain: number): void {
+    if (gain <= 0) return;
+    if (f.energy + gain <= f.maxEnergy) {
+      f.energy += gain;
+      return;
+    }
+    const overflow = f.energy + gain - f.maxEnergy;
+    if (this.tick < f.autoReproAt || this.fish.length >= this.config.maxFish) {
+      f.energy = f.maxEnergy;
+      return;
+    }
+    const child = this.spawnFish(
+      f.x, f.y,
+      offspringGenome(f.genome, null, this.rng, this.innovation),
+      f.id,
+      0.5 * f.size,
+    );
+    const childE = Math.min(
+      child.maxEnergy,
+      Math.max(overflow, MIN_OVERFLOW_ENDOW * child.maxEnergy),
+      f.energy + gain,
+    );
+    f.energy = Math.min(f.maxEnergy, Math.max(0, f.energy + gain - childE));
+    child.energy = childE;
+    // A child born with a full pool must not overflow-spawn again in the same
+    // tick from a later eating site; give it the standard cooldown up front.
+    child.autoReproAt = this.tick + AUTO_REPRO_COOLDOWN;
+    f.offspring++;
+    f.autoReproAt = this.tick + AUTO_REPRO_COOLDOWN;
+  }
+
   addVent(x: number): Vent {
     // vent strength 7.0 (was 2.5): the doubled coral bodies burn ~2.8x more
     // (basal ~ mass^0.75, mass = size^2*0.02 with sizes doubled), so the
@@ -1130,10 +1216,17 @@ export class World {
     //    (seek steering happens before integration; later locks win heading
     //    conflicts, so the priority order is dragonfly > prey > plant > seed)
     // seek queries are hoisted per fish: flora/foods/seeds do not move within
-    // the movement sub-step and every seek radius is <= max(seekRange, max
-    // coral cover), so ONE query per static index serves all seek sub-steps;
-    // the exact predicates run inside each seek on the shared candidates
-    const seekQueryR = Math.max(this.config.seekRange, MAX_CORAL_SIZE * 2);
+    // the movement sub-step and every seek radius is <= max(seekRange,
+    // plantSeekRange, max coral cover), so ONE query per static index serves
+    // all seek sub-steps; the exact predicates run inside each seek on the
+    // shared candidates (the round-20 plantSeekRange extension only widens the
+    // candidate pool — applySeekDragonfly/applySeekPrey still gate at
+    // seekRange, so their behavior is unchanged)
+    const seekQueryR = Math.max(
+      this.config.seekRange,
+      this.config.plantSeekRange,
+      MAX_CORAL_SIZE * 2,
+    );
     for (const f of this.fish) {
       if (f.cooldown > 0) f.cooldown--; // fused from step 1 (first read: step 6/7)
       const px = f.x;
@@ -1156,7 +1249,9 @@ export class World {
         hideCn = this.coralHash.queryCount(f.x, f.y, MAX_CORAL_SIZE * 2, this.coralQ);
       }
       if (out[OUT_FISH_DRAGON] > 0.5 && foodArr.length > 0) {
-        dragFn = this.foodHash.queryCount(f.x, f.y, seekQueryR, this.foodQ);
+        // dragonflies still lock only inside seekRange; keep the food-hash
+        // query at that radius (the 900 px plant range must not widen it)
+        dragFn = this.foodHash.queryCount(f.x, f.y, this.config.seekRange, this.foodQ);
       }
       if (out[OUT_FISH_PREY] > 0.5) {
         // every diet may seek prey (auto-bite handles the kill); the exact
@@ -1345,7 +1440,8 @@ export class World {
           target.kind === 'plant' ? base * PLANT_GRAZE_SCALE : base,
         );
         target.energy -= transfer;
-        f.energy = Math.min(f.maxEnergy, f.energy + transfer);
+        // round-20: eating gains may fund an overflow child at maxEnergy
+        this.gainEnergy(f, transfer);
         f.foodEnergy += transfer;
         if ((target.kind === 'plant' || target.kind === 'coral') && target.toxicity > 0) {
           f.energy -= target.toxicity * (1 - f.resistance) * transfer;
@@ -1634,7 +1730,7 @@ export class World {
         // class scales (omnivores gain only half of it — destruction, not
         // transfer, mirroring the old half/half omnivore penalty)
         const eatenShare = s.energy * SEED_EATEN_SHARE * dietGainScale(f.genome.traits.diet);
-        f.energy = Math.min(f.maxEnergy, f.energy + eatenShare);
+        this.gainEnergy(f, eatenShare);
         f.foodEnergy += eatenShare;
         if (!f.carriedSeed) {
           f.carriedSeed = {
@@ -2034,7 +2130,8 @@ export class World {
         let gain = (0.5 * bodyValue + 0.5 * Math.max(0, f.energy))
           * dietGainScale(killer.genome.traits.diet);
         if (f.genome.traits.diet > DIET_PLANT_MAX) gain *= 0.5;
-        killer.energy = Math.min(killer.maxEnergy, killer.energy + gain);
+        // round-20: the kill reward is an eating gain and may fund an overflow child
+        this.gainEnergy(killer, gain);
         killer.foodEnergy += gain;
         // the remainder dissolves into the bottom water cell under the death
         // x — mid-water dumps showed up as vertical green columns unrelated
@@ -2132,8 +2229,14 @@ export class World {
   // divided accordingly.
 
   /**
-   * Aggregate shade from neighbors inside plantShadeRadius: each one attenuates
-   * light by (height/90) * (1 - d/r) * strength. This is the plant-loop density
+   * Aggregate shade from neighbors inside plantShadeRadius, height-ASYMMETRIC
+   * (round 20): each neighbor attenuates light by
+   * (height/180) * (1 - d/r) * strength * vertical, where vertical is 0 when
+   * the neighbor is SHORTER (a short plant cannot shade a taller one), the
+   * reduced SHADE_EQUAL_HEIGHT share at equal height (self/density shade), and
+   * up to ~1 for a much taller neighbor. Without the asymmetry long runs
+   * collapsed to all-short stands (short plants shaded each other symmetrically
+   * as hard as tall ones, so height never paid). This is the plant-loop density
    * penalty — crowded canopies share light, so dense stands grow and reproduce
    * slower. Allocation-free: a spatial query plus the exact original predicate
    * (candidates iterated in ascending array index so the floating sum matches
@@ -2157,10 +2260,15 @@ export class World {
       // once shade reaches the floor clamp, further neighbors cannot change the
       // clamped result — stop scanning (dense stands stay O(few) per plant)
       if (shade <= minShade) return minShade;
+      // height-asymmetry factor: how much of this neighbor's shade reaches the
+      // plant's crown (rel < 0: neighbor SHORTER -> no shade; rel 0: equal
+      // heights -> the reduced SHADE_EQUAL_HEIGHT density shade; rel 1: much
+      // taller -> full shade)
+      const rel = (o.height - p.height) / Math.max(o.height, p.height, 1);
+      const vertical = rel < 0 ? 0 : SHADE_EQUAL_HEIGHT + (1 - SHADE_EQUAL_HEIGHT) * rel;
       // height/180: doubled with the doubled plant heights so the relative
-      // crown-height term is unchanged; the tuned shade STRENGTH was retaken
-      // (0.57 -> 0.75), so a same-genome neighbor now shades ~1.32x more
-      shade -= (o.height / 180) * (1 - Math.sqrt(d2) / r) * config.plantShadeStrength;
+      // crown-height term is unchanged
+      shade -= (o.height / 180) * (1 - Math.sqrt(d2) / r) * config.plantShadeStrength * vertical;
     }
     return Math.max(minShade, Math.min(1, shade));
   }
@@ -2447,10 +2555,17 @@ export class World {
     // plants: cover slot (foliage center), local toxicity (root distance), seekHide target;
     // for herbivore-leaning fish the nearest plant is also a prey (food-slot)
     // candidate — always when the fish sits inside the foliage, else by FOV.
+    // Round-20 plant-foraging aid: plant-eating fish sense the directional
+    // plant offsets out to plantSeekRange (scent gradient), so a grazer can
+    // point at a distant stand; the cover/prey slots stay vision-gated, and a
+    // plant inside vision range wins the directional slot exactly as before,
+    // so existing brains see identical inputs whenever a plant is near.
     // Candidates arrive in ascending array-index order (bitset compaction), so
     // the strict "<" here keeps the old first-in-array-order winner
     const plants = this.plants;
-    const pn = this.queryPlantsSorted(f.x, f.y, range);
+    const plantSenseR = eatsPlants ? Math.max(range, this.config.plantSeekRange) : range;
+    const plantSenseR2 = plantSenseR * plantSenseR;
+    const pn = this.queryPlantsSorted(f.x, f.y, plantSenseR);
     for (let i = 0; i < pn; i++) {
       const t = plants[this.plantCand[i]];
       const rdx = t.x - f.x;
@@ -2458,13 +2573,15 @@ export class World {
       if (t.toxicity > localTox && rdx * rdx + rdy * rdy <= range2) localTox = t.toxicity;
       const dy = t.y - t.height - f.y;
       const d2 = rdx * rdx + dy * dy;
-      if (d2 > range2) continue;
-      // closest plant in range feeds the plantDx/plantDy directional inputs
+      if (d2 > plantSenseR2) continue;
+      // closest plant in the (extended) sensing range feeds the plantDx/plantDy
+      // directional inputs
       if (d2 < plantDirD2) {
         plantDirD2 = d2;
         plantDx = rdx;
         plantDy = dy;
       }
+      if (d2 > range2) continue;
       // sitting inside the foliage means the plant is felt, not seen: it stays
       // a food candidate even when its crown center is outside the FOV
       const insideFoliage = d2 <= t.foliageRadius * t.foliageRadius;
@@ -2791,7 +2908,7 @@ export class World {
     if (bestD2 <= range * range) {
       const fd = foods[bestIdx];
       const gained = fd.energy * dietGainScale(f.genome.traits.diet);
-      f.energy = Math.min(f.maxEnergy, f.energy + gained);
+      this.gainEnergy(f, gained);
       f.foodEnergy += gained;
       // no splice here: later fish this tick query the food index by array
       // slot. Zero the energy and stamp the slot; step 8 removes it like any
@@ -2893,7 +3010,7 @@ export class World {
             const base = this.config.cBite * f.mass * (1 + 2 * biteForce) * 2;
             const amount = Math.min(plant.energy, base * factor);
             plant.energy -= amount;
-            f.energy = Math.min(f.maxEnergy, f.energy + amount);
+            this.gainEnergy(f, amount);
             f.foodEnergy += amount;
             if (plant.toxicity > 0) {
               f.energy -= plant.toxicity * (1 - f.resistance) * amount;
@@ -2915,7 +3032,8 @@ export class World {
   private applySeekPlant(f: Fish, dt: number, plantCn: number): boolean {
     if (this.lastOut(f, OUT_FISH_PLANT) <= 0.5) return false;
     if (f.genome.traits.diet >= DIET_PLANT_MAX) return false;
-    const seekR2 = this.config.seekRange * this.config.seekRange;
+    // round-20 herbivore aid: plant locks reach past the shared seekRange
+    const seekR2 = Math.max(this.config.seekRange, this.config.plantSeekRange) ** 2;
     let best: Plant | undefined;
     let bestD2 = Infinity;
     let bestIdx = -1;

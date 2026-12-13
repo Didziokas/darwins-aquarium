@@ -24,6 +24,16 @@ export interface WorldConfig {
   eliteCorals: boolean;
   /** Max target distance in px for all seek behaviors (no target in range: no chase). */
   seekRange: number;
+  /**
+   * Round-20 herbivore plant-foraging aid: plant-specific seek/sensing range
+   * for `seekPlant` locks and the `plantDx`/`plantDy` directional plant
+   * sensors of plant-eating fish (diet < 0.67), extended past the shared
+   * `seekRange` so grazers can sense and reach clustered stands across the
+   * tank (round-19 probes: median nearest plant stem 656 px vs a 400 px seek
+   * range and a ~12 px bite reach — herbivore gross intake measured 0.00 E/s).
+   * Fish-prey and dragonfly seek are untouched.
+   */
+  plantSeekRange: number;
   /** A non-hiding fish below idleSpeedThreshold for this many seconds dies. */
   idleDeathSeconds: number;
   /** Speed (px/s, from vx/vy) under which a non-hiding fish counts as idle. */
@@ -159,6 +169,12 @@ export const DEFAULT_CONFIG: WorldConfig = {
   eliteCorals: true,
   // 2x the old 200: all seek behaviors range-gate at this on the 2x tank.
   seekRange: 400,
+  // Round-20 herbivore plant-foraging aid (see the field doc above): the
+  // measured median nearest-stem distance is 656 px, so the plant-specific
+  // sensing/seek radius must exceed it; 900 px covers a stand from most of the
+  // tank while the chase surge (35 px/s) still takes ~25 s to cross, so the
+  // movement cost of a far lock is paid in full.
+  plantSeekRange: 900,
   idleDeathSeconds: 20,
   idleSpeedThreshold: 1,
   minFish: 30,
@@ -295,7 +311,15 @@ export const DEFAULT_CONFIG: WorldConfig = {
   // climbed to the cap. A ~2x stronger per-neighbor attenuation saturates
   // the floor near the ~100-plant fishless target instead of near the cap;
   // the floor (plantMinShade) then makes dense-stand income lose to basal.
-  plantShadeStrength: 1.2,
+  // Round-20 height-asymmetric shade: 1.2 -> 2.4. The asymmetry multiplies
+  // every neighbor pair by the vertical factor (0 for a shorter neighbor,
+  // 0.25 at equal heights), which quartered the effective equal-height brake
+  // (stands climbed 78 -> 113 and the tall bin stayed thin because the
+  // flux-per-plant share never left the all-short trap); doubling the base
+  // strength restores the equal-height brake to 0.6 effective (half the old
+  // symmetric 1.2) and doubles the tall-over-short clearing that thins
+  // canopies around tall crowns.
+  plantShadeStrength: 2.4,
   // Round-19 carrying-capacity brake: 0.15 -> 0.005. This clamp is what makes
   // NUTRIENTS (not anchors) set the flora's population ceiling. In a dense
   // stand every plant's shade clamps at this floor, so its photosynthetic

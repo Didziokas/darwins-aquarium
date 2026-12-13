@@ -58,11 +58,15 @@ describe('round11: brainEfficiency (logarithmic brain-size efficiency)', () => {
     expect(brainEfficiency('fish', 10_000, 0)).toBe(0.5); // log2(100) would give ~-2.33
   });
 
-  it('plant and coral reference sizes score 1.0 at (16,0) and (13,0)', () => {
+  it('plant and coral reference sizes score 1.0 at (24,0) and (13,0)', () => {
+    // round-19: BRAIN_REF_SIZE.plant moved 16 -> 24 — the three added faunal
+    // sensors raise a fresh 8-input plant to ~24 nodes+edges, so the reference
+    // re-anchors there to keep fresh-genome eta ~1.0; coral unchanged
     expect(brainEfficiency('plant', BRAIN_REF_SIZE.plant, 0)).toBe(1.0);
+    expect(BRAIN_REF_SIZE.plant).toBe(24);
     expect(brainEfficiency('coral', BRAIN_REF_SIZE.coral, 0)).toBe(1.0);
     // the refs themselves follow the same logarithm
-    expect(brainEfficiency('plant', 32, 0)).toBeCloseTo(0.65, 12);
+    expect(brainEfficiency('plant', 48, 0)).toBeCloseTo(0.65, 12);
     expect(brainEfficiency('coral', 26, 0)).toBeCloseTo(0.65, 12);
   });
 

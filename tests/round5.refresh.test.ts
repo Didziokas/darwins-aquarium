@@ -68,9 +68,10 @@ function fishGenome(
 }
 
 function plantGenome(traits: Partial<TraitGenes>, appearance: Partial<AppearanceGenes> = {}, conns: Conn[] = []): Genome {
+  // round-19 IO: plant inputs 1..8, outputs 9..12
   const nodes = [];
-  for (let i = 1; i <= 5; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 6; i <= 9; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
+  for (let i = 1; i <= 8; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 9; i <= 12; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return {
     type: 'plant',
     nodes,
@@ -341,8 +342,9 @@ describe('round5: plant size and photosynthesis geometry', () => {
 
   it('a taller crown photosynthesizes more than a short one at equal genes and light', () => {
     /** One-step energy delta of a fishless, ventless world's plant with the
-     * crown forced to `height`: photosynthesis minus the (height-independent)
-     * basal cost. */
+     * crown forced to `height`: photosynthesis minus the built-height basal
+     * cost (round-20: mass scales with the built height, so the tall crown
+     * also pays more upkeep). */
     const run = (height: number): { gain: number; y: number; mass: number; maxH: number; eta: number } => {
       const w = new World(62, { ...QUIET, maxFish: 0 });
       for (const v of [...w.vents]) w.removeVent(v.id); // no uptake: photo only
@@ -355,33 +357,35 @@ describe('round5: plant size and photosynthesis geometry', () => {
       w.step();
       return {
         gain: p.energy - before, y: p.y,
-        mass: p.maxHeight * (0.4 + 0.5 * 0.6), maxH: p.maxHeight,
+        mass: height * (0.4 + 0.5 * 0.6), maxH: p.maxHeight,
         eta: p.brain.efficiency, // computed brain efficiency, not the legacy trait
       };
     };
-    // min(2.2, height/180): short crown 90 -> 0.5, tall crown 360 -> 2.0
+    // min(2.2, 0.45 + height/180) (round-19 0.45 floor): short crown 90 ->
+    // 0.95, tall crown 360 -> 2.2 (clamped)
     const short = run(90);
     const tall = run(360);
     expect(tall.gain).toBeGreaterThan(short.gain);
-    // exact contract: gain = photo*(0.5+bush)*(0.5+surface)*min(2.2, h/180)
+    // exact contract: gain = photo*(0.5+bush)*(0.5+surface)*min(2.2, 0.45+h/180)
     //   * lightAt(y - h)*brainEff*dt - plantBasalCost(mass)^basalMultiplier
     // (single plant: shade factor 1)
     const photo = (r: ReturnType<typeof run>, h: number): number =>
       DEFAULT_CONFIG.photo * (0.5 + 0.5) * (0.5 + 0.5)
-      * Math.min(2.2, h / 180)
+      * Math.min(2.2, 0.45 + h / 180)
       * Math.exp(-DEFAULT_CONFIG.kLight * (r.y - h) / WORLD_H) * DEFAULT_CONFIG.light
       * r.eta * DT;
-    const cost = plantBasalCost(short.mass, DT, DEFAULT_CONFIG)
+    const costOf = (r: ReturnType<typeof run>): number =>
+      plantBasalCost(r.mass, DT, DEFAULT_CONFIG)
       * (1 + DEFAULT_CONFIG.toxBasalScale * (Math.exp(DEFAULT_CONFIG.toxBasalK * 0) - 1));
-    expect(tall.gain).toBeCloseTo(photo(tall, 360) - cost, 12);
-    expect(short.gain).toBeCloseTo(photo(short, 90) - cost, 12);
+    expect(tall.gain).toBeCloseTo(photo(tall, 360) - costOf(tall), 12);
+    expect(short.gain).toBeCloseTo(photo(short, 90) - costOf(short), 12);
   });
 });
 
 describe('round5: plant and coral think cadence (every 20 ticks)', () => {
   it('a plant refreshes its out vector only on ticks where id % 20 === tick % 20', () => {
     const w = new World(63, QUIET);
-    const p = w.spawnPlant(320, WORLD_H, plantGenome({}, {}, [[2, 8, 3]])); // energyFrac -> toxin
+    const p = w.spawnPlant(320, WORLD_H, plantGenome({}, {}, [[2, 11, 3]])); // energyFrac -> toxin (node 11)
     p.energy = 0.02 * p.maxEnergy; // photosynthesis drives a per-tick energyFrac drift
     // the plant's energy changes every tick, so its toxin output would drift
     // every tick if the brain thought every tick
@@ -634,12 +638,13 @@ function photosynthesisOf(p: Plant): number {
   return DEFAULT_CONFIG.photo
     * (0.5 + p.genome.appearance.bushiness)
     * (0.5 + p.genome.appearance.surface)
-    * Math.min(2.2, p.height / 180)
+    * Math.min(2.2, 0.45 + p.height / 180) // round-19: 0.45 floor on the crown term
     * Math.exp(-DEFAULT_CONFIG.kLight * (p.y - p.height) / WORLD_H) * DEFAULT_CONFIG.light
     * p.brain.efficiency
     * DT;
 }
 function plantBurnCost(p: Plant): number {
+  // round-20: mass scales with the CURRENTLY BUILT height
   return DEFAULT_CONFIG.plantBasal
-    * Math.pow(p.maxHeight * (0.4 + p.genome.appearance.bushiness * 0.6), 0.75) * DT;
+    * Math.pow(p.height * (0.4 + p.genome.appearance.bushiness * 0.6), 0.75) * DT;
 }

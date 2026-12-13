@@ -232,8 +232,11 @@ describe('round12: omnivores gain exactly half of every transfer, target loses e
       .toBeCloseTo(bareFly.energy * (1 - (fullTransfer(biter) * 0.5) / targetStart), 9);
   });
 
-  it('seed (passive overlap): the omnivore banks half of each half — a quarter of the seed, gut included', () => {
-    for (const [diet, credit] of [[0.2, 6], [0.5, 3]] as const) {
+  it('seed (passive overlap): the diet class scales only the 25% eaten share — the gut carries the full 75%', () => {
+    // round-19 seed economics: seed energy 12 -> 25% eaten share = 3 (scaled
+    // by the diet class), the 75% carried share (9) rides whole for every
+    // seed-eater
+    for (const [diet, credit] of [[0.2, 3], [0.5, 1.5]] as const) {
       const w = new World(seed, { ...QUIET, maxFish: 1 });
       const f = w.spawnFish(320, 100, fishGenome({ diet }, [], INERT_OUTPUTS));
       const s = w.spawnSeed(f.x, f.y, plantGenome(), 12, 999);
@@ -242,7 +245,7 @@ describe('round12: omnivores gain exactly half of every transfer, target loses e
       w.step();
       expect(w.seeds, `diet ${diet} eats the seed`).toHaveLength(0);
       expect(f.foodEnergy, `diet ${diet} banks ${credit} of 12`).toBe(credit);
-      expect(f.carriedSeed!.energy, `diet ${diet} gut carries ${credit}`).toBe(credit);
+      expect(f.carriedSeed!.energy, `diet ${diet} gut carries the full 75%`).toBe(9);
     }
   });
 });

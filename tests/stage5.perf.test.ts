@@ -76,7 +76,12 @@ function buildWorld(fishCount: number = FISH): World {
   };
   for (let i = 0; i < PLANTS; i++) {
     const g = randomGenome('plant', w.rng, w.innovation);
-    stable(g, 7); // plant spore output (id 7) pinned low: no population growth
+    // Round-19 plant IO: outputs sit at ids 9..12 (grow, reproduce, toxin,
+    // dropSeed). Pin reproduce (10, the spore path) AND dropSeed (12, the
+    // seed path) low: with only the old id 7 pinned, the unpinned new ids let
+    // plants breed freely and the fixture grew 60 -> 80 mid-window.
+    stable(g, 10);
+    stable(g, 12);
     w.spawnPlant(
       w.rng.float(10, WORLD_W - 10),
       WORLD_H,

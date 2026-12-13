@@ -132,15 +132,18 @@ describe('round9: the seed diet gate (passive seed eating)', () => {
     return { w, f, seed, energyBefore };
   }
 
-  it('herbivores (diet <= 0.33) passively eat an overlapping seed at the full half; omnivores (0.33 < diet < 0.67) at half of that', () => {
-    // seed energy 10: herbivores bank 5 now + 5 in the gut; omnivores take
-    // the round-12 foraging penalty on every source, so 2.5 + 2.5
-    for (const [diet, credit] of [[0, 5], [0.33, 5], [0.5, 2.5]] as const) {
+  it('herbivores (diet <= 0.33) passively eat an overlapping seed at the full 25% share; omnivores (0.33 < diet < 0.67) at half of that; the gut share is whole for both', () => {
+    // round-19 seed economics: the instant food share is 25% of the seed and
+    // only THAT share is diet-scaled; the gut carries the full 75% share for
+    // every seed-eater. Seed energy 10: herbivores bank 2.5 now + 7.5 in the
+    // gut; omnivores take the round-12 foraging penalty on the eaten share
+    // only, so 1.25 + 7.5
+    for (const [diet, credit] of [[0, 2.5], [0.33, 2.5], [0.5, 1.25]] as const) {
       const { w, f, seed } = overlapSeed(diet);
       expect(w.seeds, `diet ${diet} eats the seed`).toHaveLength(0);
       expect(f.foodEnergy, `diet ${diet} credits ${credit}`).toBe(credit);
       expect(f.carriedSeed, `diet ${diet} carries the gut seed`).not.toBeNull();
-      expect(f.carriedSeed!.energy).toBe(credit);
+      expect(f.carriedSeed!.energy).toBe(7.5);
       expect(f.carriedSeed!.parentId).toBe(999);
       expect(genomeJson(f.carriedSeed!.genome)).toBe(genomeJson(seed.genome));
     }
@@ -550,8 +553,8 @@ describe('round9: seekPlant / seekSeed steer but never auto-bite', () => {
       if (w.seeds.length === 0) eaten = t;
     }
     expect(eaten, 'the chase reached the seed').toBeGreaterThanOrEqual(0);
-    // the EAT was the passive overlap path (+half), not a bite (2x attempt)
-    expect(f.foodEnergy, 'passive half credit, not a bite transfer').toBe(5);
+    // the EAT was the passive overlap path (+25% share), not a bite (2x attempt)
+    expect(f.foodEnergy, 'passive 25% share credit, not a bite transfer').toBe(2.5);
     expect(f.carriedSeed, 'the gut carries the seed').not.toBeNull();
     expect(f.carriedSeed!.parentId).toBe(999);
   });

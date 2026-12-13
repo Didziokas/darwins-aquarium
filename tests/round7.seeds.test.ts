@@ -1,22 +1,25 @@
 /**
- * Round-7 seed lifecycle: the dropSeed plant output releases a drifting seed
- * at the foliage center for a configured energy cost; seeds drift without
- * gravity, are eaten PASSIVELY by overlapping fish (half now, half carried in
+ * Round-7 seed lifecycle (round-19 economics): the dropSeed plant output
+ * (node id 12 after the round-19 IO shift) releases a drifting seed at the
+ * foliage center for clamp(0.08*maxEnergy, 8, 80) energy PLUS the seedling's
+ * ground-nutrient establishment endowment (SEED_NUTRIENT_ENDOW of the child's
+ * nutrientMax, paid from the parent's nutrient pool); seeds drift without
+ * gravity, are eaten PASSIVELY by overlapping fish (25% now, 75% carried in
  * the gut), planted on the carrier's next excretion at the fish's column
- * (parent offspring credit when the parent is alive), decay half/half into
- * the water/ground grids when they expire fishless, and are capped by
- * maxSeeds with no eviction (a full seed list simply blocks the drop).
- * Also: seedDx/seedDy sensing (the last two fish inputs, slots 23/24) and the
- * plant brain's 4th output (node id 9, dropSeed). Round-12 diet gating:
- * carnivores leave seeds untouched entirely, omnivores gain exactly half of
- * each half (eaten and gut-carried), herbivores gain the full halves; the
- * fish-assisted planting path is unchanged.
+ * (parent offspring credit when the parent is alive; the child banks the
+ * carried 75% and the gut nutrient), decay lean (12.5% water + 12.5% ground)
+ * plus the WHOLE nutrient endowment back to the ground when they expire
+ * fishless, and are capped by maxSeeds with no eviction (a full seed list
+ * simply blocks the drop). Also: seedDx/seedDy sensing (the last two fish
+ * inputs, slots 23/24). Round-12 diet gating: carnivores leave seeds untouched
+ * entirely; the diet class scales only the instant 25% food share (omnivores
+ * gain half of it) — the gut-carried 75% rides whole for every seed-eater.
  */
 import { describe, expect, it } from 'vitest';
 import { DT, DEFAULT_CONFIG, WORLD_H } from '../src/core/config';
-import { World } from '../src/sim/world';
+import { SEED_NUTRIENT_ENDOW, World } from '../src/sim/world';
 import { ambientAt, basalCost, groundAt, lightAt } from '../src/sim/energy';
-import { plantMaxEnergy, plantMaxHeight } from '../src/sim/entities/plant';
+import { plantMaxEnergy, plantMaxHeight, plantMaxNutrient } from '../src/sim/entities/plant';
 import { IO } from '../src/sim/genome';
 import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
 import type { Fish, Plant, Seed } from '../src/core/types';
@@ -28,6 +31,7 @@ const ZERO_TRAITS: TraitGenes = {
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
   patternKind: 0, patternHue: 0, eyeSize: 0, plantLeaf: 0, bushiness: 0, coralShape: 0, surface: 0,
+  anchor: 0.5,
 };
 
 type Conn = [from: number, to: number, weight: number];
@@ -78,45 +82,49 @@ function photosynthesisOf(p: Plant): number {
   return DEFAULT_CONFIG.photo
     * (0.5 + p.genome.appearance.bushiness)
     * (0.5 + p.genome.appearance.surface)
-    * Math.min(2.2, p.height / 180)
+    * Math.min(2.2, 0.45 + p.height / 180) // round-19: 0.45 floor on the crown term
     * lightAt(p.y - p.height, DEFAULT_CONFIG)
     * p.brain.efficiency
     * DT;
 }
 function plantBurnCost(p: Plant): number {
+  // round-20: mass scales with the CURRENTLY BUILT height
   return DEFAULT_CONFIG.plantBasal
-    * Math.pow(p.maxHeight * (0.4 + p.genome.appearance.bushiness * 0.6), 0.75) * DT;
+    * Math.pow(p.height * (0.4 + p.genome.appearance.bushiness * 0.6), 0.75) * DT;
 }
 
-/** Seed cost for a plant: clamp(0.12 * maxEnergy, 16, 120). */
+/** Seed cost for a plant: clamp(0.08 * maxEnergy, 8, 80) (round-19 economics). */
 function seedCostOf(p: Plant): number {
-  return Math.min(120, Math.max(16, 0.12 * p.maxEnergy));
+  return Math.min(80, Math.max(8, 0.08 * p.maxEnergy));
 }
 
 describe('round7 seeds: dropSeed lifecycle', () => {
-  it('a plant with dropSeed > 0.5 releases a seed at its foliage center for the configured cost', () => {
+  it('a plant with dropSeed > 0.5 releases a seed at its foliage center for the configured cost + nutrient endowment', () => {
     const w = new World(91, { ...QUIET, maxFish: 0, maxPlants: 2, maxSeeds: 8 });
     for (const v of [...w.vents]) w.removeVent(v.id);
-    // bushiness 0: maxHeight 80, height 32, maxEnergy 16*80 = 1280 -> 0.12*1280
-    // = 153.6 clamps to the SEED_COST_MAX 120, affordable from the 50% start
-    // (640 >= 3*120 = 360). grow/repro/toxin pinned off so height and energy
+    // bushiness 0: maxHeight 80, height 32, maxEnergy 16*80 = 1280 -> 0.08*1280
+    // = 102.4 clamps to the SEED_COST_MAX 80, affordable from the 50% start
+    // (640 >= 3*80 = 240). grow/repro/toxin pinned off so height and energy
     // only move via photo/burn and the drop itself;
-    // plant id 3 thinks when tick % 20 === 3 (i.e. on steps 3, 23, ...)
-    const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, [], { 6: -100, 7: -100, 8: -100, 9: 5 }));
+    // plant id 3 thinks when tick % 20 === 3 (i.e. on steps 4, 24, ...)
+    // round-19 output ids: grow 9, reproduce 10, toxin 11, dropSeed 12
+    const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, [], { 9: -100, 10: -100, 11: -100, 12: 5 }));
     const cost = seedCostOf(plant);
-    expect(cost).toBeCloseTo(120, 9);
+    expect(cost).toBeCloseTo(80, 9);
 
     let dropTick = -1;
     let energyBeforeDrop = 0;
+    let nutrientBeforeDrop = 0;
     for (let t = 0; t < 30; t++) {
       if (w.seeds.length > 0) break;
       energyBeforeDrop = plant.energy;
+      nutrientBeforeDrop = plant.nutrient;
       dropTick = t;
       w.step();
     }
     expect(w.seeds.length, 'the plant dropped a seed within 30 ticks').toBe(1);
     expect(plant.seedsDropped).toBe(1);
-    expect(plant.seedCooldown).toBe(900);
+    expect(plant.seedCooldown).toBe(600);
     // the drop tick ledger: photo in, basal out, seed cost out
     expect(plant.energy).toBeCloseTo(
       energyBeforeDrop + photosynthesisOf(plant) - plantBurnCost(plant) - cost, 9,
@@ -126,6 +134,16 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     expect(s.x).toBe(plant.x);
     expect(s.y).toBeCloseTo(plant.y - plant.height, 9); // the foliage center
     expect(s.energy).toBeCloseTo(cost, 9);
+    // round-19 two-resource model: the seed carries the seedling's ground-
+    // nutrient establishment endowment, paid by the parent at drop time; the
+    // parent also paid one tick of nutrient upkeep between the capture and
+    // the drop (step 5 runs before step 13), with no uptake (no vents)
+    const endow = SEED_NUTRIENT_ENDOW
+      * plantMaxNutrient(plantMaxHeight(s.genome.appearance.bushiness));
+    const upkeepTick = 0.0033
+      * Math.pow(plant.height * (0.4 + plant.genome.appearance.bushiness * 0.6), 0.75) * DT;
+    expect(s.nutrient).toBeCloseTo(endow, 9);
+    expect(plant.nutrient).toBeCloseTo(nutrientBeforeDrop - endow - upkeepTick, 9);
     expect(s.ttl).toBe(30);
     expect(s.parentId).toBe(plant.id);
     expect(Math.abs(s.vx), 'horizontal drift 6..14 px/s').toBeGreaterThanOrEqual(6);
@@ -139,7 +157,7 @@ describe('round7 seeds: dropSeed lifecycle', () => {
   it('a second drop waits for the seed cooldown and the seed drifts by vx*dt per tick', () => {
     const w = new World(92, { ...QUIET, maxFish: 0, maxPlants: 2, maxSeeds: 8 });
     for (const v of [...w.vents]) w.removeVent(v.id);
-    const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, [], { 6: -100, 7: -100, 8: -100, 9: 5 }));
+    const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, [], { 9: -100, 10: -100, 11: -100, 12: 5 }));
     for (let t = 0; t < 30 && w.seeds.length === 0; t++) w.step();
     expect(w.seeds.length).toBe(1);
     const s = w.seeds[0];
@@ -151,32 +169,34 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     expect(s.x).toBeCloseTo(x0 + 10 * DT, 9);
     expect(s.y).toBeCloseTo(y0, 9);
     // no second seed while the cooldown runs: keep stepping past the plant's
-    // next think ticks (cooldown 900 ticks >> the 60 probed here)
+    // next think ticks (cooldown 600 ticks >> the 60 probed here)
     for (let t = 0; t < 60; t++) w.step();
     expect(w.seeds.length, 'cooldown blocks a second drop').toBe(1);
     expect(plant.seedsDropped).toBe(1);
   });
 
-  it('an overlapping fish consumes a seed passively (no bite cost/cooldown) and carries the other half', () => {
+  it('an overlapping fish consumes a seed passively (no bite cost/cooldown) and carries the rest', () => {
     const w = new World(93, { ...QUIET, maxFish: 1, maxPlants: 1 });
     for (const v of [...w.vents]) w.removeVent(v.id);
     const parent = w.spawnPlant(100, WORLD_H, plantGenome());
     const f = w.spawnFish(640, 360, fishGenome({}, [], { 26: -100, 27: -100 })); // thrust/turn off
     f.energy = 0.5 * f.maxEnergy;
-    // a seed directly on the fish (distance 0 < size 6): half is food now,
-    // half rides in the gut; no bite output, no cooldown, no attempt cost
+    // a seed directly on the fish (distance 0 < size 6): the 25% eaten share
+    // is food now, the 75% carried share rides in the gut; no bite output, no
+    // cooldown, no attempt cost
     w.spawnSeed(640, 360, parent.genome, 10, parent.id);
     const e0 = f.energy;
     w.step();
     expect(w.seeds, 'the seed was eaten').toHaveLength(0);
-    const half = 5;
+    const eaten = 2.5; // 10 * SEED_EATEN_SHARE 0.25
+    const carried = 7.5; // 10 * SEED_CARRIED_SHARE 0.75
     // basal only — no bite attempt cost was charged (bite output is 0)
-    expect(f.energy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + half, 9);
+    expect(f.energy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + eaten, 9);
     expect(f.cooldown).toBe(0); // passive consumption sets no bite cooldown
     expect(f.out[2], 'the fish never bit').toBe(0);
-    expect(f.foodEnergy).toBeCloseTo(half, 9);
+    expect(f.foodEnergy).toBeCloseTo(eaten, 9);
     expect(f.carriedSeed).not.toBeNull();
-    expect(f.carriedSeed!.energy).toBeCloseTo(half, 9);
+    expect(f.carriedSeed!.energy).toBeCloseTo(carried, 9);
     expect(f.carriedSeed!.parentId).toBe(parent.id);
     expect(genomeJson(f.carriedSeed!.genome)).toBe(genomeJson(parent.genome));
   });
@@ -186,7 +206,7 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     for (const v of [...w.vents]) w.removeVent(v.id);
     const parent = w.spawnPlant(100, WORLD_H, plantGenome());
     const f = w.spawnFish(640, 360, fishGenome({}, [], { 26: -100, 27: -100 }));
-    f.energy = 0.2 * f.maxEnergy; // low enough that two seed halves stay under maxEnergy
+    f.energy = 0.2 * f.maxEnergy; // low enough that two seed shares stay under maxEnergy
     const s1 = w.spawnSeed(640, 360, parent.genome, 10, parent.id);
     w.step();
     const carried = f.carriedSeed!;
@@ -197,45 +217,58 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     const e1 = f.energy;
     w.step();
     expect(w.seeds).toHaveLength(0);
-    expect(f.foodEnergy).toBeCloseTo(foodAfterFirst + 15, 9); // half of 30
-    expect(f.energy).toBeCloseTo(e1 - basalCost(f.mass, DT, DEFAULT_CONFIG) + 15, 9);
+    expect(f.foodEnergy).toBeCloseTo(foodAfterFirst + 7.5, 9); // 25% of 30
+    expect(f.energy).toBeCloseTo(e1 - basalCost(f.mass, DT, DEFAULT_CONFIG) + 7.5, 9);
     // the gut still holds the FIRST seed
     expect(f.carriedSeed!.energy).toBe(carried.energy);
     expect(f.carriedSeed!.parentId).toBe(parent.id);
     expect(genomeJson(f.carriedSeed!.genome)).toBe(genomeJson(s1.genome));
   });
 
-  it('the next excretion plants the carried seed at the fish column with the carried half energy and credits the parent', () => {
+  it('the next excretion plants the carried seed at the fish column with the carried share energy and credits the parent', () => {
     const w = new World(95, { ...QUIET, maxFish: 1, maxPlants: 4 });
     for (const v of [...w.vents]) w.removeVent(v.id);
     const parent = w.spawnPlant(100, WORLD_H, plantGenome());
     const f = w.spawnFish(640, 360, fishGenome({}, [], { 26: -100, 27: -100 }));
     f.energy = 0.5 * f.maxEnergy;
-    w.spawnSeed(640, 360, parent.genome, 10, parent.id);
+    // the seed rides with a nutrient establishment endowment
+    w.spawnSeed(640, 360, parent.genome, 10, parent.id, 40);
     w.step();
     expect(f.carriedSeed).not.toBeNull();
     const carriedEnergy = f.carriedSeed!.energy;
+    expect(carriedEnergy).toBeCloseTo(7.5, 9); // 75% of 10
+    const carriedNutrient = f.carriedSeed!.nutrient ?? 0;
+    expect(carriedNutrient).toBe(40);
     // force the excretion threshold to trip on the next step (the accumulation
     // rate itself is stage4.excrement territory)
     f.excreta = DEFAULT_CONFIG.excretaPerMass * f.mass - 1e-9;
     const groundBefore = groundAt(w.ground, 640);
     w.step();
-    // the seed became a plant at the fish's x, fed with the carried half
+    // the seed became a plant at the fish's x, fed with the carried share and
+    // the gut nutrient
     const child = w.plants.find((p) => p.x === 640 && p.id !== parent.id);
     expect(child, 'the carried seed was planted').toBeDefined();
-    // birth-tick ledger: the planted energy, then the newborn plant runs the
-    // stage-5 metabolism right after (photo in, uptake from the freshly
-    // excreted ground, basal out); grow output is 0 (brain never thought)
+    // birth-tick ledger: the planted energy and gut nutrient, then the newborn
+    // plant runs the stage-5 metabolism right after (photo in, ground uptake
+    // into the NUTRIENT pool, basal out; grow output is 0 — brain never
+    // thought). Round-19 two-resource model: uptake never touches energy.
     const dump = DEFAULT_CONFIG.excretaPerMass * f.mass - 1e-9
       + DEFAULT_CONFIG.excretionFrac * basalCost(f.mass, DT, DEFAULT_CONFIG);
     const uptake = Math.min(
       groundBefore + dump,
+      child!.nutrientMax - Math.min(child!.nutrientMax, carriedNutrient),
       DEFAULT_CONFIG.plantUptake * (0.5 + child!.genome.appearance.bushiness)
         * (child!.height / child!.maxHeight) * DT,
     );
+    const nutrientUpkeep = 0.0033
+      * Math.pow(child!.height * (0.4 + child!.genome.appearance.bushiness * 0.6), 0.75) * DT;
     expect(child!.energy).toBeCloseTo(
       Math.min(child!.maxEnergy, carriedEnergy)
-      + photosynthesisOf(child!) - plantBurnCost(child!) + uptake,
+      + photosynthesisOf(child!) - plantBurnCost(child!),
+      9,
+    );
+    expect(child!.nutrient).toBeCloseTo(
+      Math.min(child!.nutrientMax, carriedNutrient) + uptake - nutrientUpkeep,
       9,
     );
     expect(genomeJson(child!.genome)).toBe(genomeJson(parent.genome));
@@ -284,11 +317,11 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     expect(w.plants).toHaveLength(1);
   });
 
-  it('fishless seeds decay half/half into the water and ground grids without planting', () => {
+  it('fishless seeds decay lean into the water/ground grids and return their nutrient whole', () => {
     const w = new World(98, { ...QUIET, maxFish: 0, maxPlants: 1 });
     for (const v of [...w.vents]) w.removeVent(v.id);
     const holder = w.spawnPlant(100, WORLD_H, plantGenome());
-    const seed = w.spawnSeed(640, 360, holder.genome, 10, holder.id);
+    const seed = w.spawnSeed(640, 360, holder.genome, 10, holder.id, 40);
     seed.vx = 0;
     seed.vy = 0;
     seed.age = 29.999; // one tick from expiry
@@ -301,23 +334,24 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     // balance pass: fishless decay is deliberately LEAN — an expired seed
     // recycles only 25% of its energy, split half/half into water and ground
     // (12.5% each; generous decay was fertilizing ungrazed stands into
-    // coral-thugging monocultures). The eaten path still credits the full
-    // half/half. A 10-energy seed thus lands 1.25 in each grid; the one-step
-    // grid dynamics (ambient decay/diffuse/settle, ground decay/diffuse)
-    // keep most of each share in place, so pin "most of each share arrived"
-    // rather than bit-exact cell values
+    // coral-thugging monocultures). The NUTRIENT endowment is not lean: it
+    // returns to the ground whole (establishment capital, not food). A
+    // 10-energy seed with a 40-nutrient endowment thus deposits 1.25 E in
+    // each grid plus 40 nutrient into the ground = 41.25 ground total before
+    // the one-step grid dynamics (one diffusion+decay pass on an interior
+    // column with zero neighbors: x0.8 then x0.9998 -> 41.25*0.79984).
     const ambDelta = ambientAt(w.ambient, 640, 360) - ambBefore;
     const groundDelta = groundAt(w.ground, 640) - groundBefore;
     expect(ambDelta, 'the water quarter of the decay').toBeGreaterThan(1);
     expect(ambDelta).toBeLessThanOrEqual(1.25);
-    expect(groundDelta, 'the ground quarter of the decay').toBeGreaterThan(1);
-    expect(groundDelta).toBeLessThanOrEqual(1.25);
+    expect(groundDelta, 'the ground quarter + the whole nutrient endowment').toBeGreaterThan(30);
+    expect(groundDelta).toBeLessThanOrEqual(41.25);
   });
 
   it('the maxSeeds cap blocks further drops with no eviction', () => {
     const w = new World(99, { ...QUIET, maxFish: 0, maxPlants: 2, maxSeeds: 2 });
     for (const v of [...w.vents]) w.removeVent(v.id);
-    const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, [], { 6: -100, 7: -100, 8: -100, 9: 5 }));
+    const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, [], { 9: -100, 10: -100, 11: -100, 12: 5 }));
     expect(plant.energy, 'the plant can afford the drop').toBeGreaterThanOrEqual(3 * seedCostOf(plant));
     w.spawnSeed(100, 100, plant.genome, 5, -1);
     w.spawnSeed(110, 100, plant.genome, 5, -1);
@@ -347,7 +381,7 @@ describe('round12 seeds: diet gating on seed eating', () => {
     expect(f.carriedSeed, 'nothing rides in the gut').toBeNull();
   });
 
-  it('an omnivore gains exactly half of each half: quarter eaten, quarter carried', () => {
+  it('an omnivore banks half of the eaten share; the carried share rides whole', () => {
     const w = new World(104, { ...QUIET, maxFish: 1, maxPlants: 1 });
     for (const v of [...w.vents]) w.removeVent(v.id);
     const parent = w.spawnPlant(100, WORLD_H, plantGenome());
@@ -357,15 +391,19 @@ describe('round12 seeds: diet gating on seed eating', () => {
     w.spawnSeed(640, 360, parent.genome, 10, parent.id);
     w.step();
     expect(w.seeds, 'the omnivore ate the seed').toHaveLength(0);
-    const quarter = 2.5; // 10 * 0.5 (eaten half) * 0.5 (omnivore scale)
-    expect(f.energy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + quarter, 9);
-    expect(f.foodEnergy).toBeCloseTo(quarter, 9);
-    expect(f.carriedSeed, 'the gut carries the omnivore share').not.toBeNull();
-    expect(f.carriedSeed!.energy).toBeCloseTo(quarter, 9);
+    // round-19 economics: only the instant 25% food share is diet-scaled —
+    // the omnivore banks 10 * 0.25 * 0.5 = 1.25 now; the gut carries the FULL
+    // 75% share (7.5) regardless of diet (the seed itself is intact)
+    const eaten = 1.25;
+    const carried = 7.5;
+    expect(f.energy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + eaten, 9);
+    expect(f.foodEnergy).toBeCloseTo(eaten, 9);
+    expect(f.carriedSeed, 'the gut carries the full carried share').not.toBeNull();
+    expect(f.carriedSeed!.energy).toBeCloseTo(carried, 9);
     expect(f.carriedSeed!.parentId).toBe(parent.id);
   });
 
-  it('a herbivore gains the full half of each half (eaten and carried)', () => {
+  it('a herbivore gains the full eaten share and carries the full carried share', () => {
     const w = new World(105, { ...QUIET, maxFish: 1, maxPlants: 1 });
     for (const v of [...w.vents]) w.removeVent(v.id);
     const parent = w.spawnPlant(100, WORLD_H, plantGenome());
@@ -375,10 +413,10 @@ describe('round12 seeds: diet gating on seed eating', () => {
     w.spawnSeed(640, 360, parent.genome, 10, parent.id);
     w.step();
     expect(w.seeds).toHaveLength(0);
-    const half = 5; // 10 * 0.5 * 1 (herbivores pay no foraging penalty)
-    expect(f.energy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + half, 9);
-    expect(f.foodEnergy).toBeCloseTo(half, 9);
-    expect(f.carriedSeed!.energy).toBeCloseTo(half, 9);
+    const eaten = 2.5; // 10 * 0.25 * 1 (herbivores pay no foraging penalty)
+    expect(f.energy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + eaten, 9);
+    expect(f.foodEnergy).toBeCloseTo(eaten, 9);
+    expect(f.carriedSeed!.energy).toBeCloseTo(7.5, 9);
   });
 });
 
@@ -427,14 +465,14 @@ describe('round7 seeds: seedDx/seedDy sensing (the last two fish inputs)', () =>
   });
 });
 
-describe('round7 seeds: plant brain shape (5 inputs / 4 outputs, dropSeed = node 9)', () => {
-  it('IO.plant has 4 outputs ending in dropSeed (node id 9) and a spore can still be born fishless', () => {
+describe('round7 seeds: plant brain shape (8 inputs / 4 outputs, dropSeed = node 12)', () => {
+  it('IO.plant has 4 outputs ending in dropSeed (node id 12) and a spore can still be born fishless', () => {
     expect(IO.plant.outputs).toBe(4);
     expect(IO.plant.outputNames).toEqual(['grow', 'reproduce', 'toxin', 'dropSeed']);
     const w = new World(102, { ...QUIET, maxFish: 0, maxPlants: 4 });
     for (const v of [...w.vents]) w.removeVent(v.id);
     // spore reproduction needs no fish: reproduce pinned high, energy rich
-    const parent = w.spawnPlant(320, WORLD_H, plantGenome({}, [[2, 7, 10]], { 7: 5 }));
+    const parent = w.spawnPlant(320, WORLD_H, plantGenome({}, [[2, 10, 10]], { 10: 5 }));
     parent.energy = parent.maxEnergy;
     const before = w.plants.length;
     for (let t = 0; t < 30 && w.plants.length === before; t++) w.step();
@@ -445,6 +483,11 @@ describe('round7 seeds: plant brain shape (5 inputs / 4 outputs, dropSeed = node
     // (centralized in plant.ts: maxEnergy = 16 * maxHeight, 80..360)
     const childMax = plantMaxEnergy(plantMaxHeight(child.genome.appearance.bushiness));
     expect(child.energy).toBeCloseTo(DEFAULT_CONFIG.plantSporeFraction * childMax, 6);
+    // round-19 two-resource model: the child also banks the nutrient endowment
+    expect(child.nutrient).toBeCloseTo(
+      SEED_NUTRIENT_ENDOW * plantMaxNutrient(plantMaxHeight(child.genome.appearance.bushiness)),
+      6,
+    );
     expect(parent.offspring).toBe(1);
   });
 });

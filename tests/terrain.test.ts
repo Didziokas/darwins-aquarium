@@ -20,6 +20,8 @@ import { DT, DEFAULT_CONFIG } from '../src/core/config';
 import { basalCost, groundAdd, groundAt } from '../src/sim/energy';
 import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
 import type { Corpse, Fish, Plant, Coral } from '../src/core/types';
+import { plantAnchorGap } from '../src/sim/entities/plant';
+import { makeGenome } from './stage2.helpers';
 
 const SEEDS = [1, 11, 42, 777, 12345, 2024, 424242];
 
@@ -119,24 +121,40 @@ describe('terrain: grounded spawns and resting heights in the World', () => {
     expect(vent.y).toBe(w.groundY(300));
   });
 
-  it('the flora anchor walk is deterministic +/-gap and keeps every pair >= 2 px apart (same and cross type)', () => {
+  it('the flora anchor walk is deterministic +/-floraAnchorGap and keeps every pair >= 2 px apart (same and cross type)', () => {
+    // Round-19: the plant anchor gap is EVOLVABLE — plantAnchorGap(anchor) =
+    // 4 + 9*anchor (4..13 px) — and a plant candidate must clear, against
+    // every resident plant, max(candidate gap, resident gap). Corals keep the
+    // fixed floraAnchorGap (2 px) against everything. Explicit anchor genes
+    // make the walk fully deterministic: gap 4 = anchor 0, gap 13 = anchor 1.
     const w2 = new World(77, { maxFish: 0, maxPlants: 80, maxCorals: 60 });
-    const p1 = w2.spawnPlant(320, WORLD_H); // free anchor
-    const p2 = w2.spawnPlant(321, WORLD_H); // blocked (|321-320| = 1 < 2) -> +2 -> 323
-    const p3 = w2.spawnPlant(321, WORLD_H); // from 321: +2=323 blocked, -2=319 blocked
-    // (|319-320| = 1), so off=4: +4=325 free
-    const c1 = w2.spawnCoral(319, WORLD_H); // 319 blocked (1 from 320): +2=321 blocked,
-    // -2=317 free (3 from 320, 6 from 323)
-    const anchors = [p1.x, p2.x, p3.x, c1.x];
-    // every flora pair (plants and corals together) sits at least gap apart
+    const gap4 = makeGenome('plant', { inputs: 8, outputs: 4, conns: [], appearance: { anchor: 0 } });
+    const gap13 = makeGenome('plant', { inputs: 8, outputs: 4, conns: [], appearance: { anchor: 1 } });
+    const p1 = w2.spawnPlant(320, WORLD_H, gap4); // free anchor
+    const p2 = w2.spawnPlant(321, WORLD_H, gap4); // blocked (1 < max(4,4)) -> +2=323,
+    // -2=319 blocked (1 < 4), +4=325 free (5 >= 4 from p1)
+    const p3 = w2.spawnPlant(321, WORLD_H, gap4); // walk: 323/325 blocked (2,0 < 4),
+    // 319/317 blocked (1,3 < 4), +6=327 blocked (2 < 4 from p2), -6=315 free
+    const pB = w2.spawnPlant(400, WORLD_H, gap13); // free -> 400
+    const pN = w2.spawnPlant(405, WORLD_H, gap4); // candidate gap 4 vs resident gap
+    // 13: every probe up to +6/-6 sits < 13 from 400, +8=413 clears (13 not < 13)
+    const c1 = w2.spawnCoral(319, WORLD_H); // coral gap 2: 319 blocked (1 from p1),
+    // +2=321 blocked (1 from p1), -2=317 free (3 from p1, 2 from p3 — not < 2)
+    const anchors = [p1.x, p2.x, p3.x, pB.x, pN.x, c1.x];
+    // every flora pair (plants and corals together) sits at least 2 px apart
     for (let i = 0; i < anchors.length; i++) {
       for (let j = i + 1; j < anchors.length; j++) {
         expect(Math.abs(anchors[i] - anchors[j]), `anchors ${anchors[i]} vs ${anchors[j]}`)
           .toBeGreaterThanOrEqual(2);
       }
     }
-    // deterministic walk targets (plus before minus)
-    expect([p1.x, p2.x, p3.x, c1.x]).toEqual([320, 323, 325, 317]);
+    // plant pairs additionally clear the larger of their two anchor gaps
+    for (const [a, b] of [[p1, p2], [p1, p3], [p2, p3], [pB, pN]] as const) {
+      expect(Math.abs(a.x - b.x)).toBeGreaterThanOrEqual(
+        Math.max(plantAnchorGap(a.genome.appearance.anchor), plantAnchorGap(b.genome.appearance.anchor)));
+    }
+    // deterministic walk targets (plus tried before minus, 2 px steps)
+    expect([p1.x, p2.x, p3.x, pB.x, pN.x, c1.x]).toEqual([320, 325, 315, 400, 413, 317]);
   });
 
   it('worms spawn 2 px above the floor and stay there', () => {

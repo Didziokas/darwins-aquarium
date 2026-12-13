@@ -10,19 +10,16 @@
  * spawned through the genome-less (elite/bootstrap) paths, NORMAL background
  * metabolism (worm/dragonfly spawns on, no quiet overrides).
  *
- * MEASURED (2026-12-13, 3 fixed seeds x 3000 ticks, probes) — the bands below
- * are loose floors around that truth, not exact populations:
- *   seed 20261 : fish 193->91, plants 201->214, corals 41->74,
- *                diet mix (h 0.32 / o 0.066 / c 0.615)
- *   seed 424242: fish 223->127, plants 92->60, corals 40->49,
- *                diet mix (h 0.22 / o 0.079 / c 0.70)
- *   seed 777777: fish 154->64, plants 80->72, corals 40->62,
- *                diet mix (h 0.19 / o 0.297 / c 0.52)
- * All sampled checkpoints stayed far above the maintenance floors (fish
- * minimum 64 > 30, plants minimum 60 >= 18, corals minimum 35 >= 6), every
- * entity stayed finite, and the diet mixes diverge: the maximum pairwise L1
- * distance between the three mixes is 0.46 (the seed 777777 omnivore share
- * 0.30 vs 0.066/0.079 elsewhere) — pinned loosely at >= 0.2.
+ * MEASURED (2026-12-13, round-19/20 source, 3 fixed seeds x 3000 ticks) — the
+ * bands below are loose floors around that truth, not exact populations:
+ *   seed 20261 : fish 83, plants 218, corals 71, diet h=0.205 o=0.133 c=0.663
+ *   seed 424242: fish 77, plants 105, corals 65, diet h=0.130 o=0.247 c=0.623
+ *   seed 777777: fish 68, plants 168, corals 55, diet h=0.235 o=0.206 c=0.559
+ * All sampled checkpoints stayed above the maintenance floors (fish minimum
+ * 68 > 30, plants minimum 105 >= 18, corals minimum 55 >= 6), every entity
+ * stayed finite, and the diet mixes diverge: the maximum pairwise L1
+ * distance between the three mixes is 0.23 (the seed 424242 omnivore share
+ * 0.247 vs 0.133 elsewhere) — pinned loosely at >= 0.2.
  */
 import { describe, expect, it } from 'vitest';
 import { PUBLIC_CONFIG, WORLD_H, WORLD_W } from '../src/core/config';

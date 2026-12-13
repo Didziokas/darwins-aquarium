@@ -9,6 +9,7 @@ export const ZERO_TRAITS: TraitGenes = {
 export const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
   patternKind: 0, patternHue: 0, eyeSize: 0, plantLeaf: 0, bushiness: 0, coralShape: 0, surface: 0,
+  anchor: 0,
 };
 
 export interface ConnSpec {

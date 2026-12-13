@@ -86,6 +86,10 @@ describe('stage4: serializeWorld / deserializeWorld round trip', () => {
     expect(b.corpses.map((c) => c.id)).toEqual(a.corpses.map((c) => c.id));
   });
 
+  // The round-19 two-resource fields ride in the save JSON (a source gap that
+  // once omitted them entirely — plants reset to the fresh-spawn default pool
+  // and any continued run diverged within one tick, seed counts 2 vs 11 — is
+  // fixed), so a loaded world continues the rng stream bit-identically.
   it('continues the rng stream bit-identically: 200 more ticks keep the same stateHash', { timeout: 60_000 }, () => {
     const a = buildWorld();
     for (let i = 0; i < 300; i++) a.step();
@@ -97,6 +101,37 @@ describe('stage4: serializeWorld / deserializeWorld round trip', () => {
     expect(b.tick).toBe(a.tick);
     expect(b.stateHash()).toBe(a.stateHash());
     expect(b.stats()).toEqual(a.stats());
+  });
+
+  it('round-trips the round-19 nutrient fields exactly: plant nutrient/nutrientMax, seed and carriedSeed nutrient', () => {
+    const a = buildWorld();
+    for (let i = 0; i < 30; i++) a.step();
+    // force non-default pool values so a defaults-shaped silent pass is impossible
+    a.plants[0].nutrient = a.plants[0].nutrientMax * 0.9;
+    a.plants[1].nutrient = a.plants[1].nutrientMax * 0.1;
+    const seed = a.spawnSeed(500, 300, a.plants[2].genome, 20, a.plants[2].id);
+    seed.nutrient = 12.75;
+    const carrier = a.spawnFish(320, 180);
+    carrier.carriedSeed = {
+      genome: a.plants[3].genome, energy: 3.5, parentId: a.plants[3].id, nutrient: 7.25,
+    };
+
+    // the save JSON carries the exact live values
+    const doc = JSON.parse(serializeWorld(a)) as any;
+    const savedPlant0 = doc.plants.find((p: any) => p.id === a.plants[0].id);
+    expect(savedPlant0.nutrient).toBe(a.plants[0].nutrient);
+    expect(savedPlant0.nutrientMax).toBe(a.plants[0].nutrientMax);
+    expect(doc.plants.find((p: any) => p.id === a.plants[1].id).nutrient).toBe(a.plants[1].nutrient);
+    expect(doc.seeds.find((s: any) => s.id === seed.id).nutrient).toBe(12.75);
+    expect(doc.fish.find((x: any) => x.id === carrier.id).carriedSeed.nutrient).toBe(7.25);
+
+    // ...and the loaded world restores them bit-exactly (JSON doubles round-trip
+    // exactly, so toBe is the honest comparison)
+    const b = deserializeWorld(serializeWorld(a));
+    expect(b.plants.map((p) => p.nutrient)).toEqual(a.plants.map((p) => p.nutrient));
+    expect(b.plants.map((p) => p.nutrientMax)).toEqual(a.plants.map((p) => p.nutrientMax));
+    expect(b.seeds.find((s) => s.id === seed.id)!.nutrient).toBe(12.75);
+    expect(b.fish.find((x) => x.id === carrier.id)!.carriedSeed!.nutrient).toBe(7.25);
   });
 
   it('round-trips every creature genome: nodes, connections, traits, appearance', () => {

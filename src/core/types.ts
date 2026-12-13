@@ -26,6 +26,13 @@ export interface Fish {
   /** Last think outputs, IO order (thrust, turn, bite, reproduce, seekHide). */
   out: Float32Array;
   cooldown: number;        // ticks until next bite/reproduction allowed
+  /**
+   * Earliest tick at which an overflow-eating birth is allowed again (round 20):
+   * when a bite's gain would overflow maxEnergy and this cooldown has elapsed,
+   * the overflow funds one mutated child instead of being wasted. Separate from
+   * `cooldown` (the shared bite/reproduction cooldown); 0 = eligible.
+   */
+  autoReproAt: number;
   toxicity: number; resistance: number;
   hiding: boolean;          // recomputed each tick from aggregate cover
   lastActivationTick: number;

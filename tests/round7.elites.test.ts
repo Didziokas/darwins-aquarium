@@ -73,10 +73,14 @@ function fishGenome(
 
 /** Hand-built plant genome (outputs 6..9) / coral genome (outputs 6..8). */
 function floraGenome(kind: 'plant' | 'coral', outputBias: Record<number, number> = {}): Genome {
+  // round-19: plant inputs 1..8 / outputs 9..12; coral keeps 1..5 / 6..8
+  const inputs = kind === 'plant' ? 8 : 5;
   const outputs = kind === 'plant' ? 4 : 3;
   const nodes = [];
-  for (let i = 1; i <= 5; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 6; i <= 5 + outputs; i++) nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
+  for (let i = 1; i <= inputs; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = inputs + 1; i <= inputs + outputs; i++) {
+    nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
+  }
   return {
     type: kind, nodes, connections: [],
     traits: { ...ZERO_TRAITS }, appearance: { ...ZERO_APPEARANCE }, speciesId: 0,
@@ -372,7 +376,7 @@ describe('round7 elites: performance stats accumulate', () => {
     // plant: grow pinned -> height rises and maxHeightReached follows
     const pw = new World(68, { ...QUIET, maxFish: 0, maxPlants: 2 });
     for (const v of [...pw.vents]) pw.removeVent(v.id);
-    const plant = pw.spawnPlant(320, WORLD_H, floraGenome('plant', { 6: 5 })); // grow pinned
+    const plant = pw.spawnPlant(320, WORLD_H, floraGenome('plant', { 9: 5 })); // grow pinned (node 9)
     plant.energy = plant.maxEnergy;
     const h0 = plant.height;
     for (let t = 0; t < 30; t++) pw.step();

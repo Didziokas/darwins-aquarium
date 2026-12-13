@@ -165,6 +165,7 @@ export function serializeWorld(world: World): string {
       size: f.size, birthSize: f.birthSize, adultSize: f.adultSize,
       mass: f.mass, energy: f.energy, maxEnergy: f.maxEnergy,
       age: f.age, lifespan: f.lifespan, cooldown: f.cooldown,
+      autoReproAt: f.autoReproAt,
       toxicity: f.toxicity, resistance: f.resistance, hiding: f.hiding,
       parentId: f.parentId,
       lineage: [...f.lineage],
@@ -172,6 +173,7 @@ export function serializeWorld(world: World): string {
       carriedSeed: f.carriedSeed === null ? null : {
         genome: serializeGenome(f.carriedSeed.genome),
         energy: f.carriedSeed.energy,
+        nutrient: f.carriedSeed.nutrient,
         parentId: f.carriedSeed.parentId,
       },
       lastActivationTick: f.lastActivationTick, excreta: f.excreta,
@@ -187,7 +189,9 @@ export function serializeWorld(world: World): string {
     })),
     plants: world.plants.map((p) => ({
       id: p.id, x: p.x, y: p.y, height: p.height, maxHeight: p.maxHeight,
-      energy: p.energy, maxEnergy: p.maxEnergy, age: p.age, lifespan: p.lifespan,
+      energy: p.energy, maxEnergy: p.maxEnergy,
+      nutrient: p.nutrient, nutrientMax: p.nutrientMax,
+      age: p.age, lifespan: p.lifespan,
       foliageRadius: p.foliageRadius, cooldown: p.cooldown, toxicity: p.toxicity,
       seedCooldown: p.seedCooldown, offspring: p.offspring,
       maxHeightReached: p.maxHeightReached, seedsDropped: p.seedsDropped,
@@ -206,7 +210,8 @@ export function serializeWorld(world: World): string {
     })),
     seeds: world.seeds.map((s) => ({
       id: s.id, kind: s.kind, x: s.x, y: s.y, vx: s.vx, vy: s.vy,
-      energy: s.energy, genome: serializeGenome(s.genome), parentId: s.parentId,
+      energy: s.energy, nutrient: s.nutrient,
+      genome: serializeGenome(s.genome), parentId: s.parentId,
       age: s.age, ttl: s.ttl,
     })),
   };
@@ -525,6 +530,9 @@ function validateFish(raw: unknown, i: number): Fish {
     genome,
     brain,
     cooldown: nonNegInt(o.cooldown, 'fish[' + i + '].cooldown'),
+    // Round-20 overflow-birth cooldown (absolute tick); pre-round-20 saves
+    // default to 0 (immediately eligible).
+    autoReproAt: o.autoReproAt === undefined ? 0 : nonNegInt(o.autoReproAt, 'fish[' + i + '].autoReproAt'),
     toxicity: gene01(o.toxicity, 'fish[' + i + '].toxicity'),
     resistance: gene01(o.resistance, 'fish[' + i + '].resistance'),
     hiding: boolVal(o.hiding, 'fish[' + i + '].hiding'),

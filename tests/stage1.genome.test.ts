@@ -30,10 +30,15 @@ describe('stage1 genome: IO contract', () => {
     expect(IO.fish.outputNames).toEqual(['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed']);
   });
 
-  it('plant declares exactly 5 inputs / 4 outputs with the contract names', () => {
-    expect(IO.plant.inputs).toBe(5);
+  it('plant declares exactly 8 inputs / 4 outputs with the contract names', () => {
+    // round-19 symbiosis pass: three faunal sensors widen the plant IO from
+    // 5 inputs to 8; node ids are positional (inputs 1..8, outputs 9..12)
+    expect(IO.plant.inputs).toBe(8);
     expect(IO.plant.outputs).toBe(4);
-    expect(IO.plant.inputNames).toEqual(['lightCrown', 'energyFrac', 'sizeFrac', 'crowding', 'ambientToxicity']);
+    expect(IO.plant.inputNames).toEqual([
+      'lightCrown', 'energyFrac', 'sizeFrac', 'crowding', 'ambientToxicity',
+      'fishProximity', 'fishDensity', 'coralProximity',
+    ]);
     expect(IO.plant.outputNames).toEqual(['grow', 'reproduce', 'toxin', 'dropSeed']);
   });
 
@@ -77,21 +82,21 @@ describe('stage1 genome: randomGenome', () => {
     }
   });
 
-  it('plant and coral genomes have 5 inputs with ids 1..5 and kind-specific outputs', () => {
+  it('plant and coral genomes have the kind-specific input/output ids', () => {
     for (const kind of ['plant', 'coral'] as const) {
       const g = randomGenome(kind, makeRng(5), makeInnovationTracker());
       expect(g.type).toBe(kind);
       const inputs = g.nodes.filter((n) => n.type === 'input').map((n) => n.id);
       const outputs = g.nodes.filter((n) => n.type === 'output').map((n) => n.id);
-      expect(inputs).toEqual([1, 2, 3, 4, 5]);
-      // plant: 4 outputs (grow, reproduce, toxin, dropSeed) -> ids 6..9;
-      // coral: 3 outputs (grow, spawnLarvae, stingPulse) -> ids 6..8
-      expect(outputs).toEqual(kind === 'plant' ? [6, 7, 8, 9] : [6, 7, 8]);
+      // round-19: plant inputs widened to 8 (ids 1..8), outputs shifted to
+      // 9..12 (grow, reproduce, toxin, dropSeed); coral keeps 1..5 / 6..8
+      expect(inputs).toEqual(kind === 'plant' ? [1, 2, 3, 4, 5, 6, 7, 8] : [1, 2, 3, 4, 5]);
+      expect(outputs).toEqual(kind === 'plant' ? [9, 10, 11, 12] : [6, 7, 8]);
       const keys = new Set(g.connections.map((c) => c.from + '->' + c.to));
       expect(keys.size).toBe(g.connections.length);
       expect(g.connections.length).toBeGreaterThan(0);
-      // 5*4 = 20 possible plant edges, 5*3 = 15 possible coral edges
-      expect(g.connections.length).toBeLessThan(kind === 'plant' ? 20 : 15);
+      // 8*4 = 32 possible plant edges, 5*3 = 15 possible coral edges
+      expect(g.connections.length).toBeLessThan(kind === 'plant' ? 32 : 15);
     }
   });
 

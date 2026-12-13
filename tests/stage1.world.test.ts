@@ -385,13 +385,16 @@ describe('stage1 world: ambient grid', () => {
     // shift the long-tail corpse decay by ~2e-7 relative), and the round-17
     // two-child/clone reproduction change (one extra newborn per litter shifts
     // the same trace by another ~3e-7 relative), and the round-18 fish mutation
-    // gene (its extra gene draw changes the fish mutation stream).
+    // gene (its extra gene draw changes the fish mutation stream), and the
+    // round-19 plant anchor gene (its extra appearance-gene draw shifts the
+    // elite-spawn mutation stream, re-rolling the floor fish and their grid
+    // feeding — the third checkpoint moved by ~1e-27 absolute, ~5e-6 relative).
     // The 4x-linear-larger world dilutes the pulse across 16x the cells, so
     // the absolute values are far smaller than the round-3 pins — they are
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    expect(seen[2]).toBe(5.541925826197826e-22);
+    expect(seen[2]).toBe(5.541920272617053e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

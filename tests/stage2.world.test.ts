@@ -130,7 +130,11 @@ describe('stage2 world: anti-extinction reseeding', { timeout: 120_000 }, () => 
       f.energy = 0;
     }
     const p = w.spawnPlant(300, WORLD_H);
-    p.energy = 0;
+    // age-kill (deterministic): an energy-0 plant is resurrected within the
+    // same tick by photosynthesis since the round-19 income raise (the 0.45
+    // crown floor out-earns basal even at light 0.05), so energy 0 no longer
+    // kills a spawned plant on step 1
+    p.age = p.lifespan + 1;
     const c = w.spawnCoral(500, WORLD_H - 6);
     c.energy = 0;
     w.step();

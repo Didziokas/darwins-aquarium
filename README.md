@@ -128,6 +128,18 @@ Production build: `npm run build` then `npm run preview`.
   these traits default to `reproEnergy = 0.5`, `young = 0` (a two-child litter, the minimum) and
   `mutation = 0.5` (1×); saves from before the 2x-tank round (format v9) are rejected by version,
   not silently migrated.
+- **Overflow-eating offspring (round 20)**: when a fish EATS and the gain would push it past its
+  `maxEnergy`, the overflow is no longer wasted at the cap — once per `autoReproAt` cooldown
+  (600 ticks, separate from the bite/reproduction cooldown) and while the fish cap allows, the
+  overflow funds **one mutated child** born beside the parent at half its size
+  (`offspringGenome`, so the `mutation` gene applies: an exact clone at 0). The child is endowed
+  `max(overflow, 15 % of the child's maxEnergy)` and the parent pays any top-up above the
+  overflow out of its own store, so **parent + child gain equals the bite gain exactly** (energy
+  is conserved; an overflow larger than the child's whole pool loses the excess as before). A
+  saturated fish therefore drops by up to the 15 % minimum endowment below its cap on an overflow
+  birth — reproduction is never free. This applies to every eating gain (plant/coral/food bites,
+  passive seed share, dragonfly swallow, predation kill reward, plant collateral) but not to the
+  defensive counter-bite; the regular brain-driven reproduce pipeline above is unchanged.
 - **Tank scale**: the world is 2560×1440 (2× the original 1280×720; the canvas CSS-scales to the
   viewport), with adult fish 12–48 px long, plants 80–360 px tall and corals 12–60 px wide. The
   plant and coral sprites roughly doubled in width with their bodies (plant canvas max 47 px vs
@@ -160,11 +172,12 @@ Production build: `npm run build` then `npm run preview`.
   with distinct diet mixes (max pairwise L1 0.46); a 60k × 3-seed settled-constant soak holds
   plants > 40 in **every** tail sample with fish 34–37, three diet classes in every window and no
   cap pinning; an adversarial `minPlants=200` world with 400 herbivores peaks at 375 fish and
-  settles to 82 — no runaway. Fishless, the committed 40k band test pins seed 20261 at
-  206–212 plants / 37–51 corals; longer 150k runs put seeds 424242/777777 at 205/15 and 179/30
-  (wide variation is expected), while 20261 later saturates the 320 plant cap with 74 corals. The fixed floor cannot sustain anything like 1,400 herbivores: in the
-  2,000-herbivore adversarial run it injects only 3.6 kE total while the population collapses
-  2,000 → 681.
+  settles to 82 — no runaway. Fishless, the committed soaks pin seed 20261 around 90–160 plants /
+  15–60 corals by 40k (and 100–173 at 90k) with short, mid and tall plants all present; seed 424242
+  stays ≥20 plants / ≥25 corals; the 320 cap is never the equilibrium. Wide variation is expected:
+  the two-resource ground/nutrient flux, not the 4–13 px anchors, sets the ceiling below 200. The
+  fixed floor cannot sustain anything like 1,400 herbivores: in the 2,000-herbivore adversarial run
+  it injects only 3.6 kE total while the population collapses 2,000 → 681.
 - **Kin and edge sensing**: fish brains have an evolvable `visSimilar` input — a closeness-weighted
   measure of how visually similar nearby fish look to themselves — plus `edgeProximity` (−1 left
   wall, 0 center, +1 right wall), signed offsets to the closest plant (`plantDx`, `plantDy`) and
@@ -175,6 +188,13 @@ Production build: `npm run build` then `npm run preview`.
 - **Plant light competition**: photosynthesis uses absolute crown height (clamped `height/180`) times
   the depth light gradient, so taller crowns capture more light; plants grow to 80–360 px
   (≈2× the previous maximum), while neighbors shade each other and growth pays back over time.
+  Shading is **height-asymmetric** (round 20): a SHORTER neighbor casts no shade on a taller
+  plant, a taller neighbor shades a shorter one at (nearly) full strength, and equal-height
+  neighbors keep a reduced density shade (25 % of the symmetric term). Long runs therefore no
+  longer collapse to all-short stands — tall crowns escape their short neighbors' shade and earn
+  their height, while anything under a taller crown pays for it. Plant mass for upkeep and
+  reproduction costs scales with the currently **built** height, so a tall-genome sprout is not
+  charged for tissue it has not grown yet.
 - **Seeds (fish-assisted plant dispersal)**: plants have a fourth brain output, `dropSeed`. A seed
   costs the plant energy; it floats away from the foliage with a small drift. Half its energy is
   food — herbivore/omnivore fish eat seeds passively on contact (no bite; carnivores ignore them) —
@@ -232,12 +252,18 @@ Production build: `npm run build` then `npm run preview`.
   foliage, that plant takes collateral energy damage — 50 % (herbivore), 25 % (omnivore) or 0 %
   (carnivore) of the regular plant-bite transfer, credited to the biter with the usual plant-toxin
   cost.
-  `seekPlant`/`seekSeed` approach plants/seed without auto-biting. The chase surge (35 px/s) pays
+  `seekPlant`/`seekSeed` approach plants/seed without auto-biting. Round 20 adds a plant-specific
+  foraging aid for plant-eating fish (diet < 0.67): `seekPlant` locks and the `plantDx`/`plantDy`
+  directional sensors reach out to `plantSeekRange` (900 px, vs the shared 400 px seek range),
+  so grazers can sense and cross to clustered stands on a 2560 px tank (fish-prey and dragonfly
+  seek are untouched). The chase surge (35 px/s) pays
   the same quadratic movement energy as ordinary swimming (≈6.2 E/s vs 0.9 cruising).
   Dragonflies are worth 400 energy. A fish that stays below 1 px/s for 20 s while not hiding dies.
-- **Flora anchors**: plants and corals (including cross-type) are always at least 2 px apart in
-  anchor x — deterministic nudging prevents same-pixel stacking. Plant sprites render at the true
-  40–180 px sim height (the old 90 px render cap is gone). Bootstrap genomes give innate foraging/fleeing priors (fish get a forward-thrust
+- **Flora anchors**: each plant carries an evolvable `anchor` gene mapping to **4–13 px**; a
+  plant-plant pair needs `max(candidateGap, residentGap)` in anchor x, while plant-coral and
+  coral-coral pairs keep the **2 px** gap, so corals nest between the sparser plant strains; a
+  deterministic outward walk prevents same-pixel stacking. Plant sprites render at the true
+  80–360 px sim height. Bootstrap genomes give innate foraging/fleeing priors (fish get a forward-thrust
   bias, food-closeness → thrust/bite and bearing → turn, predator avoidance, reproduction), and
   successful bites are net-positive so feeding pays; ecological selection and mutation do the rest.
   The fish population floor is 30, anti-extinction floors keep at least 18 plants and 6 corals
@@ -274,7 +300,7 @@ tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
 
 ```bash
 npm run typecheck
-npm test           # 488 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, two-child clone litters, evolvable mutation rate, lineage cannibalism, plant floor/seedling subsidy, 1-per-10s immigration, doubled flora sizes/sprites, fast-forward history/diet stats, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks
+npm test           # 513 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, two-child clone litters, evolvable mutation rate, overflow-eating offspring, lineage cannibalism, plant floor/seedling subsidy, 1-per-10s immigration, doubled flora sizes/sprites, two-resource plants (energy+nutrient), evolvable 4–13 px anchors, seed-vs-spore, dragonfly toggle, fast-forward history/diet stats, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks
 npm run build
 ```
 
