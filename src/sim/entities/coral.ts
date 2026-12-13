@@ -7,7 +7,8 @@ import { createBrain } from '../brain/brain';
 export function makeCoral(id: number, x: number, y: number, genome: Genome, rng: Rng): Coral {
   const size = 6 + genome.traits.size * 24;
   const mass = size * size * 0.02;
-  const maxEnergy = DEFAULT_CONFIG.storagePerMass * mass;
+  // 2x the old storagePerMass*mass: flora pools scale-match the 2x tank
+  const maxEnergy = 2 * DEFAULT_CONFIG.storagePerMass * mass;
   return {
     id,
     kind: 'coral',

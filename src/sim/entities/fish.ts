@@ -9,17 +9,21 @@ export function makeFish(
 ): Fish {
   const adultSize = 12 + genome.traits.size * 28 + genome.traits.biteForce * 8;
   const size = birthSize ?? adultSize;
-  const mass = size * size * 0.02;
+  // 2x-tank mass scale: mass = size^2 * 0.01 (corals keep the 0.02 scale),
+  // halving what the doubled body sizes would otherwise imply for energy
+  const mass = size * size * 0.01;
   // Factories pin the default storagePerMass constant; the child-provision
   // computation in World honors the configured value. maxEnergy is the ADULT
   // capacity from birth, so a newborn can hold its reproductive endowment.
-  const maxEnergy = DEFAULT_CONFIG.storagePerMass * (adultSize * adultSize * 0.02);
+  const maxEnergy = DEFAULT_CONFIG.storagePerMass * (adultSize * adultSize * 0.01);
   return {
     id,
     kind: 'fish',
     // who spawned this fish (-1 for immigrants and manual cursor spawns); a
     // parent can never bite its own child (see World.findEdible)
     parentId,
+    // founder lineage: [own id]; World.spawnFish extends it from the parent
+    lineage: [id],
     x, y,
     vx: 0, vy: 0,
     heading: rng.float(-Math.PI, Math.PI),

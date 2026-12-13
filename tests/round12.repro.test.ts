@@ -33,7 +33,7 @@ import type { Fish } from '../src/core/types';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -176,7 +176,7 @@ describe('round12 repro: the litter splits exactly 0.9 * invest', () => {
       // below its share (see the module header), so the pin holds exactly
       expect(c.energy, `child ${c.id}`).toBeCloseTo(Math.min(c.maxEnergy, share), 9);
       expect(c.maxEnergy, 'the child holds the ADULT capacity from birth')
-        .toBeCloseTo(DEFAULT_CONFIG.storagePerMass * c.adultSize * c.adultSize * 0.02, 9);
+        .toBeCloseTo(DEFAULT_CONFIG.storagePerMass * c.adultSize * c.adultSize * 0.01, 9);
     }
   });
 });
@@ -227,7 +227,7 @@ describe('round12 repro: newborns grow linearly to adultSize over 10 s', () => {
       w.step();
     }
     expect(child.size, 'no growth past 10 s').toBe(grown);
-    expect(child.mass, 'mass follows the grown size').toBeCloseTo(grown * grown * 0.02, 12);
+    expect(child.mass, 'mass follows the grown size').toBeCloseTo(grown * grown * 0.01, 12);
   });
 });
 
@@ -238,8 +238,8 @@ describe('round12 repro: manual and immigrant spawns are adults', () => {
     expect(f.parentId).toBe(-1);
     expect(f.birthSize, 'no birthSize: spawned adult').toBeCloseTo(f.adultSize, 12);
     expect(f.size).toBeCloseTo(f.adultSize, 12);
-    expect(f.mass).toBeCloseTo(f.adultSize * f.adultSize * 0.02, 12);
-    expect(f.maxEnergy).toBeCloseTo(DEFAULT_CONFIG.storagePerMass * f.adultSize * f.adultSize * 0.02, 9);
+    expect(f.mass).toBeCloseTo(f.adultSize * f.adultSize * 0.01, 12);
+    expect(f.maxEnergy).toBeCloseTo(DEFAULT_CONFIG.storagePerMass * f.adultSize * f.adultSize * 0.01, 9);
   });
 
   it('a floor immigrant swims in as an adult with parentId -1', () => {
@@ -257,8 +257,8 @@ describe('round12 repro: adult fish size bounds 12..48', () => {
     const max = makeFish(2, 100, 100, fishGenome({ size: 1, biteForce: 1 }), makeRng(1));
     expect(min.adultSize).toBeCloseTo(12, 12);
     expect(max.adultSize).toBeCloseTo(48, 12);
-    expect(min.mass).toBeCloseTo(12 * 12 * 0.02, 12);
-    expect(max.mass).toBeCloseTo(48 * 48 * 0.02, 12);
+    expect(min.mass).toBeCloseTo(12 * 12 * 0.01, 12);
+    expect(max.mass).toBeCloseTo(48 * 48 * 0.01, 12);
   });
 
   it('world-spawned fish never leave the [12, 48] adult band (trait extremes through the factory)', () => {

@@ -142,7 +142,8 @@ export const DEFAULT_CONFIG: WorldConfig = {
   eliteFish: true,
   elitePlants: true,
   eliteCorals: true,
-  seekRange: 200,
+  // 2x the old 200: all seek behaviors range-gate at this on the 2x tank.
+  seekRange: 400,
   idleDeathSeconds: 20,
   idleSpeedThreshold: 1,
   minFish: 30,

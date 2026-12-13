@@ -40,7 +40,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -328,8 +328,12 @@ describe('round7 elites: performance stats accumulate', () => {
       if (aliveBefore && !w.fish.includes(prey)) {
         died = true;
         // the prey paid exactly one more basal tick on its death tick (it is
-        // pinned immobile and never bites), then the kill reward was booked
-        const energyAtDeath = preyEnergy - basalCost(prey.mass, DT, DEFAULT_CONFIG);
+        // pinned immobile and never bites) AND auto-defended that lethal bite
+        // (defense gene 1 in ZERO_TRAITS): exactly half the regular attempt
+        // cost, paid before step 14 books the kill reward — earlier defense
+        // costs are already inside preyEnergy (captured after each tick)
+        const defenseCost = 0.5 * DEFAULT_CONFIG.cBite * prey.mass * (1 + 2 * prey.genome.traits.biteForce);
+        const energyAtDeath = preyEnergy - basalCost(prey.mass, DT, DEFAULT_CONFIG) - defenseCost;
         const gain = 0.5 * prey.maxEnergy + 0.5 * Math.max(0, energyAtDeath);
         expect(predator.foodEnergy, 'the kill reward lands in foodEnergy').toBeCloseTo(gain, 9);
       } else if (aliveBefore) {

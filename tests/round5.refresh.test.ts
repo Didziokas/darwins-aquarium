@@ -40,7 +40,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -335,7 +335,7 @@ describe('round5: plant size and photosynthesis geometry', () => {
       const p = makePlant(1, 100, WORLD_H, plantGenome({}, { bushiness: bush }), makeRng(1));
       expect(p.maxHeight, `bushiness ${bush}`).toBeCloseTo(expected, 9);
       expect(p.height, `bushiness ${bush} starts at 0.4*maxHeight`).toBeCloseTo(expected * 0.4, 9);
-      expect(p.maxEnergy, `maxEnergy 8*maxHeight`).toBeCloseTo(8 * expected, 9);
+      expect(p.maxEnergy, `maxEnergy 16*maxHeight`).toBeCloseTo(16 * expected, 9);
     }
   });
 
@@ -462,8 +462,9 @@ describe('round6: directional plant/coral inputs and depth', () => {
    * normalized by vision range, +x right / +y down), coralDx/coralDy (slots
    * 20/21, coral center offset), depth (slot 22, y / WORLD_H). Directional
    * slots ignore the FOV: they scan the closest in-range plant foliage center
-   * / coral center. Vision 0 -> range 24, so targets sit exactly one range
-   * away (d2 == range2 is still in range).
+   * / coral center. Vision 0 -> range 48 (scale-match tuning doubled the
+   * vision base: 48 + 0*232), so targets sit exactly one range away
+   * (d2 == range2 is still in range).
    */
 
   /** Reads input `slot` of a fish that thought on step 1. */
@@ -480,19 +481,20 @@ describe('round6: directional plant/coral inputs and depth', () => {
   }
 
   it('plantDx/plantDy point at the closest foliage center: right (+1,0) and above (0,-1)', () => {
-    // plant rooted at x=344, crown height set so the foliage center sits
-    // exactly at (344, 360): one full vision range to the RIGHT of the fish
+    // plant rooted at x=368, crown height set so the foliage center sits
+    // exactly at (368, 360): one full vision range (48 px) to the RIGHT of
+    // the fish
     let { w, f } = actorAt(320, 360);
-    const right = w.spawnPlant(344, WORLD_H, plantGenome({}, { bushiness: 0 }));
+    const right = w.spawnPlant(368, WORLD_H, plantGenome({}, { bushiness: 0 }));
     right.height = right.y - 360;
     w.step();
     expect(inputSlotOf(f, 18), 'plantDx right').toBeCloseTo(1, 6);
     expect(inputSlotOf(f, 19), 'plantDy right').toBeCloseTo(0, 6);
 
-    // plant rooted at x=320, foliage center at (320, 336): 24 px ABOVE (y down)
+    // plant rooted at x=320, foliage center at (320, 312): 48 px ABOVE (y down)
     ({ w, f } = actorAt(320, 360));
     const above = w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0 }));
-    above.height = above.y - 336;
+    above.height = above.y - 312;
     w.step();
     expect(inputSlotOf(f, 18), 'plantDx above').toBeCloseTo(0, 6);
     expect(inputSlotOf(f, 19), 'plantDy above').toBeCloseTo(-1, 6);
@@ -505,15 +507,15 @@ describe('round6: directional plant/coral inputs and depth', () => {
     const mk = (): World => new World(65, { ...QUIET, maxFish: 2, maxPlants: 1, maxCorals: 1 });
     const wLeft = mk();
     spawnParityDummy(wLeft);
-    const fLeft = wLeft.spawnFish(320, wLeft.groundY(296), fishGenome({ vision: 0 }));
-    wLeft.spawnCoral(296, WORLD_H, coralGenome());
+    const fLeft = wLeft.spawnFish(320, wLeft.groundY(272), fishGenome({ vision: 0 }));
+    wLeft.spawnCoral(272, WORLD_H, coralGenome());
     wLeft.step();
     expect(inputSlotOf(fLeft, 20), 'coralDx left').toBeCloseTo(-1, 6);
     expect(inputSlotOf(fLeft, 21), 'coralDy left').toBeCloseTo(0, 6);
 
     const wBelow = mk();
     spawnParityDummy(wBelow);
-    const fBelow = wBelow.spawnFish(320, wBelow.groundY(320) - 24, fishGenome({ vision: 0 }));
+    const fBelow = wBelow.spawnFish(320, wBelow.groundY(320) - 48, fishGenome({ vision: 0 }));
     wBelow.spawnCoral(320, WORLD_H, coralGenome());
     wBelow.step();
     expect(inputSlotOf(fBelow, 20), 'coralDx below').toBeCloseTo(0, 6);
@@ -569,8 +571,9 @@ describe('round6: foliage feeding bypasses FOV and wins over nearer non-fish tar
     fed.w.step();
     bare.step();
     // the bite transfer is exactly 2x the attempt cost (biteForce 0):
-    // cBite * mass * 2 with mass = 40^2 * 0.02 = 32
-    const transfer = DEFAULT_CONFIG.cBite * 32 * 2;
+    // cBite * mass * 2 with mass = 40^2 * 0.01 = 16 (scale-match tuning
+    // halved the fish mass scale from 0.02)
+    const transfer = DEFAULT_CONFIG.cBite * 16 * 2;
     expect(fed.plant.energy, 'the plant was bitten').toBeCloseTo(barePlant.energy - transfer, 9);
     expect(fed.coral.energy, 'the nearer coral was NOT bitten').toBeCloseTo(bareCoral.energy, 9);
     // the fish gains the transfer net of basal + attempt cost
@@ -592,8 +595,8 @@ describe('round6: foliage feeding bypasses FOV and wins over nearer non-fish tar
     w.step();
     const visFood = grazer.brain.activationArray[0];
     expect(visFood, 'visFood > 0 through the foliage bypass').toBeGreaterThan(0);
-    // prey distance = the 5 px to the foliage center, range 24
-    expect(visFood).toBeCloseTo(1 - 5 / 24, 6);
+    // prey distance = the 5 px to the foliage center, vision range 48
+    expect(visFood).toBeCloseTo(1 - 5 / 48, 6);
   });
 
   it('a closer fish prey still wins over the overlapping plant', () => {

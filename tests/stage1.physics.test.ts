@@ -8,7 +8,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -88,14 +88,14 @@ describe('stage1 physics: integrateFish', () => {
   });
 
   it('thrust magnitude matches the contract formula for a hand-computed fish', () => {
-    // size gene 0.25 -> adult size 12 + 0.25*28 = 19, mass = 19^2 * 0.02 = 7.22
+    // size gene 0.25 -> adult size 12 + 0.25*28 = 19, mass = 19^2 * 0.01 = 3.61 (scale-match tuning)
     const f = fishAt(320, 180, 0.25, 0);
     f.out[0] = 1;
     integrateFish(f, DT, DEFAULT_CONFIG);
     // Contract: a = 120 * thrust * (10 / (4 + size)); one tick of thrust, then
     // quadratic drag a -= drag * v * |v| / mass applied within the same tick.
     const size = 19;
-    const mass = size * size * 0.02;
+    const mass = size * size * 0.01;
     const v1 = 120 * (10 / (4 + size)) * DT;
     const v2 = v1 * (1 - (DEFAULT_CONFIG.drag * v1 * DT) / mass);
     expect(f.vx).toBeCloseTo(v2, 9);

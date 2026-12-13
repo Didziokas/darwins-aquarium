@@ -11,7 +11,7 @@ export function makeWorm(id: number, x: number, y: number, rng: Rng): Food {
     // (y follows the terrain each tick)
     vx: (rng.next() < 0.5 ? -1 : 1) * rng.float(8, 12),
     vy: 0,
-    energy: 8,
+    energy: 16,
     age: 0,
     ttl: 1200,
   };
@@ -29,7 +29,7 @@ export function makeDragonfly(id: number, x: number, y: number, rng: Rng): Food 
     x, y,
     vx: (rng.next() < 0.5 ? -1 : 1) * rng.float(10, 15),
     vy: (rng.next() < 0.5 ? -1 : 1) * rng.float(1, 2),
-    energy: 200,
+    energy: 400,
     age: 0,
     ttl: 1800,
   };

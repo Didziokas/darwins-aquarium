@@ -34,10 +34,13 @@ Production build: `npm run build` then `npm run preview`.
 - **Speed**: pause / 1× / 2× / 4× / 8× / 16× / 32× (fixed 60 Hz simulation; 8×–32× run eight to thirty-two
   steps per frame). 32× is a target ceiling, not a guarantee: each frame spends at most 25 ms stepping and
   then drops the unmet backlog, so the app degrades to the machine's sustainable speed instead of freezing.
-  On the dev laptop the live starter tank measures ~8–13× effective at the 32× setting in headless Edge
-  (sim-only ~1.3–1.6 ms/step on the 2× tank), while the synthetic 120-fish fixture reaches ~13–15× in
-  Node and the synthetic full 800-fish fixture ~1.1–1.2× (a live 800-fish tank is slower still). A
-  faster desktop raises these numbers, but full 4x caps at a true 32× remains CPU-bound.
+  On the dev laptop the tuned live starter (which booms to ~200 fish before settling) measures only
+  ~1–3× effective at the 32× setting in hardware-rendered headless Edge, and ~0.9× in a
+  software-rendered (`--disable-gpu`) headless run at ~170 fish (sim-only ~3.8 ms/step at ~190
+  fish); the synthetic 120-fish fixture reaches ~8–9× in Node and the synthetic full 800-fish
+  fixture ~0.7× (a live 800-fish tank is slower still). The doubled 400-px seek ranges and larger
+  population are the main cost. A faster desktop raises these numbers, but full 4x caps at a true
+  32× remains CPU-bound.
 - **Light**: global light slider — dimming slows photosynthesis and changes the tank mood.
 - **Seed / reseed**: reproducible worlds; the seed is shown in the stats panel.
 - **Nutrients**: the `nutrients` button toggles a data-only overlay — flat dark water, a continuous
@@ -46,7 +49,8 @@ Production build: `npm run build` then `npm run preview`.
   green is visible.
 - **Limits panel** (under the top-left stats): population caps for fish (800), plants (320),
   corals (240), foods (480), corpses (240) and the continuous fish minimum (30) — the caps are
-  4x the original ceilings while the starter population and floor are unchanged. Inputs are
+  4x the original ceilings while the floor is unchanged and the starter population is 4x the
+  original starter (120/48/24). Inputs are
   drafts — edit freely, then press
   `apply new limits`; nothing changes until you apply. An **elite generation** master switch plus
   per-type `fish` / `plant` / `coral` switches choose whether random spawns come from the elite
@@ -79,7 +83,14 @@ Production build: `npm run build` then `npm run preview`.
   what the omnivore gains — energy stays conserved). Fish bites on fish deal damage only —
   fish-eaters are paid only on a full kill, with 50 % of the victim's size-contained energy +
   50 % of its stored energy (omnivores: half of that), while the other half of the stored energy
-  dissolves into the water; a herbivore kill (possible via `seekPrey`) pays nothing. Health scales
+  dissolves into the water; a herbivore kill (possible via `seekPrey`) pays nothing; an unrelated
+  carnivore victim is half-value flesh (50 % of the normal reward), and killing a fish related
+  within 10 generations (kin-gated cannibalism) pays nothing. Herbivores and
+  omnivores also **counter-bite any fish that bites them** automatically: 50 % / 75 % of the normal
+  bite cost for the same damage, no energy for herbivores and 10 % of the regular transfer taken
+  from the attacker for omnivores. The counter is fish-only and never chains into another defense;
+  trigger probability is the evolvable `defense` gene (old saves default 1.0).
+  Health scales
   with size and current energy, and a heritable `biteForce` gene raises damage and bite cost while
   making the fish bigger — bigger fish are harder to kill, starving ones die easily.
 - **Reproduction (fish)**: two heritable genes shape it — `reproEnergy` scales the invested energy
@@ -93,6 +104,25 @@ Production build: `npm run build` then `npm run preview`.
   round (format v9) are rejected by version, not silently migrated.
 - **Tank scale**: the world is 2560×1440 (2× the original 1280×720; the canvas CSS-scales to the
   viewport), with adult fish 12–48 px long.
+- **Scale-matched ecology (2× tank pass)**: the starter population is 4× the old one — 120 fish /
+  48 plants / 24 corals — matching the 4× floor area of the 2560×1440 world (floors and caps
+  unchanged). Fish vision is
+  doubled (`48 + vision·232`, was `24 + vision·116`) so relative sight range is preserved on the
+  2× tank, and every seek behavior range-gates at 400 px. Hiding is size-compensated
+  (`0.6 + size/20`). Fish mass — and with it fish energy (`E_max = storage·m`) — is 2× the
+  original scale (`mass = size²·0.01`, half what the doubled body sizes would imply; corals keep
+  the original mass scale), and flora/food energy pools are 2× to match: plants store
+  `16·maxHeight`, corals `2·storagePerMass·mass`, worms 16 and dragonflies 400 energy. Bite costs
+  are purposeful: manual and `seekPrey` auto-bites pay the attempt cost and cooldown only when a
+  live target is actually bitten (a ≤0-energy fish is refused before cost). `seekPrey` auto-bite
+  is a fish-eater privilege in open water — herbivores
+  auto-bite only hidden prey (their 50 % plant-collateral retaliation case). Cannibalism is
+  kin-gated: a fish-eater (carnivore or omnivore) that kills a fish related within 10 generations
+  (persisted per-fish lineage lists) gets no reward and the carcass takes the normal corpse path;
+  unrelated kills keep the normal reward, except that an unrelated carnivore victim is half-value
+  flesh (the reward is multiplied by 0.5). The committed 3-seed × 3000-tick ecology soak ends at
+  fish 64–127, plants 60–214, corals 49–74 with distinct diet mixes per seed (max pairwise
+  L1 0.46); scratch 5-seed probes agreed.
 - **Kin and edge sensing**: fish brains have an evolvable `visSimilar` input — a closeness-weighted
   measure of how visually similar nearby fish look to themselves — plus `edgeProximity` (−1 left
   wall, 0 center, +1 right wall), signed offsets to the closest plant (`plantDx`, `plantDy`) and
@@ -127,7 +157,7 @@ Production build: `npm run build` then `npm run preview`.
   tall plants shade lower ones). Two water-stream vents exist by default, each seated in a floor
   valley and at least 25 % of the tank width apart, enriching the water plume (with a little ground
   diffusion). Worms are rare bottom spawns that crawl along the terrain; dragonflies are plentiful
-  high-value meals (200 energy, cap 10, ~4 s spawn interval) that hover and bounce within the top
+  high-value meals (400 energy, cap 10, ~4 s spawn interval) that hover and bounce within the top
   visual band.
   Manual worm/dragonfly spawns appear at the cursor and fall/rise into their habitat.
 - **Hiding**: aggregate cover — nearby plants and corals contribute cover based on size/proximity;
@@ -146,7 +176,7 @@ Production build: `npm run build` then `npm run preview`.
   Per-type I/O: fish 25→9 (five vision slots with bearing + internal state + kin similarity + edge
   proximity + plant/coral offsets + depth + seed offsets; outputs thrust/turn/bite/reproduce/
   seekHide/`seekDragonfly`/`seekPrey`/`seekPlant`/`seekSeed`), plants 5→4 (`dropSeed`), corals 5→3.
-  All seek outputs are range-gated (200 px). `seekDragonfly` steers and surges at the nearest
+  All seek outputs are range-gated (400 px). `seekDragonfly` steers and surges at the nearest
   dragonfly and, while active, swallows it directly without spending a bite; otherwise dragonflies
   must be bitten (fish-eaters only). `seekPrey` (all diets) locks onto the nearest small-enough
   fish — hidden prey included — and **auto-bites** it inside the normal bite range without the
@@ -156,7 +186,7 @@ Production build: `npm run build` then `npm run preview`.
   cost.
   `seekPlant`/`seekSeed` approach plants/seed without auto-biting. The chase surge (35 px/s) pays
   the same quadratic movement energy as ordinary swimming (≈6.2 E/s vs 0.9 cruising).
-  Dragonflies are worth 200 energy. A fish that stays below 1 px/s for 20 s while not hiding dies.
+  Dragonflies are worth 400 energy. A fish that stays below 1 px/s for 20 s while not hiding dies.
 - **Flora anchors**: plants and corals (including cross-type) are always at least 2 px apart in
   anchor x — deterministic nudging prevents same-pixel stacking. Plant sprites render at the true
   40–180 px sim height (the old 90 px render cap is gone). Bootstrap genomes give innate foraging/fleeing priors (fish get a forward-thrust
@@ -164,7 +194,7 @@ Production build: `npm run build` then `npm run preview`.
   successful bites are net-positive so feeding pays; ecological selection and mutation do the rest.
   The fish population floor is 30, anti-extinction floors keep at least 18 plants and 6 corals
   alive (tripled/doubled in round 11), and population caps are 800 fish / 320 plants / 240 corals
-  (4x the original ceilings; floor and starter population unchanged).
+  (4x the original ceilings; floor unchanged, starter population 4x the original 120/48/24).
   Fish lifespans run 600–2400 s, plants 3600–9000 s, corals 1800–7200 s (heritable). Species are
   shown in the roster by type (fish/plant/coral); reseeding prevents extinction spirals, with new
   fish swimming in from a random screen edge.
@@ -196,23 +226,32 @@ tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
 
 ```bash
 npm run typecheck
-npm test           # 435 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite, reproduction/growth, NEAT/diet/terrain, persistence, sprites, perf, soaks
+npm test           # 470 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, lineage cannibalism, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks
 npm run build
 ```
 
 - Perf gate: 200 fish + 60 plants + 30 corals + 120 foods, median step < 4.5 ms (measured
-  ~1.4–4.6 ms depending on host load; a 400-fish probe runs ~5 ms; the pre-rework sim was
-  ~29 ms/tick). The 4x-cap probe (800/320/240/480) has a loose 60 ms median ceiling plus a
-  load-resistant best-step gate < 25 ms (measured ~14–15 ms median on the 2× world, best step
-  ~8.8–9.5 ms; the 120-fish fixture runs ~1.1–1.3 ms and the live starter ~1.3–1.6 ms).
+  ~4.1 ms median alone; ~4.8–5.8 ms when another test run shares the CPU; a 400-fish probe runs
+  ~5.8 ms; the pre-rework sim was ~29 ms/tick). The 4x-cap probe (800/320/240/480) has a loose
+  60 ms median ceiling plus a load-resistant best-step gate < 25 ms (measured ~24–34 ms median
+  depending on host load, best step ~14–20 ms; the 120-fish fixture runs ~1.9–2.4 ms and the
+  live starter ~1.6–1.8 ms over its first 600 ticks, before the population boom).
 - Visual gates: sprite galleries and full-app screenshots were judged by a vision-model reader;
   fish (all sizes, 1×), corals, plants, palette variety, the vent plume/tank scene, and the
   inspector all pass.
-- Independent verifier: PASS — 34 files/435 tests, tsc/build clean; 2560×1440 world, 12–48 fish
-  growth, diet gates/omnivore half-gain, seekPrey auto-bite + 0/25/50% plant collateral, 20–60%
-  reproduction investment with 1–4 young and 90% endowment, floors, and v10-vs-v9 save rejection
-  all verified; 10k-tick soak finite/stable; browser QA shows the 4x limits, 32× control (10.3×
-  effective), frozen pause, selection/inspector, and zero console errors. The README's 32× ceiling
-  caveat is accurate rather than a true 32× at full caps.
-- Screenshots and galleries live in `tmp/visual-eval/`; verifier screenshots in `tmp/verify-final/`;
-  the build plan and settle records are in `PLAN.md`.
+- Independent verifier: PASS — 37 files/**470 tests**, tsc/build clean (`index-DEdCYqKn.js`,
+  114.78 kB); verified the evolvable defense chance (0 never draws from the RNG — proven by an
+  exact LCG-state twin — 1 always counters, 0.5 landed 21/40), the 0.5×/0.75× cost tiers and 10%
+  omnivore transfer, no defense chains, and both bite paths refusing a ≤0-energy target before
+  cost/cooldown; kin-gated cannibalism (sibling kill pays nothing + corpse, unrelated carnivore
+  pays half, depth-sum 10/11 boundary) and v10 lineage/defense save defaults; runtime 2× values
+  (plant/coral/worm/dragonfly/fish mass, 2560×1440, 400-px seeks); terrain max adjacent Δ ≤ 3.08 px
+  over five seeds, zero clamping, continuous at 8-px boundaries; the 3-seed ecology gate and an
+  independent 20k-tick soak (peak 147 fish, no carnivore explosion, all state finite, plants ≥ 108
+  and corals ≥ 38 throughout — the fish rode the minFish floor after ~12k ticks on that seed,
+  floor-supported rather than self-sustaining, a known long-run caveat); browser QA shows frozen
+  pause, the 32× control, selection + a reachable defense row in the inspector, and zero console
+  errors; honest 32× measurement was 0.93× effective in software-rendered headless Edge, matching
+  the ceiling caveat above rather than a true 32× at full caps.
+- Screenshots and galleries live in `tmp/visual-eval/`; verifier screenshots in
+  `tmp/verify-round13/qa/`; the build plan and settle records are in `PLAN.md`.

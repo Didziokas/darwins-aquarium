@@ -28,7 +28,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -278,23 +278,45 @@ describe('round3 vents: two default valley vents splitting 90/10', () => {
 });
 
 describe('round3 predation: damage-only bites, costs and health', () => {
-  it('the bite cost is exactly cBite * mass * (1 + 2 * biteForce), with or without a target', () => {
-    const run = (biteForce: number): number => {
-      const w = new World(602, { ...ISOLATED, maxFish: 2 }); // dummy + actor
+  it('the bite pays cBite * mass * (1 + 2 * biteForce) only with a target: no whiff cost, no whiff cooldown', () => {
+    // Round-13 scale-match tuning: a targetless attempt (findEdible finds
+    // nothing edible) pays NOTHING and sets NO cooldown. A connected bite
+    // always transfers, so the cost is pinned through the ledger:
+    // delta = basal - cost + transfer, with transfer = 2x the attempt cost.
+    const run = (biteForce: number, withTarget: boolean): { delta: number; cooldown: number } => {
+      const w = new World(602, { ...ISOLATED, maxFish: 2, maxPlants: withTarget ? 2 : 0 });
       noVents(w);
       // parity dummy (id 3) makes the actor id 4 -> thinks on step 1
       spawnParityDummy(w);
       const f = w.spawnFish(320, 180, genomeWith('fish', { size: 0, biteForce }, {}, { 28: 5 }));
+      if (withTarget) {
+        // a short floor plant the resting herbivore (diet 0) can bite
+        w.spawnPlant(320, WORLD_H, genomeWith('plant', {}, { bushiness: 0 }));
+        f.y = w.groundY(320) - f.size / 2 - 1;
+      }
       const start = 0.5 * f.maxEnergy;
       f.energy = start;
       w.step();
-      return start - f.energy;
+      return { delta: start - f.energy, cooldown: f.cooldown };
     };
-    // bf 0: adult size 12, mass 2.88 -> cost 1.152; bf 1: size 20, mass 8 -> cost 9.6
-    const burn0 = basalCost(2.88, DT, DEFAULT_CONFIG);
-    const burn1 = basalCost(8, DT, DEFAULT_CONFIG);
-    expect(run(0)).toBeCloseTo(burn0 + DEFAULT_CONFIG.cBite * 2.88 * 1, 12);
-    expect(run(1)).toBeCloseTo(burn1 + DEFAULT_CONFIG.cBite * 8 * 3, 12);
+    // bf 0: adult size 12, mass = 12^2 * 0.01 = 1.44 -> cost 0.576;
+    // bf 1: size 20, mass = 20^2 * 0.01 = 4 -> cost 4.8 (fish mass scale is
+    // size^2 * 0.01 after the scale-match tuning)
+    const burn0 = basalCost(1.44, DT, DEFAULT_CONFIG);
+    const burn1 = basalCost(4, DT, DEFAULT_CONFIG);
+    const cost0 = DEFAULT_CONFIG.cBite * 1.44 * 1;
+    const cost1 = DEFAULT_CONFIG.cBite * 4 * 3;
+    // with a target: basal out, attempt cost out, 2x-attempt transfer in
+    // -> delta (start - energy) = burn + cost - 2*cost = burn - cost
+    expect(run(0, true).delta, 'bf 0 connected ledger').toBeCloseTo(burn0 - cost0, 12);
+    expect(run(1, true).delta, 'bf 1 connected ledger').toBeCloseTo(burn1 - cost1, 12);
+    expect(run(0, true).cooldown, 'a connected bite engages the cooldown').toBe(20);
+    expect(run(1, true).cooldown).toBe(20);
+    // without a target: basal only, no cooldown
+    expect(run(0, false).delta, 'bf 0 whiff is free').toBeCloseTo(burn0, 12);
+    expect(run(1, false).delta, 'bf 1 whiff is free').toBeCloseTo(burn1, 12);
+    expect(run(0, false).cooldown, 'no whiff cooldown').toBe(0);
+    expect(run(1, false).cooldown).toBe(0);
   });
 
   it('a fish bite deals exactly (2 + 8*bf) * (1 + size/32) damage and transfers no energy', () => {
@@ -314,7 +336,14 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     const damage = (2 + 8 * 0.5) * (1 + biter.size / 32);
     expect(victim.wounds).toBeCloseTo(damage, 12);
     // no energy moved in either direction (beyond each fish's own basal cost)
-    expect(victim.energy).toBeCloseTo(victimEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG), 12);
+    // and the victim's automatic defense: it counter-bites (defense gene 1 in
+    // ZERO_TRAITS) and pays exactly HALF the regular attempt cost — a
+    // herbivore (diet 0) defender, no transfer either way
+    const victimDefenseCost = 0.5 * DEFAULT_CONFIG.cBite * victim.mass * (1 + 2 * victim.genome.traits.biteForce);
+    expect(victim.energy).toBeCloseTo(
+      victimEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG) - victimDefenseCost,
+      12,
+    );
     expect(biter.energy).toBeCloseTo(
       biterEnergy - basalCost(biter.mass, DT, DEFAULT_CONFIG)
       - DEFAULT_CONFIG.cBite * biter.mass * (1 + 2 * 0.5),
@@ -399,8 +428,13 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     expect(w.fish.includes(victim)).toBe(false);
     expect(w.corpses).toHaveLength(0);
     // the victim paid its own basal cost in step 5 before the lethal bite and
-    // death resolution in steps 6/14, so its stored energy at death is lower
-    const victimEnergyAtDeath = 0.5 * victim.maxEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG);
+    // death resolution in steps 6/14, so its stored energy at death is lower;
+    // it also auto-defended the lethal bite (defense gene 1): exactly half the
+    // regular attempt cost, paid before step 14 reads its remaining energy
+    const victimDefenseCost = 0.5 * DEFAULT_CONFIG.cBite * victim.mass * (1 + 2 * victim.genome.traits.biteForce);
+    const victimEnergyAtDeath = 0.5 * victim.maxEnergy
+      - basalCost(victim.mass, DT, DEFAULT_CONFIG)
+      - victimDefenseCost;
     const gain = 0.5 * victim.maxEnergy + 0.5 * victimEnergyAtDeath;
     expect(killer.energy).toBeCloseTo(
       killerStart
@@ -485,16 +519,16 @@ describe('round3 spawns: intervals, caps and bands', () => {
     expect(w.foods.filter((f) => f.foodKind === 'dragonfly')).toHaveLength(10);
   });
 
-  it('every dragonfly hovers in y in [6, WORLD_H/4] with energy 200; worms hug the ground', () => {
+  it('every dragonfly hovers in y in [6, WORLD_H/4] with energy 400; worms hug the ground', () => {
     const w = new World(703, ISOLATED);
     for (let i = 0; i < 8; i++) {
       const fd = w.spawnDragonfly();
-      expect(fd.energy).toBe(200);
+      expect(fd.energy).toBe(400);
       expect(fd.y).toBeGreaterThanOrEqual(6);
       expect(fd.y).toBeLessThanOrEqual(WORLD_H / 4);
     }
     const worm = w.spawnWorm(200);
-    expect(worm.energy).toBe(8);
+    expect(worm.energy).toBe(16);
     for (let t = 0; t < 100; t++) {
       w.step();
       for (const fd of w.foods) {
@@ -516,7 +550,7 @@ describe('round3 bite-force size: sim size and sprite L both include biteForce *
       const f = makeFish(1, 320, 180, g, makeRng(1));
       expect(f.size, `size ${sizeGene} bf ${bf}`)
         .toBeCloseTo(12 + sizeGene * 28 + bf * 8, 12);
-      expect(f.mass).toBeCloseTo(f.size * f.size * 0.02, 12);
+      expect(f.mass).toBeCloseTo(f.size * f.size * 0.01, 12);
     }
   });
 

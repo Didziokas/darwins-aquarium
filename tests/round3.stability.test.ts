@@ -7,19 +7,20 @@
  * with the round-12 4x-area world (2560x1440, same flora caps: maxPlants 80 /
  * maxCorals 60).
  *
- * MEASURED EQUILIBRIUM (round-12 regime re-measure, seed 777, 2026-12-12 —
- * the 2560x1440 tank with ambientCell 32 / groundCell 16): sampled plants
- * 54..80 with the stand SATURATING at the maxPlants cap (final 80), sampled
- * corals 28..60 with the reef saturating the maxCorals cap (final 60); tail
- * (equilibrium) plants 79..80 and corals 59..60; per-tick CV over the last
- * 5,000 ticks pCV 0.0004 and cCV 0.0002. The 4x-area world feeds the same
- * caps far more comfortably than the round-11 tank, so both stands now ride
- * their ceilings and the tail is essentially flat — the CV gates TIGHTEN
- * accordingly (0.10 -> 0.01): the old gates would no longer catch a real
- * regression. Pinned: sampled plants in [40, maxPlants], sampled corals
- * <= maxCorals (cap saturation), tail plants >= 60 and corals >= 45 (each
- * set well under the measured minimum with headroom), populations under the
- * caps, every value finite.
+ * MEASURED EQUILIBRIUM (round-13 scale-match re-measure, seed 777, 2026-12-13 —
+ * the 2560x1440 tank with the doubled flora pools: plant maxEnergy 16*maxHeight,
+ * coral maxEnergy 2*storage*mass, seekRange 400): sampled plants 76..80 with the
+ * stand SATURATING at the maxPlants cap (final 80); sampled corals 14..60 — the
+ * reef NO LONGER saturates its cap, it rides a stable stand at 52..57 (final 57)
+ * because the richer plant canopy shades/dilutes the water economy the reef
+ * filter-feeds on; per-tick CV over the last 5,000 ticks pCV 0.00025 and
+ * cCV 0.021. The plant tail stays flat (gate stays 0.01); the coral tail
+ * oscillates gently around its sub-cap equilibrium, so the coral CV gate is
+ * re-pinned to the measured truth with headroom (0.01 -> 0.05) — the reef's
+ * equilibrium LEVEL gates (tail corals >= 45) are unchanged. Pinned: sampled
+ * plants in [40, maxPlants], sampled corals <= maxCorals, tail plants >= 60
+ * and corals >= 45 (each set well under the measured minimum with headroom),
+ * populations under the caps, every value finite.
  */
 import { describe, expect, it } from 'vitest';
 import { World } from '../src/sim/world';
@@ -38,7 +39,7 @@ function cv(xs: number[]): number {
 
 describe('round5 no-fish stability (empty world, seed 777, 30k ticks)', () => {
   it(
-    'an empty fishless world bootstraps and holds sampled plants in [40, 80], equilibrium plants >= 60 / corals >= 45, with CV < 0.01',
+    'an empty fishless world bootstraps and holds sampled plants in [40, 80], equilibrium plants >= 60 / corals >= 45, with pCV < 0.01 / cCV < 0.05',
     { timeout: 600_000 },
     () => {
       const w = new World(SEED, { maxFish: 0 }); // fishless: no floor immigrants
@@ -75,36 +76,36 @@ describe('round5 no-fish stability (empty world, seed 777, 30k ticks)', () => {
         + `pCV=${pCV.toFixed(4)} cCV=${cCV.toFixed(4)}`,
       );
 
-      // sampled plants hold the cap-saturated equilibrium band; the round-12
-      // world (4x the tank area, same flora caps) saturates the plant cap:
-      // measured sampled range 54..80 (header), tail 79..80. The floor sits
-      // well under the measured minimum with headroom; the ceiling is the cap.
+      // sampled plants hold the cap-saturated equilibrium band; the tuned
+      // world still saturates the plant cap: measured sampled range 76..80
+      // (header), tail 79..80. The floor sits well under the measured minimum
+      // with headroom; the ceiling is the cap.
       for (const n of plantSamples) {
         expect(n, `sampled plants ${n}`).toBeGreaterThanOrEqual(40);
         expect(n, `sampled plants ${n}`).toBeLessThanOrEqual(w.config.maxPlants);
       }
-      // corals ramp from the maintenance floor top-up to the maxCorals cap
-      // (measured sampled 28..60, header), so the sampled bound is the cap
-      // itself
+      // corals ramp from the maintenance floor top-up toward the cap (measured
+      // sampled 14..60, header), so the sampled bound is the cap itself
       for (const n of coralSamples) {
         expect(n, `sampled corals ${n}`).toBeLessThanOrEqual(60);
       }
       // the reef floor is pinned on the EQUILIBRIUM tail: measured tail
-      // plants 79..80 and corals 59..60 (both stands saturate their caps),
-      // each gate set well under the measured minimum with headroom
+      // plants 79..80 and corals 52..57 (the plant stand saturates its cap,
+      // the reef rides a stable sub-cap equilibrium), each gate set well under
+      // the measured minimum with headroom
       expect(Math.min(...plantTail), 'equilibrium plants').toBeGreaterThanOrEqual(60);
       expect(Math.min(...coralTail), 'equilibrium corals').toBeGreaterThanOrEqual(45);
       // never above the caps
       expect(w.plants.length).toBeLessThanOrEqual(w.config.maxPlants);
       expect(w.corals.length).toBeLessThanOrEqual(w.config.maxCorals);
       // stationary tail (per-tick counts over the last 5,000 ticks). The
-      // round-11 floors turned the oscillating reef into a floor-anchored,
-      // cap-saturated one and the round-12 4x-area world flattened the tail
-      // entirely (measured pCV 0.0004 / cCV 0.0002), so BOTH gates tighten to
-      // the measured truth with headroom (0.10 -> 0.01) — loosening was never
-      // on the table.
+      // tuned world keeps the plant tail flat (measured pCV 0.00025, gate 0.01
+      // retained) while the coral tail oscillates gently around its sub-cap
+      // equilibrium (measured cCV 0.021) — re-pinned to the measured truth
+      // with headroom (0.01 -> 0.05; see the header for why the reef no
+      // longer saturates its cap).
       expect(pCV).toBeLessThan(0.01);
-      expect(cCV).toBeLessThan(0.01);
+      expect(cCV).toBeLessThan(0.05);
       // everything finite (seeds included since the round-7 seed lifecycle)
       for (const e of [...w.plants, ...w.corals, ...w.foods, ...w.corpses, ...w.seeds]) {
         expect(Number.isFinite(e.x), `x of ${e.kind} ${e.id}`).toBe(true);

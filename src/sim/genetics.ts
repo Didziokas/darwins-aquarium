@@ -187,3 +187,24 @@ export function bootstrapGenome(
   }
   return g;
 }
+
+/**
+ * Kin test over the fish lineage lists (own id at index 0, then parent,
+ * grandparent, ... capped at 10 ancestors): two fish are related when any
+ * shared ancestor sits within `maxGen` generations of both — i.e. depth
+ * i in a's lineage + depth j in b's lineage <= maxGen (direct parent/child = 1,
+ * siblings = 2, first cousins = 4). Allocation-free; lineage length <= 11.
+ */
+export function relatedWithin(
+  a: { lineage: number[] },
+  b: { lineage: number[] },
+  maxGen = 10,
+): boolean {
+  for (let i = 0; i < a.lineage.length; i++) {
+    const id = a.lineage[i];
+    for (let j = 0; j < b.lineage.length; j++) {
+      if (b.lineage[j] === id && i + j <= maxGen) return true;
+    }
+  }
+  return false;
+}

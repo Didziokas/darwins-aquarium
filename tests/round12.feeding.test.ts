@@ -9,7 +9,9 @@
  *   covered: plant, coral, worm, dragonfly (bite path) and seed (passive
  *   overlap path, half of each half).
  * - The bite attempt costs the FULL cBite * mass * (1 + 2 * biteForce) for
- *   every diet, edible target or not.
+ *   every diet WHEN a target is bitten. Round-13 scale-match tuning: a
+ *   targetless attempt (no edible target in range) pays NOTHING and sets NO
+ *   cooldown — there is no whiff cost anymore.
  * - seekPrey AUTO-BITES inside the normal bite range with no bite output:
  *   full bite cost, BITE_COOLDOWN 20, contract damage, hidden prey included.
  * - Prey standing in a plant's foliage takes plant collateral energy:
@@ -28,7 +30,7 @@ import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -66,13 +68,13 @@ function plantGenome(appearance: Partial<AppearanceGenes> = {}): Genome {
   };
 }
 
-function coralGenome(): Genome {
+function coralGenome(traits: Partial<TraitGenes> = {}): Genome {
   const nodes = [];
   for (let i = 1; i <= 5; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
   for (let i = 6; i <= 8; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return {
     type: 'coral', nodes, connections: [],
-    traits: { ...ZERO_TRAITS }, appearance: { ...ZERO_APPEARANCE }, speciesId: 0,
+    traits: { ...ZERO_TRAITS, ...traits }, appearance: { ...ZERO_APPEARANCE }, speciesId: 0,
   };
 }
 
@@ -244,20 +246,22 @@ describe('round12: omnivores gain exactly half of every transfer, target loses e
   });
 });
 
-describe('round12: the bite attempt costs the full formula for every diet', () => {
+describe('round12: the bite attempt costs the full formula only when a target is bitten', () => {
   // each case: one bite-pinned biter, one step, no seek outputs -> stationary,
-  // so the ledger is exactly basal plus the attempt cost (edible target or not)
+  // so the ledger is exactly basal (refused target) or basal + attempt cost
+  // (connected bite). Round-13 tuning: an inedible target is NEVER found by
+  // findEdible, so the whiff regime is gone — refusal costs nothing.
   function costCase(seed: number, diet: number, source: Source): ReturnType<World['spawnFish']> {
     return biteProbe(seed, diet, source).biter;
   }
 
-  it('a herbivore biting an inedible worm pays the full attempt cost', () => {
+  it('a herbivore next to an inedible worm pays NOTHING: no cost, no cooldown', () => {
     const biter = costCase(3020, 0.1, 'worm');
     const expected = 0.5 * biter.maxEnergy
-      - basalCost(biter.mass, DT, DEFAULT_CONFIG)
-      - attemptCost(biter);
-    expect(biter.energy).toBeCloseTo(expected, 9);
-    expect(biter.cooldown, 'the attempt engaged the bite cooldown').toBe(20);
+      - basalCost(biter.mass, DT, DEFAULT_CONFIG);
+    expect(biter.energy, 'basal only — the refused bite is free').toBeCloseTo(expected, 9);
+    expect(biter.cooldown, 'the refused bite never engaged the cooldown').toBe(0);
+    expect(biter.foodEnergy).toBe(0);
   });
 
   it('an omnivore biting fish prey (damage only) pays the full attempt cost', () => {
@@ -269,13 +273,13 @@ describe('round12: the bite attempt costs the full formula for every diet', () =
     expect(biter.cooldown).toBe(20);
   });
 
-  it('a carnivore biting an inedible plant pays the full attempt cost', () => {
+  it('a carnivore next to an inedible plant pays NOTHING: no cost, no cooldown', () => {
     const biter = costCase(3020, 0.9, 'plant');
     const expected = 0.5 * biter.maxEnergy
-      - basalCost(biter.mass, DT, DEFAULT_CONFIG)
-      - attemptCost(biter);
-    expect(biter.energy).toBeCloseTo(expected, 9);
-    expect(biter.cooldown).toBe(20);
+      - basalCost(biter.mass, DT, DEFAULT_CONFIG);
+    expect(biter.energy, 'basal only — the refused bite is free').toBeCloseTo(expected, 9);
+    expect(biter.cooldown, 'the refused bite never engaged the cooldown').toBe(0);
+    expect(biter.foodEnergy).toBe(0);
   });
 });
 
@@ -325,14 +329,16 @@ describe('round12: hidden prey — the bite path refuses it, seekPrey auto-bite 
     return { predator, prey };
   }
 
-  it('the manual bite path refuses a hidden prey: cost paid, no wound', () => {
+  it('the manual bite path refuses a hidden prey: no wound, no cost, no cooldown', () => {
     const { predator, prey } = hiddenWorld(BITE_BIAS, 2);
     expect(prey.hiding, 'the prey really is hidden').toBe(true);
     expect(prey.wounds, 'the hidden prey is NOT bitten on the manual path').toBe(0);
+    // round-13 tuning: findEdible never returns the hidden prey, so no bite
+    // happens — and a bite that never happens pays nothing (no whiff cost)
     const expected = 0.5 * predator.maxEnergy
-      - basalCost(predator.mass, DT, DEFAULT_CONFIG)
-      - attemptCost(predator);
-    expect(predator.energy, 'the attempt still costs the full formula').toBeCloseTo(expected, 9);
+      - basalCost(predator.mass, DT, DEFAULT_CONFIG);
+    expect(predator.energy, 'the refused attempt costs nothing').toBeCloseTo(expected, 9);
+    expect(predator.cooldown, 'no cooldown without a bite').toBe(0);
   });
 
   it('seekPrey auto-bites the same hidden prey in range: wounded, cooldown engaged', () => {
@@ -371,7 +377,9 @@ describe('round12: plant collateral from the seekPrey auto-bite (0% / 25% / 50%,
 
   it('carnivore 0%, omnivore 25%, herbivore 50% of the plant-bite transfer — the omnivore share is NOT halved again', () => {
     const bare = plantOnly();
-    const base = DEFAULT_CONFIG.cBite * (40 * 40 * 0.02) * (1 + 2 * 0) * 2; // 25.6
+    // seeker size gene 1 (biteForce 0) -> adult size 40, mass = 40^2 * 0.01
+    // (scale-match tuning: the fish mass scale halved) -> base 12.8
+    const base = DEFAULT_CONFIG.cBite * (40 * 40 * 0.01) * (1 + 2 * 0) * 2; // 12.8
     for (const [diet, factor] of [[0.9, 0], [0.5, 0.25], [0.2, 0.5]] as const) {
       const { plant, seeker, prey } = setup(diet);
       expect(prey.hiding, `diet ${diet}: the prey stands hidden in the foliage`).toBe(true);
@@ -391,20 +399,38 @@ describe('round12: kill rewards — carnivore full, omnivore half, herbivore not
    * killer, the prey's maxEnergy, the reconstructed carcass energy at death
    * and the corpse count. The prey's last-tick metabolism (basal + its own
    * move cost) is reconstructed from its live state the tick before the fatal
-   * step, mirroring step 5 before the step-14 death resolution.
+   * step, mirroring step 5 before the step-14 death resolution. Round 13: the
+   * prey also AUTOMATICALLY COUNTER-BITES every auto-bite, including the fatal
+   * one — the two bite cooldowns engage on the same tick and drain one
+   * per tick each, so the prey is always off cooldown when a bite lands, and
+   * its last-tick ledger includes exactly one defensive cost (it is a diet-0
+   * herbivore: half the regular attempt cost, no defensive gain).
+   * Round-13 auto-bite gating: a herbivore only auto-bites HIDDEN prey, so the
+   * herbivore run stands its prey inside a large coral's cover (corals are not
+   * plants — no plant collateral can pay the killer either).
    */
-  function killRun(seed: number, diet: number): {
+  function killRun(seed: number, diet: number, hidden = false): {
     killer: ReturnType<World['spawnFish']>;
     preyMaxEnergy: number;
     carcassEnergy: number;
     corpsesAfter: number;
   } {
-    const w = new World(seed, { ...QUIET, maxFish: 2 });
+    const w = new World(seed, { ...QUIET, maxFish: 2, maxCorals: hidden ? 2 : 0 });
     const killer = w.spawnFish(300, 100, fishGenome(
       { diet, size: 1 }, [], SEEK_PREY_BIAS,
     ));
     killer.out[SEEK_PREY_OUT] = 1;
     const prey = w.spawnFish(330, 100, fishGenome({ size: 0 }, [], INERT_OUTPUTS));
+    if (hidden) {
+      // a size-gene-1 coral (size 30) covers the prey: cover 25 px above the
+      // coral center is 2.5 * (1 - 25/60) ≈ 1.46 >= 0.6 + 12/20 — the prey is
+      // hidden mid-water (no floor-clamp geometry to fight, and the killer
+      // starts a fixed 30 px away, inside its 36 px bite range)
+      w.spawnCoral(330, WORLD_H, coralGenome({ size: 1 }));
+      prey.y = w.groundY(330) - 25;
+      killer.x = 300;
+      killer.y = prey.y;
+    }
     let recorded = prey.energy;
     for (let t = 0; t < 900; t++) {
       if (!w.fish.includes(prey)) break;
@@ -412,10 +438,15 @@ describe('round12: kill rewards — carnivore full, omnivore half, herbivore not
       w.step();
     }
     expect(w.fish.includes(prey), 'the prey died inside the window').toBe(false);
-    // the prey is stationary (zero outputs), but reconstruct exactly anyway
+    // the prey is stationary (zero outputs), but reconstruct exactly anyway;
+    // the fatal tick also carries the prey's own defensive counter cost
+    // (round 13: it counter-bites every auto-bite, fatal one included)
+    const defenseCost = 0.5 * DEFAULT_CONFIG.cBite * prey.mass
+      * (1 + 2 * prey.genome.traits.biteForce);
     const finalEnergy = recorded
       - basalCost(prey.mass, DT, DEFAULT_CONFIG)
-      - moveCost(prey, DT, DEFAULT_CONFIG);
+      - moveCost(prey, DT, DEFAULT_CONFIG)
+      - defenseCost;
     return {
       killer,
       preyMaxEnergy: prey.maxEnergy,
@@ -424,8 +455,10 @@ describe('round12: kill rewards — carnivore full, omnivore half, herbivore not
     };
   }
 
-  it('a herbivore kills via auto-bite and gains NOTHING — the carcass takes the normal corpse path', () => {
-    const { killer, carcassEnergy, corpsesAfter } = killRun(3060, 0.2);
+  it('a herbivore kills a HIDDEN prey via auto-bite and gains NOTHING — the carcass takes the normal corpse path', () => {
+    // round-13 gating: herbivores auto-bite only hidden prey, so the prey
+    // stands in a coral's cover (no plant collateral can pay the killer)
+    const { killer, carcassEnergy, corpsesAfter } = killRun(3060, 0.2, true);
     expect(killer.foodEnergy, 'no fish energy for a herbivore kill, ever').toBe(0);
     expect(corpsesAfter, 'the carcass becomes a normal corpse').toBeGreaterThanOrEqual(1);
     expect(carcassEnergy, 'the carcass still carries energy (sanity)').toBeGreaterThan(0);

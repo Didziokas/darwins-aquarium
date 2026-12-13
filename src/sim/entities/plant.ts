@@ -7,7 +7,8 @@ export function makePlant(id: number, x: number, y: number, genome: Genome, rng:
   // tall plants: 40..180 px (doubled from 20..90) so crowns reach brighter water
   const maxHeight = 40 + genome.appearance.bushiness * 140;
   const height = maxHeight * 0.4;
-  const maxEnergy = 8 * maxHeight;
+  // 2x the old 8*maxHeight: flora pools scale-match the 2x tank
+  const maxEnergy = 16 * maxHeight;
   return {
     id,
     kind: 'plant',

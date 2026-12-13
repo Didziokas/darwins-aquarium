@@ -6,15 +6,19 @@
  * of every transfer, and the target loses exactly that scaled amount (energy
  * is conserved). Fish bites on FISH deal damage only for every diet (no
  * energy transfer until a full kill; the kill reward is pinned in
- * round12.feeding). Plants and corals have no diet semantics at all: a diet 0
- * plant behaves exactly like a diet 1 plant.
+ * round12.feeding). Round 13: a bitten herbivore/omnivore AUTOMATICALLY
+ * counter-bites (its discounted cost is part of the victim ledger below);
+ * see round13.defense for the full contract. Plants and corals have no diet
+ * semantics at all: a diet 0 plant behaves exactly like a diet 1 plant.
  *
  * Each case puts a bite-ready fish (output bias pins the bite output high)
  * next to exactly one candidate target and measures the biter's energy delta
- * against a target-free control run of the same seed. A bite attempt costs
- * cBite * mass * (1 + 2 * biteForce) whether or not it connects, so the
- * CONTROL also pays the bite cost; an inedible target shows the same delta as
- * the control, an edible one adds the (diet-scaled) transfer. Transfer cases
+ * against a target-free control run of the same seed. Scale-match tuning
+ * (round 13): a manual bite pays cBite * mass * (1 + 2 * biteForce) ONLY when
+ * a real target is bitten — an inedible or absent target costs nothing and
+ * sets no cooldown — so the target-free CONTROL pays basal only, and a
+ * refused bite shows exactly the control's delta; an edible target adds the
+ * (diet-scaled) transfer net of the attempt cost. Transfer cases
  * additionally run a TARGET-only control (same seed, target alone) and pin
  * the target's exact loss.
  */
@@ -29,7 +33,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -153,8 +157,10 @@ function runCase(spec: CaseSpec): void {
   const biteCost = DEFAULT_CONFIG.cBite * biter.mass * (1 + 2 * biter.genome.traits.biteForce);
   const label = `(${spec.target}, diet ${spec.biter.diet})`;
 
-  // Control: no target -> basal metabolism plus the connect-or-not bite cost.
-  expect(control.biter!.energy, `control burn ${label}`).toBeCloseTo(start - burn - biteCost, 9);
+  // Control: no target -> basal metabolism only. Round 13: a targetless bite
+  // attempt pays NO cost and sets NO cooldown (the whiff regime is gone).
+  expect(control.biter!.energy, `control burn ${label}`).toBeCloseTo(start - burn, 9);
+  expect(control.biter!.cooldown, `no whiff cooldown ${label}`).toBe(0);
 
   const scale = spec.gainScale ?? 1;
   // target energies all exceed the transfer here, so the bite is exactly
@@ -174,10 +180,22 @@ function runCase(spec: CaseSpec): void {
     // the victim took exactly the contract damage and lost no energy to the bite
     const damage = (2 + 8 * biter.genome.traits.biteForce) * (1 + biter.size / 32);
     expect(fed.victim!.wounds, `victim wounds ${label}`).toBeCloseTo(damage, 9);
-    expect(fed.victim!.energy, `victim energy untouched ${label}`)
-      .toBeCloseTo(0.5 * fed.victim!.maxEnergy - basalCost(fed.victim!.mass, DT, DEFAULT_CONFIG), 9);
+    // round 13: the victim AUTOMATICALLY counter-bites (every victim here is a
+    // diet-0 herbivore, off cooldown with energy left): it pays exactly HALF
+    // the regular bite attempt cost on top of its own basal burn
+    const defenseCost = 0.5 * DEFAULT_CONFIG.cBite * fed.victim!.mass
+      * (1 + 2 * fed.victim!.genome.traits.biteForce);
+    expect(fed.victim!.energy, `victim energy less the defensive cost ${label}`)
+      .toBeCloseTo(
+        0.5 * fed.victim!.maxEnergy
+        - basalCost(fed.victim!.mass, DT, DEFAULT_CONFIG)
+        - defenseCost,
+        9,
+      );
   } else {
-    expect(biter.energy, `no bite ${label}`).toBeCloseTo(start - burn - biteCost, 9);
+    // a refused bite finds no target: no cost, no cooldown — exactly the control
+    expect(biter.energy, `no bite ${label}`).toBeCloseTo(start - burn, 9);
+    expect(biter.cooldown, `no cooldown on a refused bite ${label}`).toBe(0);
     if (fed.victim) expect(fed.victim.wounds, `no damage ${label}`).toBe(0);
   }
 

@@ -10,7 +10,7 @@ import {
 } from './genome';
 import type { AppearanceGenes, Genome, InnovationTracker } from './genome';
 import {
-  bootstrapGenome, cloneGenome, crossoverGenomes, mutateGenome, offspringGenome,
+  bootstrapGenome, cloneGenome, crossoverGenomes, mutateGenome, offspringGenome, relatedWithin,
 } from './genetics';
 import {
   DIET_BIN_CENTERS, ELITE_BINS, ELITE_PREPOPULATE,
@@ -656,6 +656,12 @@ export class World {
   spawnFish(x: number, y: number, genome?: Genome, parentId = -1, birthSize?: number): Fish {
     const g = genome ?? this.eliteSpawnGenome();
     const f = makeFish(this.nextId++, x, y, g, this.rng, parentId, birthSize);
+    // lineage for the kin rule: reproductive children prepend their own id to
+    // the parent's lineage (capped at 10 ancestors); founders keep [id]
+    if (parentId >= 0) {
+      const parent = this.fish.find((p) => p.id === parentId);
+      if (parent) f.lineage = [f.id, ...parent.lineage].slice(0, 11);
+    }
     this.species.assign(g);
     this.fish.push(f);
     const idx = this.fish.length - 1;
@@ -885,7 +891,8 @@ export class World {
    * positions; newborns are in the index but always fail the energy gate).
    */
   private findMate(f: Fish): Fish | undefined {
-    const range = 24 + f.genome.traits.vision * 116;
+    // doubled with the 2x tank (was 24 + vision*116) so relative mate range is preserved
+    const range = 48 + f.genome.traits.vision * 232;
     const range2 = range * range;
     let best: Fish | undefined;
     let bestD2 = Infinity;
@@ -1070,7 +1077,7 @@ export class World {
         const s = f.birthSize + (f.adultSize - f.birthSize) * t;
         if (s !== f.size) {
           f.size = s;
-          f.mass = s * s * 0.02;
+          f.mass = s * s * 0.01;
         }
       }
       const cost = basalCost(f.mass, dt, this.config)
@@ -1157,21 +1164,16 @@ export class World {
     for (let i = 0, n = this.fish.length; i < n; i++) {
       const f = this.fish[i];
       if (this.lastOut(f, OUT_FISH_BITE) <= 0.5 || f.cooldown > 0) continue;
-      // biting costs energy whether or not it connects (strong bites cost more)
+      // target first: no target (or a target with no energy left) means no bite
+      // happens and nothing is paid — only a real bite attempt pays the full
+      // attempt cost and sets the cooldown (strong bites cost more)
+      const target = this.findEdible(f);
+      if (!target || target.energy <= 0) continue;
       f.energy -= this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce);
       f.cooldown = BITE_COOLDOWN;
-      const target = this.findEdible(f);
-      if (!target) continue;
       if (target.kind === 'fish') {
-        if (target.energy <= 0) continue;
-        // fish bites wound: no energy transfer; bigger/bite-forced attackers hit harder
-        const damage = (2 + 8 * f.genome.traits.biteForce) * (1 + f.size / 32);
-        target.wounds += damage;
-        target.lastBiterId = f.id;
-        target.lastBiteTick = this.tick;
-        // fish carry no toxin, so biting a fish never poisons the attacker
+        this.applyFishBite(f, target);
       } else {
-        if (target.energy <= 0) continue;
         // successful bite: transfer 2x the attempt cost (scaled by bite force),
         // so herbivory and food-feeding are stable energy strategies; the
         // attempt cost itself is still paid above. Omnivores gain only half
@@ -1254,7 +1256,8 @@ export class World {
       // spore provision = plantSporeFraction * child.maxEnergy: spores born at
       // the old cRepro*mass (~0.6% of maxEnergy) starved under the canopy
       // before they could ever reproduce — stands then could only decline
-      const childMaxEnergy = 8 * (40 + g.appearance.bushiness * 140);
+      // mirrors makePlant's maxEnergy (2x flora scale-match)
+      const childMaxEnergy = 16 * (40 + g.appearance.bushiness * 140);
       const provision = this.config.plantSporeFraction * childMaxEnergy;
       const cost = provision + this.config.cRepro * plantMass(p);
       if (p.energy <= cost) continue;
@@ -1763,10 +1766,24 @@ export class World {
       // a kill rewards only fish-eaters (a herbivore can kill via the seekPrey
       // auto-bite but gains nothing — the carcass takes the normal corpse
       // path); omnivore killers gain half
-      if (killer !== undefined && canEatFish(killer.genome.traits.diet)) {
-        // killer takes half the carcass value; the rest dissolves into the water
-        const gain = (0.5 * f.maxEnergy + 0.5 * Math.max(0, f.energy))
+      // kin exception: a fish-eater (carnivore OR omnivore) that kills a
+      // RELATED fish — shared ancestry within 10 generations (lineage lists) —
+      // gets no reward/foodEnergy and the carcass takes the normal corpse
+      // path: cannibalizing kin must stay energetically negative (the killer
+      // already paid its full bite cost and took any counter-wounds).
+      // Unrelated fish-eater kills keep the normal reward, except that an
+      // unrelated CARNIVORE victim is half-value flesh: the reward is
+      // multiplied by 0.5 — this is what removed the 5k->cap carnivore
+      // blow-up in the multi-seed soaks while leaving unrelated cannibals
+      // able to eat.
+      const kinKill = killer !== undefined
+        && canEatFish(killer.genome.traits.diet)
+        && relatedWithin(killer, f);
+      if (killer !== undefined && canEatFish(killer.genome.traits.diet) && !kinKill) {
+        // killer takes half the carcass value; the rest dissolves into the bottom
+        let gain = (0.5 * f.maxEnergy + 0.5 * Math.max(0, f.energy))
           * dietGainScale(killer.genome.traits.diet);
+        if (f.genome.traits.diet > DIET_PLANT_MAX) gain *= 0.5;
         killer.energy = Math.min(killer.maxEnergy, killer.energy + gain);
         killer.foodEnergy += gain;
         // the remainder dissolves into the bottom water cell under the death
@@ -1887,7 +1904,7 @@ export class World {
 
   /**
    * Aggregate coverage hiding: a fish is hidden when the summed cover of all
-   * nearby plants and corals reaches 0.6 + size/10. One dense plant can hide a
+   * nearby plants and corals reaches 0.6 + size/20 (size-compensated). One dense plant can hide a
    * small fish; several sources together can hide a larger one. Candidates are
    * summed in ascending array index (plants then corals) so the floating sum
    * matches the old full scans exactly.
@@ -1914,7 +1931,7 @@ export class World {
       const contrib = (c.size / 12) * Math.max(0, 1 - d / (c.size * 2));
       if (contrib > 0) cover += contrib;
     }
-    return cover >= 0.6 + f.size / 10;
+    return cover >= 0.6 + f.size / 20;
   }
 
   private findEdible(f: Fish): Fish | Plant | Coral | Food | undefined {
@@ -2021,8 +2038,65 @@ export class World {
     return best;
   }
 
+  /**
+   * The shared fish-on-fish bite: the wound plus lastBiter bookkeeping (death
+   * resolves in step 14), then the victim's AUTOMATIC bite defense. Called
+   * from both offensive sites (the manual findEdible bite and the seekPrey
+   * auto-bite) so they stay behaviorally identical. The defense never
+   * re-enters this helper: a counter-bite is terminal, so defenses cannot
+   * chain. Allocation-free.
+   */
+  private applyFishBite(attacker: Fish, prey: Fish): void {
+    // fish bites wound: no energy transfer; bigger/bite-forced attackers hit harder
+    prey.wounds += (2 + 8 * attacker.genome.traits.biteForce) * (1 + attacker.size / 32);
+    prey.lastBiterId = attacker.id;
+    prey.lastBiteTick = this.tick;
+    // fish carry no toxin, so biting a fish never poisons the attacker
+    // automatic defense: herbivores and omnivores counter-bite on the spot
+    // (no bite output needed, hidden victims defend too); carnivores never do
+    const diet = prey.genome.traits.diet;
+    if (diet > DIET_PLANT_MAX || prey.cooldown !== 0 || prey.energy <= 0) return;
+    // evolvable trigger probability: the defense gene (0 never defends, 1
+    // always does); the rng draw is skipped entirely for defense 0 so
+    // defenseless fish never perturb the world's random stream. A failed roll
+    // pays no cost, sets no cooldown and deals no counter-wound.
+    const chance = prey.genome.traits.defense;
+    if (chance <= 0) return;
+    if (this.rng.next() >= chance) return;
+    const biteForce = prey.genome.traits.biteForce;
+    const cost = this.config.cBite * prey.mass * (1 + 2 * biteForce);
+    prey.cooldown = BITE_COOLDOWN;
+    // a defensive bite is cheaper than an offensive one: herbivores pay half,
+    // omnivores three quarters of the regular attempt cost (diet exactly at
+    // the 0.33 prey boundary defends on the herbivore tier, matching the
+    // strict canEatFish/canEatFood gates)
+    const omnivore = diet > DIET_PREY_MIN && diet <= DIET_PLANT_MAX;
+    prey.energy -= cost * (omnivore ? 0.75 : 0.5);
+    // like a normal bite, a fish already at <=0 energy takes no fresh wounds
+    // (it is dying this tick and must not be credited as a fresh kill target)
+    if (attacker.energy <= 0) return;
+    attacker.wounds += (2 + 8 * biteForce) * (1 + prey.size / 32);
+    attacker.lastBiterId = prey.id;
+    attacker.lastBiteTick = this.tick;
+    if (omnivore) {
+      // omnivore defense feeds: 10% of the regular bite transfer base, taken
+      // from the attacker and capped by its remaining energy and the
+      // defender's stomach room; no other diet-source gain rides on the counter
+      const base = this.config.cBite * prey.mass * (1 + 2 * biteForce) * 2;
+      const transfer = Math.min(
+        base * 0.1,
+        Math.max(0, attacker.energy),
+        Math.max(0, prey.maxEnergy - prey.energy),
+      );
+      attacker.energy -= transfer;
+      prey.energy += transfer;
+      prey.foodEnergy += transfer;
+    }
+  }
+
   private thinkFish(f: Fish): void {
-    const range = 24 + f.genome.traits.vision * 116;
+    // doubled with the 2x tank (was 24 + vision*116) so relative vision is preserved
+    const range = 48 + f.genome.traits.vision * 232;
     const range2 = range * range;
     const minCos2 = Math.cos(this.config.theta) ** 2;
     const cosH = Math.cos(f.heading);
@@ -2436,10 +2510,12 @@ export class World {
   /**
    * seekPrey: when the output fires (any diet), the fish locks onto the
    * nearest valid fish prey (small enough, not its own child; hiding prey is
-   * still attacked) with the same strong steering as seekDragonfly. Inside the
-   * normal bite range with an off-cooldown bite it AUTO-BITES: full bite cost,
-   * normal fish-bite wounds and lastBiter bookkeeping (death resolves in step
-   * 14). Prey standing in a plant's foliage takes plant collateral damage
+   * still attacked) with the same strong steering as seekDragonfly. Fish-eaters
+   * AUTO-BITE any valid target inside the normal bite range with an
+   * off-cooldown bite; herbivores auto-bite only HIDDEN prey (open-water prey
+   * stays a chase): full bite cost, normal fish-bite wounds and lastBiter
+   * bookkeeping (death resolves in step 14). Prey standing in a plant's
+   * foliage takes plant collateral damage
    * energy: carnivore 0%, omnivore 25%, herbivore 50% of the regular
    * plant-bite transfer (herbivores gain no fish energy otherwise — they
    * wound but never eat fish). Allocation-free; the collateral scan is a
@@ -2448,6 +2524,7 @@ export class World {
   private applySeekPrey(f: Fish, dt: number, preyCn: number): boolean {
     if (this.lastOut(f, OUT_FISH_PREY) <= 0.5) return false;
     const seekR2 = this.config.seekRange * this.config.seekRange;
+    const diet = f.genome.traits.diet;
     let best: Fish | undefined;
     let bestD2 = Infinity;
     let bestIdx = -1;
@@ -2482,20 +2559,21 @@ export class World {
     f.out[0] = 1; // full thrust while chasing
     f.out[1] = 0;
     // auto-bite: the normal bite path (cost, wounds, bookkeeping) without the
-    // bite output; hidden prey included, every diet bites. Like the manual
-    // bite path, only a target with energy left takes wounds (a <=0-energy
-    // fish is already dying and must not be credited as a fresh kill).
-    const diet = f.genome.traits.diet;
+    // bite output. Fish-eaters (diet > 0.33, omnivores included) auto-bite any
+    // valid target; herbivores only auto-bite a HIDDEN target (open-water prey
+    // stays a lock/steer chase with no bite — the hidden case keeps the 50%
+    // plant-collateral retaliation possible). Like the manual bite path, a
+    // <=0-energy target is refused BEFORE cost/cooldown: such a fish is already
+    // dying this tick and must not be credited as a fresh kill.
     const biteForce = f.genome.traits.biteForce;
     const biteRange = f.size * 0.8 + 4;
-    if (bestD2 <= biteRange * biteRange && f.cooldown === 0) {
+    if ((canEatFish(diet) || best.hiding) && best.energy > 0
+      && bestD2 <= biteRange * biteRange && f.cooldown === 0) {
       f.cooldown = BITE_COOLDOWN;
       f.energy -= this.config.cBite * f.mass * (1 + 2 * biteForce);
-      if (best.energy > 0) {
-        const damage = (2 + 8 * biteForce) * (1 + f.size / 32);
-        best.wounds += damage;
-        best.lastBiterId = f.id;
-        best.lastBiteTick = this.tick;
+      // the target is alive (energy > 0): damage and collateral resolve normally
+      {
+        this.applyFishBite(f, best);
         // plant collateral: the nearest plant whose foliage contains the prey's
         // position pays a diet-scaled share of the regular plant-bite transfer
         const factor = plantCollateralFactor(diet);

@@ -16,8 +16,9 @@
  *   groundY - 2, then crawls; a manual dragonfly dropped low climbs at
  *   DRAGONFLY_CLIMB_SPEED into the [6, WORLD_H/4] band and hovers there; the
  *   no-argument (auto/maintenance) spawns keep their native placement.
- * - Food/repro: worm energy 8, dragonfly energy 200, a successful bite
- *   transfers exactly 2x the attempt cost, and the fish repro threshold maps
+ * - Food/repro: worm energy 16, dragonfly energy 400 (scale-match tuning),
+ *   a successful bite transfers exactly 2x the attempt cost, and the fish
+ *   repro threshold maps
  *   to (0.25 + 0.35*repro) * maxEnergy — repro 0 reproduces at 0.5*maxEnergy
  *   while repro 1 does not (threshold 0.6), repro 1 does at 0.7*maxEnergy.
  * - Lifespans: fish 600 + gene*1800 (600..2400), plants 3600 + gene*5400
@@ -45,7 +46,7 @@ import type { Fish } from '../src/core/types';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -269,14 +270,14 @@ describe('bigworld: cursor entry', () => {
 });
 
 describe('bigworld: food energies and the doubled bite transfer', () => {
-  it('worms carry 8 energy and dragonflies 200', () => {
+  it('worms carry 16 energy and dragonflies 400', () => {
     const w = new World(207, { ...QUIET, maxFish: 0 });
-    expect(w.spawnWorm(200).energy).toBe(8);
-    expect(w.spawnDragonfly(200).energy).toBe(200);
+    expect(w.spawnWorm(200).energy).toBe(16);
+    expect(w.spawnDragonfly(200).energy).toBe(400);
   });
 
   it('a successful plant bite transfers exactly 2x the attempt cost (net-positive)', () => {
-    const run = (withPlant: boolean): { energy: number; mass: number; maxEnergy: number } => {
+    const run = (withPlant: boolean): { energy: number; mass: number; maxEnergy: number; cooldown: number } => {
       const w = new World(208, { ...QUIET, maxFish: 2 }); // dummy + biter [+ plant]
       w.spawnFish(20, 20, fishGenome({})); // parity dummy: the biter (id 4) thinks on step 1
       const biter = w.spawnFish(320, w.groundY(320) - 12, fishGenome(
@@ -289,16 +290,20 @@ describe('bigworld: food energies and the doubled bite transfer', () => {
       biter.energy = 0.5 * biter.maxEnergy;
       if (withPlant) w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0 }));
       w.step();
-      return { energy: biter.energy, mass: biter.mass, maxEnergy: biter.maxEnergy };
+      return { energy: biter.energy, mass: biter.mass, maxEnergy: biter.maxEnergy, cooldown: biter.cooldown };
     };
     const fed = run(true);
     const control = run(false);
     const biteCost = DEFAULT_CONFIG.cBite * control.mass * (1 + 2 * 0); // biteForce 0
     const start = 0.5 * control.maxEnergy;
-    expect(control.energy, 'control pays basal + one bite attempt')
-      .toBeCloseTo(start - basalCost(control.mass, 1 / 60, DEFAULT_CONFIG) - biteCost, 9);
+    // round-13 tuning: a targetless bite attempt pays NOTHING (no whiff cost,
+    // no whiff cooldown) — the control burns basal only
+    expect(control.energy, 'control pays basal only (no whiff cost)')
+      .toBeCloseTo(start - basalCost(control.mass, 1 / 60, DEFAULT_CONFIG), 9);
+    expect(control.cooldown, 'no whiff cooldown').toBe(0);
+    // the connected bite pays the attempt cost and adds exactly 2x it back
     expect(fed.energy, 'the connected bite adds exactly 2x the attempt cost')
-      .toBeCloseTo(control.energy + 2 * biteCost, 9);
+      .toBeCloseTo(control.energy - biteCost + 2 * biteCost, 9);
   });
 
   it('the fish repro threshold maps to (0.25 + 0.35*repro) * maxEnergy', { timeout: 60_000 }, () => {

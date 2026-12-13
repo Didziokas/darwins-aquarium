@@ -8,13 +8,18 @@ export interface Fish {
   id: number; kind: 'fish';
   /** Id of the fish this one was spawned from (-1 for immigrants/manual spawns). */
   parentId: number;
+  /**
+   * Ancestor ids for the kin rule: index 0 is this fish's own id, then parent,
+   * grandparent, ... up to 10 ancestors (max length 11). Founders carry [id].
+   */
+  lineage: number[];
   x: number; y: number; vx: number; vy: number; heading: number;
   size: number;            // body length in px (12..48 adult)
   /** Body length at birth (px); grows linearly to adultSize over the first 10 s. */
   birthSize: number;
   /** Adult body length (px) from the genome's size/biteForce traits. */
   adultSize: number;
-  mass: number;            // = size * size * 0.02
+  mass: number;            // = size * size * 0.01 (2x-tank scale; corals keep 0.02)
   energy: number; maxEnergy: number;
   age: number; lifespan: number;
   genome: Genome; brain: Brain;

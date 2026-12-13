@@ -22,7 +22,7 @@ import type { Fish, Plant, Seed } from '../src/core/types';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -96,13 +96,14 @@ describe('round7 seeds: dropSeed lifecycle', () => {
   it('a plant with dropSeed > 0.5 releases a seed at its foliage center for the configured cost', () => {
     const w = new World(91, { ...QUIET, maxFish: 0, maxPlants: 2, maxSeeds: 8 });
     for (const v of [...w.vents]) w.removeVent(v.id);
-    // bushiness 0: maxHeight 40, height 16, maxEnergy 320 -> seedCost 38.4,
-    // affordable from the 50% start (160 >= 3*38.4). grow/repro/toxin pinned
-    // off so height and energy only move via photo/burn and the drop itself;
+    // bushiness 0: maxHeight 40, height 16, maxEnergy 16*40 = 640 -> 0.12*640
+    // = 76.8 clamps to the SEED_COST_MAX 60, affordable from the 50% start
+    // (320 >= 3*60 = 180). grow/repro/toxin pinned off so height and energy
+    // only move via photo/burn and the drop itself;
     // plant id 3 thinks when tick % 20 === 3 (i.e. on steps 3, 23, ...)
     const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, [], { 6: -100, 7: -100, 8: -100, 9: 5 }));
     const cost = seedCostOf(plant);
-    expect(cost).toBeCloseTo(38.4, 9);
+    expect(cost).toBeCloseTo(60, 9);
 
     let dropTick = -1;
     let energyBeforeDrop = 0;
@@ -381,7 +382,7 @@ describe('round12 seeds: diet gating on seed eating', () => {
 });
 
 describe('round7 seeds: seedDx/seedDy sensing (the last two fish inputs)', () => {
-  /** Fish at (640, 360) with vision 0 (range 24), thinking on step 1. */
+  /** Fish at (640, 360) with vision 0 (range 48 = 48 + 0*232), thinking on step 1. */
   function worldWithSeedAt(x: number, y: number): { w: World; f: Fish; seed: Seed | undefined } {
     const w = new World(101, { ...QUIET, maxFish: 1, maxPlants: 1 });
     for (const v of [...w.vents]) w.removeVent(v.id);
@@ -403,12 +404,12 @@ describe('round7 seeds: seedDx/seedDy sensing (the last two fish inputs)', () =>
     const { w, f } = worldWithSeedAt(652, 355); // +12 right, 5 up
     w.step();
     const [dx, dy] = seedSlots(f);
-    expect(dx).toBeCloseTo(12 / 24, 6);
-    expect(dy).toBeCloseTo(-5 / 24, 6);
+    expect(dx).toBeCloseTo(12 / 48, 6);
+    expect(dy).toBeCloseTo(-5 / 48, 6);
   });
 
   it('a seed straight below reads (0, +1) at the range edge', () => {
-    const { w, f } = worldWithSeedAt(640, 384); // 24 px below
+    const { w, f } = worldWithSeedAt(640, 408); // 48 px below = the range edge
     w.step();
     const [dx, dy] = seedSlots(f);
     expect(dx).toBeCloseTo(0, 9);
@@ -439,8 +440,9 @@ describe('round7 seeds: plant brain shape (5 inputs / 4 outputs, dropSeed = node
     expect(w.plants.length, 'a spore child was born without any fish').toBe(before + 1);
     const child = w.plants[w.plants.length - 1];
     expect(child.id).not.toBe(parent.id);
-    // spore provision = plantSporeFraction * child maxEnergy = 0.35 * 8*maxHeight
-    const childMax = 8 * (40 + child.genome.appearance.bushiness * 140);
+    // spore provision = plantSporeFraction * child maxEnergy
+    // (the flora pools scale-match the 2x tank: maxEnergy = 16 * maxHeight)
+    const childMax = 16 * (40 + child.genome.appearance.bushiness * 140);
     expect(child.energy).toBeCloseTo(DEFAULT_CONFIG.plantSporeFraction * childMax, 6);
     expect(parent.offspring).toBe(1);
   });

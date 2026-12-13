@@ -166,6 +166,7 @@ export function serializeWorld(world: World): string {
       age: f.age, lifespan: f.lifespan, cooldown: f.cooldown,
       toxicity: f.toxicity, resistance: f.resistance, hiding: f.hiding,
       parentId: f.parentId,
+      lineage: [...f.lineage],
       distance: f.distance, foodEnergy: f.foodEnergy, offspring: f.offspring,
       carriedSeed: f.carriedSeed === null ? null : {
         genome: serializeGenome(f.carriedSeed.genome),
@@ -404,11 +405,19 @@ function validateFish(raw: unknown, i: number): Fish {
   // Saves predating parent links (and founders) carry -1.
   const parentId = o.parentId === undefined ? -1 : intNum(o.parentId, 'fish[' + i + '].parentId');
   if (parentId < -1) fail('fish[' + i + '].parentId must be >= -1');
+  // Lineage postdates the v10 format: old saves default to a founder lineage.
+  const id = intNum(o.id, 'fish[' + i + '].id');
+  let lineage: number[] | undefined;
+  if (o.lineage !== undefined) {
+    lineage = asArray(o.lineage, 'fish[' + i + '].lineage')
+      .map((v, j) => intNum(v, 'fish[' + i + '].lineage[' + j + ']'));
+  }
   const size = nonNegNum(o.size, 'fish[' + i + '].size');
   return {
-    id: intNum(o.id, 'fish[' + i + '].id'),
+    id,
     kind: 'fish',
     parentId,
+    lineage: lineage ?? [id],
     x: finiteNum(o.x, 'fish[' + i + '].x'),
     y: finiteNum(o.y, 'fish[' + i + '].y'),
     vx: finiteNum(o.vx, 'fish[' + i + '].vx'),

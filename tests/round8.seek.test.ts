@@ -9,8 +9,9 @@
  *   34 seekSeed; the live fish out buffer has 9 slots. The four seek outputs
  *   carry bootstrap priors (visFood->31/32, visCover->33, seedDx->34; pinned
  *   in stage2.bootstrap).
- * - ALL seeks are gated by config.seekRange (200 px): a target beyond it
- *   produces no lock, no steering, no surge.
+ * - ALL seeks are gated by config.seekRange (400 px after the scale-match
+ *   tuning, was 200): a target beyond it produces no lock, no steering, no
+ *   surge.
  * - seekDragonfly ACTIVE (requires canEatFood, diet > 0.33): a dragonfly
  *   inside consumption range (size*0.8+4) is swallowed DIRECTLY in the
  *   movement stage — full remaining energy into energy/foodEnergy, no bite
@@ -22,9 +23,11 @@
  *   surge toward the nearest valid prey (size <= 0.75x, not own child;
  *   HIDING prey is still attacked) and AUTO-BITES inside the normal bite
  *   range: full bite cost, normal wounds and lastBiter bookkeeping, no bite
- *   output needed. The diet semantics apply at the reward: a herbivore kill
- *   pays nothing (corpse path), an omnivore kill pays half (pinned in
- *   round12.feeding).
+ *   output needed. Round-13 gating: FISH-EATERS (diet > 0.33, omnivores
+ *   included) auto-bite ANY valid target; a HERBIVORE auto-bites only a
+ *   HIDDEN target — open-water prey stays a pure chase. The diet semantics
+ *   apply at the reward: a herbivore kill pays nothing (corpse path), an
+ *   omnivore kill pays half (pinned in round12.feeding).
  * - seekPlant (diet < 0.67): steers at the nearest plant FOLIAGE CENTER,
  *   never auto-bites. seekSeed (diet <= 0.67): steers at the nearest seed;
  *   seeds are eaten passively on overlap without any output.
@@ -48,7 +51,7 @@ import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -180,10 +183,10 @@ describe('round9: seekDragonfly — direct swallow vs the normal bite path', () 
     const energyBefore = f.energy;
     w.step();
     // swallowed whole in the movement stage: the fly is gone, the FULL
-    // remaining energy (still 200 — the leak stage runs after the swallow)
+    // remaining energy (still 400 — the leak stage runs after the swallow)
     // hit foodEnergy, and no bite cooldown was engaged
     expect(w.foods.some((x) => x.id === fly.id), 'the fly is swallowed').toBe(false);
-    expect(f.foodEnergy).toBe(200);
+    expect(f.foodEnergy).toBe(400);
     expect(f.cooldown, 'no bite cooldown').toBe(0);
     expect(f.energy, 'the swallow nets energy even after basal').toBeGreaterThan(energyBefore);
   });
@@ -238,7 +241,7 @@ describe('round12: seekPrey — chase, auto-bite, kill (no bite output)', () => 
       { 26: 0, 27: 0, 28: 0, 29: 0, 30: 0, 31: 0, 32: 5, 33: 0, 34: 0 },
     ));
     seeker.out[6] = 1; // pre-seed seekPrey
-    // prey 100 px away: inside seek range (200), outside bite range (36), so
+    // prey 100 px away: inside seek range (400), outside bite range (36), so
     // the first ticks are a pure chase; zero biases keep it stationary
     // (outputs tanh(0) = 0) for deterministic pursuit geometry
     const prey = w.spawnFish(400, 100, fishGenome(
@@ -267,19 +270,21 @@ describe('round12: seekPrey — chase, auto-bite, kill (no bite output)', () => 
     expect(w.corpses.length, 'a predation kill dissolves (no corpse)').toBe(0);
   });
 
-  it('a herbivore seekPrey also locks and auto-bites now: wounds without the bite output but never gains fish energy', () => {
+  it('a herbivore seekPrey locks and chases open-water prey but NEVER auto-bites it: no wounds, no kill, no energy', () => {
+    // round-13 auto-bite gating: a herbivore auto-bites only HIDDEN prey —
+    // this prey stands in open water, so the whole window is a pure chase
     const { w, seeker, prey } = chaseSetup(0.2);
-    let killed = -1;
+    let minD = Math.hypot(prey.x - seeker.x, prey.y - seeker.y);
     for (let t = 0; t < 900; t++) {
-      if (!w.fish.includes(prey)) { killed = t; break; }
       w.step();
+      expect(w.fish.includes(prey), `the prey survives the chase at tick ${t}`).toBe(true);
       expect(seeker.foodEnergy, `no fish energy at tick ${t}`).toBe(0);
       expect(seeker.out[2], `bite output stays off at tick ${t}`).toBeLessThan(0.5);
+      minD = Math.min(minD, Math.hypot(prey.x - seeker.x, prey.y - seeker.y));
     }
-    expect(killed, 'the herbivore auto-bite killed the prey inside the window').toBeGreaterThanOrEqual(0);
-    expect(prey.wounds, 'the prey was wounded before dying').toBeGreaterThan(0);
-    expect(seeker.foodEnergy, 'a herbivore kill pays nothing (corpse path)').toBe(0);
-    expect(w.corpses.length, 'the herbivore kill leaves a normal corpse').toBeGreaterThanOrEqual(1);
+    expect(minD, 'the chase still closed the gap (a lock happened)').toBeLessThan(10);
+    expect(prey.wounds, 'the open-water prey is never wounded').toBe(0);
+    expect(w.corpses.length, 'no kill, no corpse').toBe(0);
   });
 
   it('a prey standing hidden in a plant is auto-bitten anyway and the plant pays diet-scaled collateral (carnivore 0, omni 25%, herbivore 50%)', () => {
@@ -317,7 +322,9 @@ describe('round12: seekPrey — chase, auto-bite, kill (no bite output)', () => 
       return plant.energy;
     };
     const bare = plantOnly();
-    const base = DEFAULT_CONFIG.cBite * (40 * 40 * 0.02) * (1 + 2 * 0) * 2; // 25.6
+    // seeker size gene 1 (biteForce 0) -> adult size 40, mass = 40^2 * 0.01
+    // (scale-match tuning halved the fish mass scale) -> base 12.8
+    const base = DEFAULT_CONFIG.cBite * (40 * 40 * 0.01) * (1 + 2 * 0) * 2; // 12.8
     for (const [diet, factor] of [[0.9, 0], [0.5, 0.25], [0.2, 0.5]] as const) {
       const { plant, seeker, prey } = setup(diet);
       expect(prey.hiding, `diet ${diet}: the prey really is hidden`).toBe(true);
@@ -423,7 +430,7 @@ describe('round9: elite spawn toggles', () => {
   });
 });
 
-describe('round9: the seekRange gate (all seeks, no lock beyond 200 px)', () => {
+describe('round9: the seekRange gate (all seeks, no lock beyond 400 px)', () => {
   it('a seek target just beyond seekRange produces NO lock: no steering, no surge, no movement', () => {
     const w = new World(86, { ...QUIET, maxFish: 1 });
     const f = w.spawnFish(300, 100, fishGenome(
@@ -432,7 +439,7 @@ describe('round9: the seekRange gate (all seeks, no lock beyond 200 px)', () => 
       { 26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: 5, 32: -100, 33: -100, 34: -100 },
     ));
     f.out[5] = 1;
-    const fly = w.spawnDragonfly(501, 100); // d = 201 > seekRange 200
+    const fly = w.spawnDragonfly(701, 100); // d = 401 > seekRange 400
     fly.vx = 0;
     fly.vy = 0;
     for (let t = 0; t < 60; t++) w.step();
@@ -451,7 +458,7 @@ describe('round9: the seekRange gate (all seeks, no lock beyond 200 px)', () => 
     ));
     f.out[5] = 1;
     const headingBefore = f.heading;
-    const fly = w.spawnDragonfly(500, 100); // d = 200: d2 == seekR2, NOT excluded
+    const fly = w.spawnDragonfly(700, 100); // d = 400: d2 == seekR2, NOT excluded
     fly.vx = 0;
     fly.vy = 0;
     w.step();
@@ -476,7 +483,7 @@ describe('round9: the seekRange gate (all seeks, no lock beyond 200 px)', () => 
     // behind a pinned-off-thrust brain can drift out of the gate before the
     // boosted turn converges (the surge fires along the stale heading), so
     // the deterministic catch pins the aimed geometry
-    const fly = w.spawnDragonfly(499, 100); // d = 199 < seekRange 200
+    const fly = w.spawnDragonfly(699, 100); // d = 399 < seekRange 400
     fly.vx = 0;
     fly.vy = 0;
     let caught = -1;

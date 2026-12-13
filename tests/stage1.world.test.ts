@@ -6,7 +6,7 @@ import { ambientAdd, ambientAt, basalCost } from '../src/sim/energy';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -299,7 +299,7 @@ describe('stage1 world: reproduction plumbing', () => {
     expect(newborn.birthSize).toBeCloseTo(0.5 * parent.size, 12);
     expect(newborn.size).toBeCloseTo(newborn.birthSize, 12);
     // maxEnergy is the ADULT capacity from birth, not the newborn's mass
-    expect(newborn.maxEnergy).toBeCloseTo(DEFAULT_CONFIG.storagePerMass * newborn.adultSize * newborn.adultSize * 0.02, 9);
+    expect(newborn.maxEnergy).toBeCloseTo(DEFAULT_CONFIG.storagePerMass * newborn.adultSize * newborn.adultSize * 0.01, 9);
     // parent ledger: basal metabolism first, then invest + cRepro * parent mass
     const expectedParent = energyBefore
       - basalCost(parentMass, DT, DEFAULT_CONFIG)
@@ -378,13 +378,15 @@ describe('stage1 world: ambient grid', () => {
     // vent/death-water alignment, after the round-5 halving of MIN_FISH to 30,
     // after the round-7 balance pass (lean 25% seed decay), after the round-8
     // seekPrey/coral-regime round, the round-9 final sweep, the round-11
-    // plant-floor raise (MIN_PLANTS 6 -> 18), and the round-12 world doubling).
+    // plant-floor raise (MIN_PLANTS 6 -> 18), the round-12 world doubling, and
+    // the round-13 scale-match tuning (fish mass = size^2 * 0.01 — the ulp
+    // shift comes from the floor fish's changed metabolism feeding the grid).
     // The 4x-linear-larger world dilutes the pulse across 16x the cells, so
     // the absolute values are far smaller than the round-3 pins — they are
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    expect(seen[2]).toBe(5.541918758004115e-22);
+    expect(seen[2]).toBe(5.541923301842929e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

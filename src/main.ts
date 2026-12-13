@@ -25,9 +25,10 @@ const MAX_STEPS_PER_FRAME = 32;
 /** Max wall-clock ms a single frame may spend stepping; a slower machine
  *  degrades to a lower effective speed instead of a multi-hundred-ms freeze. */
 const SIM_BUDGET_MS = 25;
-const INITIAL_FISH = 30;
-const INITIAL_PLANTS = 12;
-const INITIAL_CORALS = 6;
+// 4x the old 30/12/6 starter, matching the 4x tank area of the 2560x1440 world.
+const INITIAL_FISH = 120;
+const INITIAL_PLANTS = 48;
+const INITIAL_CORALS = 24;
 
 const canvas = document.querySelector<HTMLCanvasElement>('#tank');
 if (!canvas) throw new Error('missing #tank canvas');

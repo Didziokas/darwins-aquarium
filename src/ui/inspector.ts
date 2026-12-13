@@ -118,7 +118,7 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
   // bite semantics.
   const geneValues = new Map<string, HTMLElement>();
   const geneNameEls = new Map<string, HTMLElement>();
-  const FISH_ONLY_ROWS: readonly (keyof Genome['traits'])[] = ['biteForce', 'diet', 'reproEnergy', 'young'];
+  const FISH_ONLY_ROWS: readonly (keyof Genome['traits'])[] = ['biteForce', 'diet', 'reproEnergy', 'young', 'defense'];
   const FISH_HIDDEN_ROWS: readonly (keyof Genome['traits'])[] = ['toxicity'];
   const FISH_ROW_LABELS: Readonly<Record<string, string>> = {
     biteForce: 'bite force',
@@ -224,6 +224,7 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       geneValues.get('diet')!.textContent = diet.toFixed(2) + ' ('
         + (diet < 0.33 ? 'herbivore' : diet <= 0.67 ? 'omnivore' : 'carnivore') + ')';
       geneValues.get('biteForce')!.textContent = genome.traits.biteForce.toFixed(2);
+      geneValues.get('defense')!.textContent = genome.traits.defense.toFixed(2);
       geneValues.get('reproEnergy')!.textContent = genome.traits.reproEnergy.toFixed(2);
       // the young gene reads as its litter-size meaning: 1..4 children
       const young = genome.traits.young;
