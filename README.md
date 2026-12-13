@@ -295,8 +295,8 @@ npm run build
   row edited live 18 → 40, pause frozen, 32× control, selection + defense row, zero console
   errors. Honest 32× ratio was 0.95× in software-rendered headless Edge, within the documented
   ceiling caveat rather than a true 32× at full caps.
-- Fast-forward verification (round 15): 41 files/**482 tests**, tsc/build clean
-  (`index-KbhpuzNv.js`, 121.65 kB). Headless-Edge QA: the toolbar button opens the overlay with
+- Fast-forward verification (round 15): 41 files/**488 tests**, tsc/build clean
+  (`index-DuuZQ0jz.js`, 122.05 kB). Headless-Edge QA: the toolbar button opens the overlay with
   the four-line graph (total/herbivore/omnivore/carnivore), 100×/200×/500× retarget with the active
   button tracked, Return and Escape close it and restore the prior speed (pause included), the tank
   advances by every simulated tick, the overlay fits 1280×760 and 1280×668 with no clipping, and
@@ -305,6 +305,13 @@ npm run build
   below the targets because the sim, not rendering, is the bottleneck. A vision-model pass on four
   screenshots (100×, 500×, returned tank, short window) confirmed the four distinct lines, legend
   counts, readable stat line, and clean exit.
+- Reproduction/mutation verification (rounds 17–18): litters are 2–4 with the first child an
+  exact parent clone; the evolvable `mutation` gene is 0 (whole litter clones), 0.5 (historical
+  1×) or 1 (2× probabilities/SDs). Focused tests: round12.repro 19/19, round17.mutation 5/5,
+  stage2 mutation + persistence 81/81 across the related files; fishless pins restored exactly
+  (206–212/37–51 and 68–77/9–12); 3-seed ecology fish 94/93/65 with all diet classes. The full
+  suite was 41/42 files, with the only red a stale `TRAIT_KEYS` length assertion, fixed to 12 and
+  passing; all other 41 files passed.
 - Screenshots and galleries live in `tmp/visual-eval/` (round-15 fast-forward shots in
   `tmp/visual-eval/round15/`); verifier screenshots in `tmp/verify-round14/qa/`; the build plan and
   settle records are in `PLAN.md`.
