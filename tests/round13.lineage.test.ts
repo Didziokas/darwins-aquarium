@@ -228,11 +228,13 @@ describe('round13 kin rule: related fish-eater kills', () => {
       .toBeCloseTo(0.5 * victimEnergyAtDeath(victim), 5);
   });
 
-  it('a newborn kill pays for its CURRENT body, not the adult capacity', () => {
+  it('a pre-adult kill pays only stored energy, not an adult body', () => {
     // Regression for the carnivore runaway: a newborn is born at half the
-    // parent's size but keeps the ADULT maxEnergy. Paying 0.5*maxEnergy as the
-    // body half handed unrelated killers 4-5x the energy actually in the
-    // newborn (and more than the parent's reproduction cost in a litter).
+    // parent's size but keeps the ADULT maxEnergy. Paying a body half for it
+    // handed unrelated killers 4-5x the energy actually in the newborn and
+    // more than the parent's reproduction cost in a litter. Pre-adults have
+    // not built a body, so only their stored energy is food; adults keep the
+    // full body reward.
     const w = new World(3424, { ...QUIET, minFish: 0, maxFish: 4, maxPlants: 0, maxCorals: 0 });
     noVents(w);
     const parent = w.spawnFish(20, 20, fishGenome({ size: 0.5, biteForce: 0.5, defense: 0 }));
@@ -250,14 +252,12 @@ describe('round13 kin rule: related fish-eater kills', () => {
     const oldReward = 0.5 * victim.maxEnergy + 0.5 * victimEnergyAtDeath(victim);
     w.step();
     expect(w.fish.includes(victim), 'the newborn died of the bite').toBe(false);
-    const currentBody = DEFAULT_CONFIG.storagePerMass * victim.mass;
-    const reward = 0.5 * currentBody + 0.5 * victimEnergyAtDeath(victim);
-    expect(currentBody, 'the body half is the current quarter-mass value')
-      .toBeLessThan(0.5 * victim.maxEnergy);
-    expect(killer.foodEnergy).toBeCloseTo(reward, 9);
-    // the fabricated adult-body half is gone: at 0.5*maxEnergy stored energy
-    // the old reward was 0.75*maxE, the new one is 0.375*maxE
-    expect(killer.foodEnergy).toBeLessThan(oldReward - 0.3 * victim.maxEnergy);
+    expect(victim.size, 'rig sanity: the victim never reached adult size')
+      .toBeLessThan(victim.adultSize);
+    expect(killer.foodEnergy, 'pre-adults pay stored energy only')
+      .toBeCloseTo(0.5 * victimEnergyAtDeath(victim), 9);
+    // the fabricated adult-body half is gone entirely
+    expect(killer.foodEnergy).toBeLessThan(oldReward - 0.49 * victim.maxEnergy);
   });
 
   it('an UNRELATED omnivore kill pays HALF the reward (dietGainScale 0.5), no corpse', () => {

@@ -1866,8 +1866,13 @@ export class World {
         // maxEnergy: a newborn is half-size but carries the adult capacity, so
         // maxEnergy would pay for a full adult body that does not exist and
         // mint energy (a litter-4 newborn paid killers 4-5x the energy its
-        // body contained). At adult size storagePerMass*mass == maxEnergy.
-        const bodyValue = Math.min(f.maxEnergy, this.config.storagePerMass * f.mass);
+        // body contained). Pre-adults have not built a body at all, so only
+        // their stored energy is food; an adult keeps the full body value
+        // (storagePerMass*mass == maxEnergy at adult size).
+        const preAdult = f.size < f.adultSize - 1e-9;
+        const bodyValue = preAdult
+          ? 0
+          : Math.min(f.maxEnergy, this.config.storagePerMass * f.mass);
         let gain = (0.5 * bodyValue + 0.5 * Math.max(0, f.energy))
           * dietGainScale(killer.genome.traits.diet);
         if (f.genome.traits.diet > DIET_PLANT_MAX) gain *= 0.5;

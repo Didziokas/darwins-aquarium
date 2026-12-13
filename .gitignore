@@ -7,3 +7,6 @@ tmp/
 backup-*.tgz
 
 HANDOFF.md
+
+# User-supplied diagnostics/example exports; never commit.
+ExampleNN/
