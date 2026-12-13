@@ -21,7 +21,7 @@ import { SpeciesRegistry } from './brain/species';
 import type { SpeciesRosterEntry } from './brain/species';
 import { makeCoral } from './entities/coral';
 import { makeFish } from './entities/fish';
-import { makePlant } from './entities/plant';
+import { makePlant, plantMaxEnergy, plantMaxHeight } from './entities/plant';
 import { makeDragonfly, makeWorm } from './entities/food';
 import { integrateFish, SpatialHash, wrapAngle } from './physics';
 import {
@@ -65,6 +65,12 @@ const dietGainScale = (diet: number): number =>
 // auto-bites prey standing in a plant's foliage (carnivore/omnivore/herbivore).
 const plantCollateralFactor = (diet: number): number =>
   diet > DIET_PLANT_MAX ? 0 : diet > DIET_PREY_MIN ? 0.25 : 0.5;
+// Herbivore bite drain on plants, as a fraction of the standard transfer: a
+// grazed plant must still be able to bank the spore provision
+// (plantSporeFraction * childMaxEnergy) or recruitment stops and the stand can
+// only ride the maintenance floor forever. Fishless worlds are unaffected
+// (nothing bites plants there).
+const PLANT_GRAZE_SCALE = 0.6;
 const MATE_ENERGY_FRACTION = 0.5;
 const NEIGHBOR_DENSITY_NORM = 10; // this many neighbors in range saturates the input at 1
 const CROWDING_NORM = 5;          // this many same-kind neighbors saturate crowding at 1
@@ -88,16 +94,43 @@ const SEEK_SURGE_SPEED = 35;     // extra px/s toward the heading while chasing
 // one allowed follow-up adjustment drops to 35: ~5.5 E/s, catches ~4 s)
 const PLANT_SENSE_R = 40;
 const CORAL_SENSE_R = 40;
-const SPORE_SPREAD = 120; // wide dispersal: spores must escape the parent's
-// shade shadow (tall canopies clamp neighborhood light to the 0.15 floor)
+const SPORE_SPREAD = 240; // wide dispersal (2x the old 120): spores must escape the parent's
+// shade shadow, and the doubled canopies cast it twice as wide
 const SEED_COOLDOWN = 900;       // ticks between seed drops on one plant
 const SEED_TTL = 30;             // seconds a seed floats before decaying (=1800 ticks)
-const SEED_COST_MIN = 8;         // clamp(0.12 * maxEnergy, 8, 60)
-const SEED_COST_MAX = 60;
-const LARVA_SPREAD = 100; // wide dispersal: larvae do not pile onto the parent's water cells
+const SEED_COST_MIN = 16;        // clamp(0.12 * maxEnergy, 16, 120) — 2x with the doubled flora pools
+const SEED_COST_MAX = 120;
+const LARVA_SPREAD = 200; // wide dispersal (2x the old 100): larvae do not pile onto the parent's water cells
 // Anti-extinction maintenance: minimum populations and their check interval.
+// The plant floor is config.minPlants (live-editable, mirrors minFish); the
+// coral floor stays a constant. FLOOR_TOPUP_PER_PASS bounds the energy the
+// floor injects per pass no matter how far below the floor the world sits:
+// a high minPlants refills slowly (a few seedlings per 10 s) instead of
+// materializing a free adult stand in one pass — measured pre-fix, a full
+// top-up injected ~0.5 * maxEnergy per plant (~1.6-2.9k E each) and sustained
+// runaway herbivore populations.
 const MAINTENANCE_INTERVAL = 600;
-const MIN_PLANTS = 18; // tripled from 6 (round 11)
+const FLOOR_TOPUP_PER_PASS = 8;
+// Density-dependent recruitment aid: below these reference densities the
+// flora's own reproduction gate is discounted, because a sparse stand (or a
+// heavily grazed one) can never bank the full spore provision
+// (plantSporeFraction * childMaxEnergy ~ 1100 E) — measured: seeds whose
+// sparse stands grow tall plants that never reproduce, floor-riding forever.
+// The aid fades to zero at the reference density, so dense stands (which the
+// shade brake and the coral crowd valve hold in the target band) get nothing.
+// The seed still carries the FULL provision — the discounted share is an
+// explicit external recruitment subsidy (drift from outside the tank), not a
+// conserved transfer; it is bounded by the sparse stand's low spore cadence
+// and fades to zero at the reference density, so no grazed tank can farm it
+// into a runaway (adversarial 400-herbivore probe: peak 375 -> 82 fish).
+const SPARSE_STAND_REF = 64;
+const SPARSE_REEF_REF = 24;
+const SPARSE_COST_DISCOUNT = 0.75;
+// Continuous immigration stream: 1 immigrant per 600 ticks (1 per 10 s at
+// 60 Hz) regardless of minFish — a trickle of new blood even in a healthy
+// tank. Tick-modulo cadence (like the maintenance interval), so it needs no
+// extra save state and replays identically; cap-bounded by maxFish.
+const IMMIGRANT_INTERVAL = 600;
 const MIN_CORALS = 6;  // doubled from 3 (round 11)
 // Default vents: two deterministic valley sites at least this far apart.
 const VENT_SAMPLE_STEP = 4;
@@ -108,11 +141,11 @@ const VENT_MIN_SEPARATION = Math.round(WORLD_W * 0.25);
 // with the 2x tank so the per-column counts stay <= 32 (rowMask valid).
 const SPATIAL_CELL = 96;
 // Gene-derived size bounds (all traits clamped to 0..1, coral growth capped
-// at 30): the maximum reach of each spatial predicate, used as query radii.
+// at 60): the maximum reach of each spatial predicate, used as query radii.
 const MAX_FISH_SIZE = 48;   // 12 + size*28 + biteForce*8
-const MAX_CORAL_SIZE = 30;  // 6 + size*24
-const MAX_PLANT_HEIGHT = 180; // 40 + bushiness*140
-const MAX_FOLIAGE_RADIUS = 4 + MAX_PLANT_HEIGHT * 0.25; // 49
+const MAX_CORAL_SIZE = 60;  // 12 + size*48 (doubled from 6 + size*24)
+const MAX_PLANT_HEIGHT = 360; // 80 + bushiness*280 (doubled from 40 + bushiness*140)
+const MAX_FOLIAGE_RADIUS = 4 + MAX_PLANT_HEIGHT * 0.25; // 94
 // Cell size for the flora/food/seed indexes.
 const FLORA_CELL = 128;
 // Bitset words covering an entity index: 32 entries per word.
@@ -709,13 +742,25 @@ export class World {
     return x;
   }
 
-  spawnPlant(x: number, _y: number, genome?: Genome): Plant {
+  spawnPlant(x: number, _y: number, genome?: Genome, seedling = false): Plant {
     // anchor resolved first (no rng consumed); the anchor always exists while
     // the flora caps stay under WORLD_W / floraAnchorGap
     const ax = this.freeFloraAnchor(x);
     const g = genome ?? this.eliteFloraGenome('plant');
     // plants root on the sea floor; the y parameter is kept for API compatibility
     const p = makePlant(this.nextId++, ax, this.groundY(ax), g, this.rng);
+    if (seedling) {
+      // maintenance-floor spawns are seedlings: a small sprout holding ~1% of
+      // its energy pool. The floor is an extinction valve, not an energy
+      // faucet — with seedling energy and the per-pass rate cap the injection
+      // is bounded (<= FLOOR_TOPUP_PER_PASS * 0.01 * maxEnergy / 10 s), and a
+      // bitten seedling yields almost nothing (the bite transfer is capped by
+      // the target's remaining energy).
+      p.height = p.maxHeight * 0.1;
+      p.maxHeightReached = p.height;
+      p.foliageRadius = 4 + p.height * 0.25;
+      p.energy = Math.min(p.maxEnergy, p.maxEnergy * 0.01);
+    }
     this.species.assign(g);
     this.plants.push(p);
     this.insertPlantStem(this.plants.length - 1, p);
@@ -815,11 +860,11 @@ export class World {
   }
 
   addVent(x: number): Vent {
-    // vent strength 2.5 (was 1.0): the water grid feeds only corals, and at
-    // strength 1.0 the two valley vents pumped ~2 energy/s against an adult
-    // coral's ~14/s draw ceiling — the fishless reef was input-limited at
-    // ~3 residents no matter how the spawning valves were tuned
-    const v: Vent = { id: this.nextId++, kind: 'vent', x, y: this.groundY(x), strength: 2.5, radius: 70 };
+    // vent strength 7.0 (was 2.5): the doubled coral bodies burn ~2.8x more
+    // (basal ~ mass^0.75, mass = size^2*0.02 with sizes doubled), so the
+    // fishless reef needs a proportionally stronger water flux to hold a
+    // ~50-resident stand
+    const v: Vent = { id: this.nextId++, kind: 'vent', x, y: this.groundY(x), strength: 7, radius: 70 };
     this.vents.push(v);
     return v;
   }
@@ -1115,18 +1160,19 @@ export class World {
       // plant basal metabolism feeds the water grid at the plant position (10% lost)
       if (cost > 0) ambientAdd(this.ambient, p.x, p.y, cost * 0.9);
       // photosynthesis: scaled by foliage area proxy (bushiness), the
-      // photosynthesis surface gene, ABSOLUTE crown height (height/90, clamped
-      // at 2.2 — taller crowns sit in brighter water and earn more, instead of
-      // the grown fraction), the crown light level, the computed brain
-      // efficiency (log-scaled brain size) as metabolic efficiency, plus the
-      // shade factor from neighboring plants (density penalty); clamped at
-      // maxEnergy
+      // photosynthesis surface gene, ABSOLUTE crown height (height/180 —
+      // doubled with the doubled plant heights, preserving the 0.44..2.0
+      // crown-brightness range — clamped at 2.2: taller crowns sit in brighter
+      // water and earn more, instead of the grown fraction), the crown light
+      // level, the computed brain efficiency (log-scaled brain size) as
+      // metabolic efficiency, plus the shade factor from neighboring plants
+      // (density penalty); clamped at maxEnergy
       p.energy = Math.min(
         p.maxEnergy,
         p.energy + this.config.photo
           * (0.5 + p.genome.appearance.bushiness)
           * (0.5 + p.genome.appearance.surface)
-          * Math.min(2.2, p.height / 90)
+          * Math.min(2.2, p.height / 180)
           * lightAt(p.y - p.height, this.config)
           * p.brain.efficiency
           * this.shadeOf(p, pi, this.config)
@@ -1179,11 +1225,13 @@ export class World {
         // attempt cost itself is still paid above. Omnivores gain only half
         // from every source — and the target loses exactly that scaled
         // transfer (energy is conserved), with the toxin cost on the same
-        // scaled amount.
+        // scaled amount. Plant bites additionally run through
+        // PLANT_GRAZE_SCALE (see the constant above).
+        const base = this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce) * 2.0
+          * dietGainScale(f.genome.traits.diet);
         const transfer = Math.min(
           target.energy,
-          this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce) * 2.0
-            * dietGainScale(f.genome.traits.diet),
+          target.kind === 'plant' ? base * PLANT_GRAZE_SCALE : base,
         );
         target.energy -= transfer;
         f.energy = Math.min(f.maxEnergy, f.energy + transfer);
@@ -1255,11 +1303,16 @@ export class World {
       const g = offspringGenome(p.genome, null, this.rng, this.innovation);
       // spore provision = plantSporeFraction * child.maxEnergy: spores born at
       // the old cRepro*mass (~0.6% of maxEnergy) starved under the canopy
-      // before they could ever reproduce — stands then could only decline
-      // mirrors makePlant's maxEnergy (2x flora scale-match)
-      const childMaxEnergy = 16 * (40 + g.appearance.bushiness * 140);
+      // before they could ever reproduce — stands then could only decline.
+      // Centralized in plant.ts (plantMaxEnergy/plantMaxHeight) so this copy
+      // cannot drift from makePlant.
+      const childMaxEnergy = plantMaxEnergy(plantMaxHeight(g.appearance.bushiness));
       const provision = this.config.plantSporeFraction * childMaxEnergy;
-      const cost = provision + this.config.cRepro * plantMass(p);
+      // sparse-stand aid: the seed carries the full provision regardless; a
+      // sparse stand pays a discounted share (see SPARSE_STAND_REF above)
+      const sparse = clamp(1 - this.plants.length / SPARSE_STAND_REF, 0, 1);
+      const cost = provision * (1 - SPARSE_COST_DISCOUNT * sparse)
+        + this.config.cRepro * plantMass(p);
       if (p.energy <= cost) continue;
       const child = this.spawnPlant(
         clamp(p.x + this.rng.float(-SPORE_SPREAD, SPORE_SPREAD), 0, WORLD_W),
@@ -1277,18 +1330,20 @@ export class World {
       // permanent size grown into a draining cell becomes a basal death trap)
       const fed = ambientAt(this.ambient, c.x, c.y) >= this.config.coralGrowthWaterMin;
       const grow = Math.max(0, this.lastOut(c, OUT_GROW));
-      if (grow > 0 && c.size < 30 && fed) {
+      if (grow > 0 && c.size < MAX_CORAL_SIZE && fed) {
         const before = c.size;
-        c.size = Math.min(30, c.size + 2 * grow * dt);
+        c.size = Math.min(MAX_CORAL_SIZE, c.size + 2 * grow * dt);
         if (c.size > c.maxSize) c.maxSize = c.size;
         // benefit-matched growth cost: coralGrowthCostK times the marginal
-        // water-uptake benefit per px (coralUptake * ambient * 0.8 / 30), so
-        // growing pays back over the horizon encoded in coralGrowthCostK and
-        // corals only grow where the water actually feeds them
+        // water-uptake benefit per px (coralUptake * ambient * 0.8 / 60 —
+        // the denominator doubled with the doubled coral sizes, so a growth px
+        // costs the same share of the uptake benefit it earns), so growing
+        // pays back over the horizon encoded in coralGrowthCostK and corals
+        // only grow where the water actually feeds them
         c.energy -= this.config.coralGrowthCostK
           * this.config.coralUptake
           * ambientAt(this.ambient, c.x, c.y)
-          * 0.8 / 30
+          * 0.8 / MAX_CORAL_SIZE
           * (c.size - before);
       }
       // larvae drive OR saturation: the brain's larvae output is the usual
@@ -1339,7 +1394,12 @@ export class World {
       const child = this.spawnCoral(childX, c.y, g);
       const provision = this.config.coralLarvaEnergy * this.config.cRepro * c.size * c.size * 0.02;
       child.energy = provision;
-      c.energy -= provision * 2;
+      // sparse-reef aid (analogous to the plant spore discount): a sparse
+      // reef's parents pay a discounted share while the child still banks the
+      // full provision — the discounted share is ambient nutrient (see
+      // SPARSE_REEF_REF above); dense reefs pay in full
+      const sparse = clamp(1 - this.corals.length / SPARSE_REEF_REF, 0, 1);
+      c.energy -= provision * 2 * (1 - SPARSE_COST_DISCOUNT * sparse);
       c.cooldown = this.config.coralReproCooldown;
       c.offspring++;
     }
@@ -1591,14 +1651,15 @@ export class World {
     const gdecay = this.config.groundDecay;
     for (let i = 0; i < gvals.length; i++) gvals[i] *= gdecay;
     for (const c of this.corals) {
-      // filter feeding: uptake scales with surface area proxy (0.5 + size/30),
-      // so bigger corals draw proportionally more from the water grid.
+      // filter feeding: uptake scales with surface area proxy (0.5 + size/60 —
+      // the denominator doubled with the doubled coral sizes, so the
+      // per-genome uptake multiplier matches the old 0.5 + size/30).
       // Satiation: a full coral stops filtering — an unsatiated full coral
       // keeps draining its cell and wastes the vent input, capping the reef's
       // carrying capacity (fishless reefs floor-rode at MIN_CORALS this way)
       const room = Math.max(0, (c.maxEnergy - c.energy) / 0.8);
       const pull = this.config.coralUptake * ambientAt(this.ambient, c.x, c.y)
-        * (0.5 + c.size / 30) * dt;
+        * (0.5 + c.size / MAX_CORAL_SIZE) * dt;
       const take = Math.min(pull, room);
       if (take > 0) {
         ambientAdd(this.ambient, c.x, c.y, -take);
@@ -1675,8 +1736,15 @@ export class World {
     // fish floor runs every tick at the END of the step (after step 14's
     // deaths and the caps), so no post-step snapshot ever reads below MIN_FISH.
     if (this.tick % MAINTENANCE_INTERVAL === 0) {
-      while (this.plants.length < MIN_PLANTS && this.plants.length < this.config.maxPlants) {
-        this.spawnPlant(this.rng.float(0, WORLD_W), WORLD_H);
+      // Rate-capped seedling top-up: at most FLOOR_TOPUP_PER_PASS plants per
+      // pass regardless of the shortfall, so the floor's energy injection
+      // stays bounded at high minPlants (see FLOOR_TOPUP_PER_PASS above).
+      let seeded = 0;
+      while (seeded < FLOOR_TOPUP_PER_PASS
+        && this.plants.length < this.config.minPlants
+        && this.plants.length < this.config.maxPlants) {
+        this.spawnPlant(this.rng.float(0, WORLD_W), WORLD_H, undefined, true);
+        seeded++;
       }
       while (this.corals.length < MIN_CORALS && this.corals.length < this.config.maxCorals) {
         // floor reseeds settle only into viable water (same gate as larvae):
@@ -1838,6 +1906,12 @@ export class World {
     while (this.fish.length < this.config.minFish && this.fish.length < this.config.maxFish) {
       this.spawnImmigrantFish();
     }
+    // continuous immigration stream: 1 immigrant per IMMIGRANT_INTERVAL ticks
+    // (1 per 10 s at 60 Hz), independent of minFish — additional to the floor
+    // above, still cap-bounded by maxFish (so a maxFish 0 world stays fishless)
+    if (this.tick % IMMIGRANT_INTERVAL === 0 && this.fish.length < this.config.maxFish) {
+      this.spawnImmigrantFish();
+    }
   }
 
   /** Death-bed elite evaluation (natural deaths only — never cap removals). */
@@ -1897,7 +1971,10 @@ export class World {
       // once shade reaches the floor clamp, further neighbors cannot change the
       // clamped result — stop scanning (dense stands stay O(few) per plant)
       if (shade <= minShade) return minShade;
-      shade -= (o.height / 90) * (1 - Math.sqrt(d2) / r) * config.plantShadeStrength;
+      // height/180: doubled with the doubled plant heights so the relative
+      // crown-height term is unchanged; the tuned shade STRENGTH was retaken
+      // (0.57 -> 0.75), so a same-genome neighbor now shades ~1.32x more
+      shade -= (o.height / 180) * (1 - Math.sqrt(d2) / r) * config.plantShadeStrength;
     }
     return Math.max(minShade, Math.min(1, shade));
   }
@@ -2387,7 +2464,7 @@ export class World {
     }
     inp[0] = ambientAt(this.ambient, c.x, c.y);
     inp[1] = c.energy / c.maxEnergy;
-    inp[2] = c.size / 30;
+    inp[2] = c.size / MAX_CORAL_SIZE;
     inp[3] = Math.min(1, crowding / CROWDING_NORM);
     inp[4] = Math.min(1, nearbyFish / CROWDING_NORM);
     c.brain.think(inp, c.out);

@@ -5,7 +5,8 @@ import type { Genome } from '../genome';
 import { createBrain } from '../brain/brain';
 
 export function makeCoral(id: number, x: number, y: number, genome: Genome, rng: Rng): Coral {
-  const size = 6 + genome.traits.size * 24;
+  // tall corals: 12..60 px (doubled from 6..30) so the reef scale-matches
+  const size = 12 + genome.traits.size * 48;
   const mass = size * size * 0.02;
   // 2x the old storagePerMass*mass: flora pools scale-match the 2x tank
   const maxEnergy = 2 * DEFAULT_CONFIG.storagePerMass * mass;

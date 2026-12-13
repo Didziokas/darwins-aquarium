@@ -1,10 +1,10 @@
 /**
  * Plant energy economy (round-3 + big-world round): photosynthesis gain is
  * clamped at maxEnergy, the appearance.surface gene multiplies the photo gain
- * by (0.5 + surface), spore reproduction charges the parent the child
- * provision (plantSporeFraction 0.4 of the CHILD's maxEnergy) plus one
- * cRepro*parent.mass charge, and plant lifespans map to 3600..9000 s
- * (3600 + lifespan * 5400, 10x the round-3 range).
+ * by (0.5 + surface), spore reproduction charges the parent a density-dependent
+ * share of the child provision (plantSporeFraction of the CHILD's maxEnergy;
+ * sparse stands pay less) plus one cRepro*parent.mass charge, and plant lifespans
+ * map to 3600..9000 s (3600 + lifespan * 5400, 10x the round-3 range).
  */
 import { describe, expect, it } from 'vitest';
 import { DT, DEFAULT_CONFIG, WORLD_H } from '../src/core/config';
@@ -43,7 +43,7 @@ const QUIET = { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 };
 describe('plant energy: clamped at maxEnergy', () => {
   it('a full-energy plant in bright light never exceeds maxEnergy', { timeout: 30_000 }, () => {
     const w = new World(5, QUIET);
-    // bushiness 1 -> maxHeight 180, maxEnergy 8*180 = 1440
+    // bushiness 1 -> maxHeight 360, maxEnergy 16*360 = 5760
     const p = w.spawnPlant(320, WORLD_H, plantGenome({ lifespan: 1 }, { bushiness: 1 }));
     p.energy = p.maxEnergy;
     for (let t = 0; t < 600; t++) {
@@ -104,7 +104,7 @@ describe('plant energy: surface gene multiplies the photo gain', () => {
     const expected = DEFAULT_CONFIG.photo
       * (0.5 + bush)
       * (0.5 + surface)
-      * Math.min(2.2, p.height / 90)
+      * Math.min(2.2, p.height / 180)
       * Math.exp(-DEFAULT_CONFIG.kLight * (p.y - p.height) / WORLD_H) * DEFAULT_CONFIG.light
       * p.brain.efficiency // computed brain efficiency, not the legacy trait
       * DT;
@@ -116,8 +116,8 @@ describe('plant energy: surface gene multiplies the photo gain', () => {
   });
 });
 
-describe('plant reproduction: spore parent pays the child provision + cRepro * mass', () => {
-  it('reproducing parent ends its think tick at energy - basal ticks - provision - cRepro * mass', () => {
+describe('plant reproduction: spore parent pays a density-dependent provision + cRepro * mass', () => {
+  it('reproducing parent ends its think tick at energy - basal ticks - discounted provision - cRepro * mass', () => {
     // light 0 kills photosynthesis so the ledger is basal cost only;
     // maxFish 0 keeps the fish floor from grazing the parent/child
     const w = new World(53, { ...QUIET, light: 0, maxFish: 0 });
@@ -146,13 +146,17 @@ describe('plant reproduction: spore parent pays the child provision + cRepro * m
     // parent's); the child starts life holding exactly that provision
     const provision = DEFAULT_CONFIG.plantSporeFraction * child.maxEnergy;
     expect(child.energy).toBeCloseTo(provision, 9);
+    // sparse-stand aid: with one plant in the world the parent pays only
+    // (1 - 0.75*(1 - 1/64)) of the provision; dense stands pay in full.
+    const sparse = 1 - 1 / 64;
+    const paidProvision = provision * (1 - 0.75 * sparse);
     // parent ledger: basal once per elapsed tick (step 5 before step 7), then
-    // provision + one cRepro * parent.mass charge on reproduction (step 7);
-    // the old flat 18%-of-current-energy spore tax is gone
+    // the discounted provision + one cRepro * parent.mass charge on
+    // reproduction (step 7)
     const k = w.tick;
     const cost = DEFAULT_CONFIG.plantBasal * Math.pow(plantMass(parent), 0.75) * DT;
     expect(parent.energy).toBeCloseTo(
-      e0 - k * cost - provision - DEFAULT_CONFIG.cRepro * plantMass(parent),
+      e0 - k * cost - paidProvision - DEFAULT_CONFIG.cRepro * plantMass(parent),
       9,
     );
   });

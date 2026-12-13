@@ -190,14 +190,15 @@ describe('round12: omnivores gain exactly half of every transfer, target loses e
   const fullTransfer = (biter: ReturnType<World['spawnFish']>): number =>
     DEFAULT_CONFIG.cBite * biter.mass * (1 + 2 * biter.genome.traits.biteForce) * 2;
 
-  it('plant: gain = exactly half the full transfer; the plant loses exactly that', () => {
+  it('plant: gain = half the 1.2x graze transfer; the plant loses exactly that', () => {
     const { biter, target } = biteProbe(seed, 0.5, 'plant');
-    expect(biter.foodEnergy).toBeCloseTo(fullTransfer(biter) * 0.5, 9);
+    const expected = fullTransfer(biter) * 0.5 * 0.6;
+    expect(biter.foodEnergy).toBeCloseTo(expected, 9);
     // plant-only control: the plant's own one-tick economy, subtracted out
     const bare = new World(seed, { ...QUIET, maxFish: 0, maxPlants: 2 });
     const barePlant = bare.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 0.5 }));
     bare.step();
-    expect(barePlant.energy - target!.energy).toBeCloseTo(fullTransfer(biter) * 0.5, 9);
+    expect(barePlant.energy - target!.energy).toBeCloseTo(expected, 9);
   });
 
   it('coral: gain = exactly half the full transfer; the coral loses exactly that', () => {
@@ -310,8 +311,8 @@ describe('round12: seekPrey auto-bite — cost, cooldown, damage, no bite output
 });
 
 describe('round12: hidden prey — the bite path refuses it, seekPrey auto-bite does not', () => {
-  // bushiness 1 -> height 72, foliage radius 22: a size-12 fish at the foliage
-  // center is hidden (cover 2.4 >= 0.6 + 1.2). Fish spawn before the plant so
+  // bushiness 1 -> height 144, foliage radius 40: a size-12 fish at the foliage
+  // center is hidden (cover 4.8 >= 0.6 + 1.2). Fish spawn before the plant so
   // the prey (id 4, even) computes hiding on tick 0, BEFORE any bite resolves.
   function hiddenWorld(outputBias: Record<number, number>, preSeedSlot: number): {
     predator: ReturnType<World['spawnFish']>;
@@ -321,7 +322,7 @@ describe('round12: hidden prey — the bite path refuses it, seekPrey auto-bite 
     const predator = w.spawnFish(306, 0, fishGenome({ diet: 0.9, size: 1 }, [], outputBias));
     const prey = w.spawnFish(320, 0, fishGenome({ size: 0 }, [], INERT_OUTPUTS));
     w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
-    const crownY = w.groundY(320) - 72;
+    const crownY = w.groundY(320) - 144;
     predator.y = crownY;
     prey.y = crownY;
     predator.out[preSeedSlot] = 1;
@@ -355,7 +356,7 @@ describe('round12: plant collateral from the seekPrey auto-bite (0% / 25% / 50%,
   function setup(diet: number): { plant: ReturnType<World['spawnPlant']>; seeker: ReturnType<World['spawnFish']>; prey: ReturnType<World['spawnFish']> } {
     const w = new World(seed, { ...QUIET, maxFish: 2, maxPlants: 2 });
     const plant = w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
-    const crownY = w.groundY(320) - 72;
+    const crownY = w.groundY(320) - 144;
     const seeker = w.spawnFish(290, crownY, fishGenome(
       { diet, size: 1 }, [], SEEK_PREY_BIAS,
     ));

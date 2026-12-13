@@ -3,12 +3,20 @@ import type { Rng } from '../../core/rng';
 import type { Genome } from '../genome';
 import { createBrain } from '../brain/brain';
 
+/** Plant max height from the bushiness gene: 80..360 px (doubled from 40..180). */
+export function plantMaxHeight(bushiness: number): number {
+  return 80 + bushiness * 280;
+}
+
+/** Plant energy pool from max height (2x the old 8*maxHeight flora scale-match). */
+export function plantMaxEnergy(maxHeight: number): number {
+  return 16 * maxHeight;
+}
+
 export function makePlant(id: number, x: number, y: number, genome: Genome, rng: Rng): Plant {
-  // tall plants: 40..180 px (doubled from 20..90) so crowns reach brighter water
-  const maxHeight = 40 + genome.appearance.bushiness * 140;
+  const maxHeight = plantMaxHeight(genome.appearance.bushiness);
   const height = maxHeight * 0.4;
-  // 2x the old 8*maxHeight: flora pools scale-match the 2x tank
-  const maxEnergy = 16 * maxHeight;
+  const maxEnergy = plantMaxEnergy(maxHeight);
   return {
     id,
     kind: 'plant',

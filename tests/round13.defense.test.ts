@@ -514,15 +514,15 @@ describe('round13 defense: gates', () => {
 
 describe('round13 defense: hidden defenders and fish-only targets', () => {
   it('a HIDDEN herbivore still counter-bites the seekPrey auto-bite', () => {
-    // bushiness 1 -> height 72, foliage radius 22: a size-12 fish at the
-    // foliage center is hidden (cover 1.83 >= 0.6 + 1.2). Predator spawned
+    // bushiness 1 -> height 144, foliage radius 40: a size-12 fish at the
+    // foliage center is hidden (cover 4.8 >= 0.6 + 1.2). Predator spawned
     // first (id 3, pre-seeded seek output), prey id 4 (even) computes hiding
     // on tick 0, BEFORE the step-4 bite.
     const w = new World(3160, { ...QUIET, maxFish: 2, maxPlants: 2 });
     const predator = w.spawnFish(306, 0, fishGenome({ diet: 0.9, size: 1 }, SEEK_PREY_BIAS));
     const prey = w.spawnFish(320, 0, fishGenome({ diet: 0.1 }, INERT_OUTPUTS));
     w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
-    const crownY = w.groundY(320) - 72;
+    const crownY = w.groundY(320) - 144;
     predator.y = crownY;
     prey.y = crownY;
     predator.out[SEEK_PREY_OUT] = 1;
@@ -557,7 +557,7 @@ describe('round13 defense: hidden defenders and fish-only targets', () => {
     function setup(): { plant: FishT extends never ? never : ReturnType<World['spawnPlant']>; seeker: FishT; prey: FishT } {
       const w = new World(3161, { ...QUIET, maxFish: 2, maxPlants: 2 });
       const plant = w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
-      const crownY = w.groundY(320) - 72;
+      const crownY = w.groundY(320) - 144;
       const seeker = w.spawnFish(290, crownY, fishGenome({ diet: 0.5, size: 1 }, SEEK_PREY_BIAS));
       const prey = w.spawnFish(320, crownY, fishGenome({ diet: 0.1 }, INERT_OUTPUTS));
       // two steps: the prey (id 5) computes hiding on tick 1; the seeker's

@@ -110,8 +110,8 @@ describe('stage1 world: 10,000-tick integrity run', () => {
           expect(c.x).toBeLessThanOrEqual(WORLD_W);
           expect(c.y).toBeGreaterThanOrEqual(0);
           expect(c.y).toBeLessThanOrEqual(WORLD_H);
-          expect(c.size).toBeGreaterThanOrEqual(6);
-          expect(c.size).toBeLessThanOrEqual(30);
+          expect(c.size).toBeGreaterThanOrEqual(12);
+          expect(c.size).toBeLessThanOrEqual(60);
           expect(c.energy).toBeGreaterThanOrEqual(0);
           expect(c.energy).toBeLessThanOrEqual(c.maxEnergy + 1e-9);
         }
@@ -201,14 +201,14 @@ describe('stage1 world: stats', () => {
 
 describe('stage1 world: hiding (aggregate cover)', () => {
   // Plants root on the terrain: spawnPlant ignores the y argument and plants
-  // at groundY(x). maxHeight = 40 + 140*bushiness, height starts 0.4*maxHeight.
-  // Dense plant: bushiness 1 -> height 72, foliage center (320, groundY(320) -
-  // 72), foliageRadius 4 + 72*0.25 = 22. Cover at the foliage center =
-  // height/30 = 2.4. Threshold = 0.6 + fish.size/10.
-  it('a small fish inside one dense plant is hidden (cover 2.4 >= 0.6 + 12/10)', () => {
+  // at groundY(x). maxHeight = 80 + 280*bushiness, height starts 0.4*maxHeight.
+  // Dense plant: bushiness 1 -> height 144, foliage center (320, groundY(320) -
+  // 144), foliageRadius 4 + 144*0.25 = 40. Cover at the foliage center =
+  // height/30 = 4.8. Threshold = 0.6 + fish.size/20.
+  it('a small fish inside one dense plant is hidden (cover 4.8 >= 0.6 + 12/20)', () => {
     const w = new World(11, { maxFish: 1 }); // keep the fish floor out of the cover assertions
     w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 }));
-    const small = w.spawnFish(320, w.groundY(320) - 72, fishGenome({ size: 0 })); // size 12, threshold 1.8
+    const small = w.spawnFish(320, w.groundY(320) - 144, fishGenome({ size: 0 })); // size 12, threshold 1.2
     // hiding is computed in the staggered perception pass (id % 2 === tick
     // parity); the two default vents take ids 1 and 2, so this fish (id 3)
     // first gets its hiding value on the second step.
@@ -217,30 +217,30 @@ describe('stage1 world: hiding (aggregate cover)', () => {
     expect(small.hiding).toBe(true);
   });
 
-  it('a large fish is not hidden by a single mid plant (cover ~1.47 < 3.48)', () => {
-    // Mid plant: bushiness 0.5 -> height 0.4*(40+140*0.5) = 44, foliageRadius 15,
-    // cover at the foliage center = 44/30 ≈ 1.47, below the size-28.8 fish's
-    // threshold 0.6 + 28.8/10 = 3.48 (round-12 adult size 12 + 0.6*28).
+  it('a large fish is not hidden by a single mid plant (cover 2.0 < 2.04)', () => {
+    // Mid plant: bushiness 0.25 -> height 0.4*(80+280*0.25) = 60, foliageRadius 19,
+    // cover at the foliage center = 60/30 = 2.0, below the size-28.8 fish's
+    // threshold 0.6 + 28.8/20 = 2.04 (round-12 adult size 12 + 0.6*28).
     const w = new World(11, { maxFish: 1 });
-    w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0.5 }));
-    const large = w.spawnFish(320, w.groundY(320) - 44, fishGenome({ size: 0.6 })); // size 28.8, threshold 3.48
+    w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0.25 }));
+    const large = w.spawnFish(320, w.groundY(320) - 60, fishGenome({ size: 0.6 })); // size 28.8, threshold 2.04
     w.step();
     w.step(); // second step: id-3 fish gets its staggered hiding computation
     expect(large.hiding).toBe(false);
   });
 
   it('a nearby coral pushes a mid fish over the threshold (aggregate cover)', () => {
-    // Mid plant (cover 44/30 ≈ 1.47 at its center) plus a size-30 coral:
-    // the flora anchor gap (2 px, plants+corals cross-type) walks the coral
-    // to x+2. Site x=1852 on seed 11: the round-12 terrain there rises ~24 px
-    // from x to x+2, so the size-20.4 fish (threshold 0.6 + 20.4/10 = 2.64)
-    // sits only ~20 px from the coral center and the coral contributes
-    // 2.5 * (1 - d/60) ≈ 1.67. Plant alone 1.47 and coral alone 1.67 both
-    // stay below the threshold — only the SUM ≈ 3.13 crosses.
+    // Short plant (bushiness 0: height 32, cover 32/30 ≈ 1.07 at its center)
+    // plus a size-24 coral: the flora anchor gap (2 px, plants+corals cross-type)
+    // walks the coral to x+2. Site x=1852 on seed 11: the terrain there rises
+    // ~24 px over 2 px, so the size-20.4 fish (threshold 0.6 + 20.4/20 = 1.62)
+    // sits ~20 px from the coral center and the coral contributes
+    // 2 * (1 - 20/48) ≈ 1.16. Plant alone 1.07 and coral alone 1.16 both stay
+    // below the threshold — only the SUM ≈ 2.23 crosses.
     const w = new World(11, { maxFish: 1 });
-    w.spawnPlant(1852, WORLD_H, plantGenome({}, { bushiness: 0.5 }));
-    w.spawnCoral(1852, WORLD_H - 36, coralGenome({ size: 1 }));
-    const mid = w.spawnFish(1852, w.groundY(1852) - 44, fishGenome({ size: 0.3 }));
+    w.spawnPlant(1852, WORLD_H, plantGenome({}, { bushiness: 0 }));
+    w.spawnCoral(1852, WORLD_H - 36, coralGenome({ size: 0.25 }));
+    const mid = w.spawnFish(1852, w.groundY(1852) - 32, fishGenome({ size: 0.3 }));
     w.step();
     w.step(); // second step: id-3 fish gets its staggered hiding computation
     expect(mid.hiding).toBe(true);

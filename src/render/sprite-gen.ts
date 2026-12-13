@@ -597,12 +597,16 @@ export function plantSprite(genome: Genome, frame: number, heightPx: number): Sp
   const f = wrap(frame, 3);
   const a = genome.appearance;
   const fam = plantFamily(a.hue);
-  const H = clampInt(heightPx, 22, 180);
+  // doubled clamp (was 22..180) with the doubled plant heights
+  const H = clampInt(heightPx, 22, 360);
   const bush = a.bushiness;
-  const amp = H >= 24 ? 2 : 1;
+  const amp = H >= 48 ? 4 : H >= 24 ? 2 : 1;
   const dx = [-amp, 0, amp][f];
 
-  const leafLen = clampInt(3 + a.plantLeaf * 2 + bush * 2, 3, 7);
+  // doubled leaf length/spread (was 3..7) fills the wider canvas at the
+  // doubled heights; the canvas width is height-independent, so the spread
+  // itself carries the 2x width
+  const leafLen = clampInt(6 + a.plantLeaf * 4 + bush * 4, 6, 14);
   // Genome leaf pattern: veins (midrib + edge) / spots (dots) / tip accent,
   // drawn in the patternHue-selected accent tone.
   const pattern = a.patternKind < 1 / 3 ? 0 : a.patternKind < 2 / 3 ? 1 : 2;
@@ -610,7 +614,7 @@ export function plantSprite(genome: Genome, frame: number, heightPx: number): Sp
   // Short plants cap the node spacing so leaves run the whole stem, not
   // just the top (H=22 -> spacing <= 6, i.e. 4+ nodes).
   const nodeGap = Math.max(3, Math.min(Math.round(9 - bush * 5), Math.max(3, Math.round(H / 4))));
-  const pad = leafLen + amp + 2;
+  const pad = leafLen + amp + 4;
   const w = pad * 2 + 3;
   const h = H + 4;
   const cx = Math.floor(w / 2); // stem center; stem spans cx-1..cx+1 (3 px)
@@ -772,7 +776,9 @@ export function coralSprite(genome: Genome, frame: number, sizePx: number): Spri
   const f = wrap(frame, 3);
   const a = genome.appearance;
   const fam = coralFamily(a.hue);
-  const S0 = clampInt(sizePx, 10, 30);
+  // doubled clamp (was 10..30) with the doubled coral sizes; the 2S+9 canvas
+  // width and the S-proportional arm reach then give the doubled sprite width
+  const S0 = clampInt(sizePx, 10, 60);
   const shape = a.coralShape < 1 / 3 ? 0 : a.coralShape < 2 / 3 ? 1 : 2; // branch/fan/knob
   const S = shape === 0 ? Math.max(14, S0) : S0; // branches need room for arms
   const tipDy = [-2, 0, 2][f];
@@ -806,7 +812,7 @@ export function coralSprite(genome: Genome, frame: number, sizePx: number): Spri
     // Branch: 3-5 curved arms rising from the foot, each with 1-2 side nubs
     // and 2-3 interior texture dots — organic, not a bare "I"/"Y".
     const arms = 3 + Math.floor(rng.next() * 3); // 3..5
-    const segs = 2 + (S >= 20 ? 1 : 0);
+    const segs = 2 + (S >= 40 ? 1 : 0); // doubled with the doubled coral sizes
     for (let arm = 0; arm < arms; arm++) {
       const t = arms > 1 ? arm / (arms - 1) : 0.5;
       const armLen = S * (0.55 + 0.25 * (1 - Math.abs(t - 0.5) * 2));
@@ -838,7 +844,7 @@ export function coralSprite(genome: Genome, frame: number, sizePx: number): Spri
     }
   } else if (shape === 1) {
     // Fan: radiating 2 px rays from the foot, middle rays longest.
-    const n = 5 + (S >= 18 ? 2 : 0);
+    const n = 5 + (S >= 36 ? 2 : 0); // doubled with the doubled coral sizes
     for (let k = 0; k < n; k++) {
       const t = n > 1 ? k / (n - 1) : 0.5;
       const angle = Math.PI / 2 + (t - 0.5) * 2.2;
@@ -852,7 +858,7 @@ export function coralSprite(genome: Genome, frame: number, sizePx: number): Spri
   } else {
     // Knob: 2-3 overlapping lobes rising from the foot; the top lobe carries
     // the pulse so frames clearly differ.
-    const lobes = 2 + (S >= 16 ? 1 : 0);
+    const lobes = 2 + (S >= 32 ? 1 : 0); // doubled with the doubled coral sizes
     const r0 = Math.max(3, Math.round(S * 0.28));
     fillDisk(b, bx, floorY - r0 + 1, r0, C_BASE);
     if (lobes >= 3) {

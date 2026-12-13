@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { DT, DEFAULT_CONFIG, WORLD_H } from '../src/core/config';
 import { World } from '../src/sim/world';
 import { ambientAt, basalCost, groundAt, lightAt } from '../src/sim/energy';
+import { plantMaxEnergy, plantMaxHeight } from '../src/sim/entities/plant';
 import { IO } from '../src/sim/genome';
 import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
 import type { Fish, Plant, Seed } from '../src/core/types';
@@ -77,7 +78,7 @@ function photosynthesisOf(p: Plant): number {
   return DEFAULT_CONFIG.photo
     * (0.5 + p.genome.appearance.bushiness)
     * (0.5 + p.genome.appearance.surface)
-    * Math.min(2.2, p.height / 90)
+    * Math.min(2.2, p.height / 180)
     * lightAt(p.y - p.height, DEFAULT_CONFIG)
     * p.brain.efficiency
     * DT;
@@ -87,23 +88,23 @@ function plantBurnCost(p: Plant): number {
     * Math.pow(p.maxHeight * (0.4 + p.genome.appearance.bushiness * 0.6), 0.75) * DT;
 }
 
-/** Seed cost for a plant: clamp(0.12 * maxEnergy, 8, 60). */
+/** Seed cost for a plant: clamp(0.12 * maxEnergy, 16, 120). */
 function seedCostOf(p: Plant): number {
-  return Math.min(60, Math.max(8, 0.12 * p.maxEnergy));
+  return Math.min(120, Math.max(16, 0.12 * p.maxEnergy));
 }
 
 describe('round7 seeds: dropSeed lifecycle', () => {
   it('a plant with dropSeed > 0.5 releases a seed at its foliage center for the configured cost', () => {
     const w = new World(91, { ...QUIET, maxFish: 0, maxPlants: 2, maxSeeds: 8 });
     for (const v of [...w.vents]) w.removeVent(v.id);
-    // bushiness 0: maxHeight 40, height 16, maxEnergy 16*40 = 640 -> 0.12*640
-    // = 76.8 clamps to the SEED_COST_MAX 60, affordable from the 50% start
-    // (320 >= 3*60 = 180). grow/repro/toxin pinned off so height and energy
+    // bushiness 0: maxHeight 80, height 32, maxEnergy 16*80 = 1280 -> 0.12*1280
+    // = 153.6 clamps to the SEED_COST_MAX 120, affordable from the 50% start
+    // (640 >= 3*120 = 360). grow/repro/toxin pinned off so height and energy
     // only move via photo/burn and the drop itself;
     // plant id 3 thinks when tick % 20 === 3 (i.e. on steps 3, 23, ...)
     const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, [], { 6: -100, 7: -100, 8: -100, 9: 5 }));
     const cost = seedCostOf(plant);
-    expect(cost).toBeCloseTo(60, 9);
+    expect(cost).toBeCloseTo(120, 9);
 
     let dropTick = -1;
     let energyBeforeDrop = 0;
@@ -441,8 +442,8 @@ describe('round7 seeds: plant brain shape (5 inputs / 4 outputs, dropSeed = node
     const child = w.plants[w.plants.length - 1];
     expect(child.id).not.toBe(parent.id);
     // spore provision = plantSporeFraction * child maxEnergy
-    // (the flora pools scale-match the 2x tank: maxEnergy = 16 * maxHeight)
-    const childMax = 16 * (40 + child.genome.appearance.bushiness * 140);
+    // (centralized in plant.ts: maxEnergy = 16 * maxHeight, 80..360)
+    const childMax = plantMaxEnergy(plantMaxHeight(child.genome.appearance.bushiness));
     expect(child.energy).toBeCloseTo(DEFAULT_CONFIG.plantSporeFraction * childMax, 6);
     expect(parent.offspring).toBe(1);
   });

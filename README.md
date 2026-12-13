@@ -48,8 +48,10 @@ Production build: `npm run build` then `npm run preview`.
   normalized to the live p95). Vent plumes are hidden while the overlay is on so only nutrient
   green is visible.
 - **Limits panel** (under the top-left stats): population caps for fish (800), plants (320),
-  corals (240), foods (480), corpses (240) and the continuous fish minimum (30) — the caps are
-  4x the original ceilings while the floor is unchanged and the starter population is 4x the
+  corals (240), foods (480), corpses (240) plus **continuous minima for fish (30) and plants
+  (18)** — the caps are
+  4x the original ceilings while the floors are live-editable (a plant floor refills at most eight
+  seedlings per 10 s) and the starter population is 4x the
   original starter (120/48/24). Inputs are
   drafts — edit freely, then press
   `apply new limits`; nothing changes until you apply. An **elite generation** master switch plus
@@ -64,7 +66,10 @@ Production build: `npm run build` then `npm run preview`.
   (bootstrap) genomes or a clone of the selected creature.
 - **Click** a creature to open the inspector: live sprite, genes, energy/age, hiding/excreta,
   species, and a live brain graph with node activations.
-- **Save / load** (localStorage, autosaved every 30 s) and **export / import** JSON files.
+- **Save / load** (localStorage, autosaved every 30 s) and **export / import** JSON files. Saves
+  stay on format v10: old saves without `minPlants` load the 18 default. Flora saved before the
+  round-14 size doubling keeps its saved 80–180 px bodies, so it thins under the new `/180`
+  photosynthesis term — the cost of not rejecting valid v10 saves.
 
 ## Simulation model
 
@@ -103,26 +108,42 @@ Production build: `npm run build` then `npm run preview`.
   `reproEnergy = 0.5` and `young = 0` (single-child litters); saves from before the 2x-tank
   round (format v9) are rejected by version, not silently migrated.
 - **Tank scale**: the world is 2560×1440 (2× the original 1280×720; the canvas CSS-scales to the
-  viewport), with adult fish 12–48 px long.
-- **Scale-matched ecology (2× tank pass)**: the starter population is 4× the old one — 120 fish /
-  48 plants / 24 corals — matching the 4× floor area of the 2560×1440 world (floors and caps
-  unchanged). Fish vision is
-  doubled (`48 + vision·232`, was `24 + vision·116`) so relative sight range is preserved on the
-  2× tank, and every seek behavior range-gates at 400 px. Hiding is size-compensated
-  (`0.6 + size/20`). Fish mass — and with it fish energy (`E_max = storage·m`) — is 2× the
-  original scale (`mass = size²·0.01`, half what the doubled body sizes would imply; corals keep
-  the original mass scale), and flora/food energy pools are 2× to match: plants store
-  `16·maxHeight`, corals `2·storagePerMass·mass`, worms 16 and dragonflies 400 energy. Bite costs
-  are purposeful: manual and `seekPrey` auto-bites pay the attempt cost and cooldown only when a
-  live target is actually bitten (a ≤0-energy fish is refused before cost). `seekPrey` auto-bite
-  is a fish-eater privilege in open water — herbivores
-  auto-bite only hidden prey (their 50 % plant-collateral retaliation case). Cannibalism is
-  kin-gated: a fish-eater (carnivore or omnivore) that kills a fish related within 10 generations
-  (persisted per-fish lineage lists) gets no reward and the carcass takes the normal corpse path;
-  unrelated kills keep the normal reward, except that an unrelated carnivore victim is half-value
-  flesh (the reward is multiplied by 0.5). The committed 3-seed × 3000-tick ecology soak ends at
-  fish 64–127, plants 60–214, corals 49–74 with distinct diet mixes per seed (max pairwise
-  L1 0.46); scratch 5-seed probes agreed.
+  viewport), with adult fish 12–48 px long, plants 80–360 px tall and corals 12–60 px wide. The
+  plant and coral sprites roughly doubled in width with their bodies (plant canvas max 47 px vs
+  25, coral max 129 px vs 69).
+- **Scale-matched ecology (2× tank + round-14 flora pass)**: the starter population is 120 fish /
+  48 plants / 24 corals (4× the original starter for the 4× floor area). Fish vision is doubled
+  (`48 + vision·232`, was `24 + vision·116`) so relative sight range is preserved on the 2× tank,
+  and every seek behavior range-gates at 400 px. Hiding is size-compensated (`0.6 + size/20`).
+  Fish mass — and with it fish energy (`E_max = storage·m`) — is 2× the original scale
+  (`mass = size²·0.01`); flora/food pools match: plants 80–360 px tall store `16·maxHeight`,
+  corals 12–60 px store `2·storagePerMass·mass`, worms 16 and dragonflies 400 energy. Plant bites
+  run through a **0.6 graze scale**, so a successful plant bite returns 1.2× the attempt cost
+  before the eater's own basal/movement bill; omnivore gains are halved on top and the target
+  loses exactly what the eater gains. The **plant floor is live-editable** (`minPlants`, default
+  18, clamped to `maxPlants`) like the fish floor, but maintenance tops up at most **eight
+  seedlings per 600-tick pass**, each at 10 % height / 1 % energy — a bounded extinction valve, not
+  a food faucet. Sparse stands/reefs (below 64 plants / 24 corals) additionally receive a bounded
+  external recruitment subsidy — modeled drift from outside the tank — that fades to zero at the
+  reference density and is bounded by the spore/larva cooldowns. The fish floor is separate;
+  additionally one immigrant enters from a random edge
+  every **10 s**, even above the floor, bounded by `maxFish`. Bite costs are purposeful: manual and
+  `seekPrey` auto-bites pay the attempt cost and cooldown only when a live target is actually
+  bitten (a ≤0-energy fish is refused before cost). `seekPrey` auto-bite is a fish-eater privilege
+  in open water — herbivores auto-bite only hidden prey (their 50 % plant-collateral retaliation
+  case). Cannibalism is kin-gated: a fish-eater (carnivore or omnivore) that kills a fish related
+  within 10 generations (persisted per-fish lineage lists) gets no reward and the carcass takes the
+  normal corpse path; unrelated kills keep the normal reward, except that an unrelated carnivore
+  victim is half-value flesh (the reward is multiplied by 0.5). Measured communities:
+  the committed 3-seed × 3000-tick fish-on soak ends at fish 64–127, plants 60–214, corals 49–74
+  with distinct diet mixes (max pairwise L1 0.46); a 60k × 3-seed settled-constant soak holds
+  plants > 40 in **every** tail sample with fish 34–37, three diet classes in every window and no
+  cap pinning; an adversarial `minPlants=200` world with 400 herbivores peaks at 375 fish and
+  settles to 82 — no runaway. Fishless, the committed 40k band test pins seed 20261 at
+  206–212 plants / 37–51 corals; longer 150k runs put seeds 424242/777777 at 205/15 and 179/30
+  (wide variation is expected), while 20261 later saturates the 320 plant cap with 74 corals. The fixed floor cannot sustain anything like 1,400 herbivores: in the
+  2,000-herbivore adversarial run it injects only 3.6 kE total while the population collapses
+  2,000 → 681.
 - **Kin and edge sensing**: fish brains have an evolvable `visSimilar` input — a closeness-weighted
   measure of how visually similar nearby fish look to themselves — plus `edgeProximity` (−1 left
   wall, 0 center, +1 right wall), signed offsets to the closest plant (`plantDx`, `plantDy`) and
@@ -130,8 +151,8 @@ Production build: `npm run build` then `npm run preview`.
   preference, wall avoidance, depth choice, and plant/coral targeting can all evolve without
   hard-coding. A fish inside a plant's foliage senses and bites that plant even when a coral is
   nearer — foliage feeding takes priority for herbivore-leaning diets.
-- **Plant light competition**: photosynthesis uses absolute crown height (clamped `height/90`) times
-  the depth light gradient, so taller crowns capture more light; plants can grow to 40–180 px
+- **Plant light competition**: photosynthesis uses absolute crown height (clamped `height/180`) times
+  the depth light gradient, so taller crowns capture more light; plants grow to 80–360 px
   (≈2× the previous maximum), while neighbors shade each other and growth pays back over time.
 - **Seeds (fish-assisted plant dispersal)**: plants have a fourth brain output, `dropSeed`. A seed
   costs the plant energy; it floats away from the foliage with a small drift. Half its energy is
@@ -163,7 +184,9 @@ Production build: `npm run build` then `npm run preview`.
 - **Hiding**: aggregate cover — nearby plants and corals contribute cover based on size/proximity;
   a fish hides when summed local cover exceeds `0.6 + size/20`, so several organisms together can
   conceal a larger fish, not just a small fish in one plant. Hidden fish are skipped by predator
-  vision and bites.
+  vision and bites. The doubled flora bodies doubled the cover a full plant/coral contributes
+  (e.g. a dense crown now gives 4.8, not 2.4), so hiding is easier than before; the settled fish-on
+  soaks still retain all three diet classes.
 - **Brains**: NEAT with innovation numbers, add-node/add-connection mutation, crossover by
   innovation matching, and compatibility-based species clustering for diversity tracking.
   Structural mutation can also **remove** connections and input/output nodes, and can add
@@ -226,32 +249,33 @@ tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
 
 ```bash
 npm run typecheck
-npm test           # 470 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, lineage cannibalism, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks
+npm test           # 478 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, lineage cannibalism, plant floor/seedling subsidy, 1-per-10s immigration, doubled flora sizes/sprites, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks
 npm run build
 ```
 
 - Perf gate: 200 fish + 60 plants + 30 corals + 120 foods, median step < 4.5 ms (measured
-  ~4.1 ms median alone; ~4.8–5.8 ms when another test run shares the CPU; a 400-fish probe runs
-  ~5.8 ms; the pre-rework sim was ~29 ms/tick). The 4x-cap probe (800/320/240/480) has a loose
-  60 ms median ceiling plus a load-resistant best-step gate < 25 ms (measured ~24–34 ms median
-  depending on host load, best step ~14–20 ms; the 120-fish fixture runs ~1.9–2.4 ms and the
-  live starter ~1.6–1.8 ms over its first 600 ticks, before the population boom).
+  ~3.5 ms median in the round-14 full suite; ~3.7 ms for the 400-fish probe; ~4.8–5.8 ms when
+  another test run shares the CPU; the pre-rework sim was ~29 ms/tick). The 4x-cap probe
+  (800/320/240/480) has a loose 60 ms median ceiling plus a load-resistant best-step gate < 25 ms
+  (measured ~29.4 ms median, best 19.1 ms; the 120-fish fixture runs ~2.2 ms and the live starter
+  ~2.1 ms over its first 600 ticks, before the population boom).
 - Visual gates: sprite galleries and full-app screenshots were judged by a vision-model reader;
-  fish (all sizes, 1×), corals, plants, palette variety, the vent plume/tank scene, and the
-  inspector all pass.
-- Independent verifier: PASS — 37 files/**470 tests**, tsc/build clean (`index-DEdCYqKn.js`,
-  114.78 kB); verified the evolvable defense chance (0 never draws from the RNG — proven by an
-  exact LCG-state twin — 1 always counters, 0.5 landed 21/40), the 0.5×/0.75× cost tiers and 10%
-  omnivore transfer, no defense chains, and both bite paths refusing a ≤0-energy target before
-  cost/cooldown; kin-gated cannibalism (sibling kill pays nothing + corpse, unrelated carnivore
-  pays half, depth-sum 10/11 boundary) and v10 lineage/defense save defaults; runtime 2× values
-  (plant/coral/worm/dragonfly/fish mass, 2560×1440, 400-px seeks); terrain max adjacent Δ ≤ 3.08 px
-  over five seeds, zero clamping, continuous at 8-px boundaries; the 3-seed ecology gate and an
-  independent 20k-tick soak (peak 147 fish, no carnivore explosion, all state finite, plants ≥ 108
-  and corals ≥ 38 throughout — the fish rode the minFish floor after ~12k ticks on that seed,
-  floor-supported rather than self-sustaining, a known long-run caveat); browser QA shows frozen
-  pause, the 32× control, selection + a reachable defense row in the inspector, and zero console
-  errors; honest 32× measurement was 0.93× effective in software-rendered headless Edge, matching
-  the ceiling caveat above rather than a true 32× at full caps.
+  fish (all sizes, 1×), corals, plants, palette variety, the vent plume/tank scene, the doubled
+  plant/coral sprites and the large-flora tank scene, and the inspector all pass. The short-window
+  limits layout hides the supplemental history card below 720 px so `apply new limits` stays
+  visible.
+- Independent verifier: PASS — 39 files/**478 tests**, tsc/build clean (`index-qN0ET7CL.js`,
+  115.63 kB); verified the live-editable plant floor (max 8 seedlings per 600-tick pass at floors
+  18/200/320; injected 0.48 kE at 18 and 4.65 kE over 160 seedlings at 200/320, versus 464 kE for
+  one legacy adult refill — ~100×), the 1,500-herbivore adversarial collapse (1,904 → 492 with only
+  3.53 kE of floor energy), exact 1-per-600-tick immigration (cap-bounded, `maxFish:0` fishless),
+  `minPlants` persistence clamp/default, plant/coral ranges 80–360 / 12–60 and canvas widths
+  47 / 129, the fishless pins (20261 206–212 plants/37–51 corals at 40k; 424242 68–77/9–12 at 45k;
+  fresh seed 31415 at 60k 98–112/67–72, finite), two 30k fish-on soaks (peaks 217/176, tails
+  30–40 fish with plants above the floor, three diet classes, never near the 800 cap), the
+  `minPlants=200` + 400-herbivore adversarial case (482 → 137), and browser QA: the `plant min`
+  row edited live 18 → 40, pause frozen, 32× control, selection + defense row, zero console
+  errors. Honest 32× ratio was 0.95× in software-rendered headless Edge, within the documented
+  ceiling caveat rather than a true 32× at full caps.
 - Screenshots and galleries live in `tmp/visual-eval/`; verifier screenshots in
-  `tmp/verify-round13/qa/`; the build plan and settle records are in `PLAN.md`.
+  `tmp/verify-round14/qa/`; the build plan and settle records are in `PLAN.md`.

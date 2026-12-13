@@ -37,6 +37,7 @@ const LIMIT_FIELDS = [
   { key: 'maxFoods', label: 'foods max', id: 'limit-max-foods' },
   { key: 'maxCorpses', label: 'corpses max', id: 'limit-max-corpses' },
   { key: 'minFish', label: 'fish min', id: 'limit-min-fish' },
+  { key: 'minPlants', label: 'plant min', id: 'limit-min-plant' },
 ] as const;
 
 type LimitKey = (typeof LIMIT_FIELDS)[number]['key'];
@@ -163,6 +164,7 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
       input.value = String(world.config[field.key]);
       limitDirty.set(field.key, false);
       if (field.key === 'minFish') input.max = String(world.config.maxFish);
+      if (field.key === 'minPlants') input.max = String(world.config.maxPlants);
     }
   }
 
@@ -175,9 +177,10 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
       // A blank/garbled draft keeps the committed value instead of writing NaN.
       drafts.set(field.key, clampLimit(Number.isFinite(parsed) ? parsed : world.config[field.key]));
     }
-    // Resolve the fish floor against the new cap: lowering maxFish pulls
-    // minFish down with it; minFish can never exceed maxFish.
+    // Resolve the floors against the new caps: lowering a cap pulls its floor
+    // down with it; a floor can never exceed its cap.
     drafts.set('minFish', Math.min(drafts.get('minFish')!, drafts.get('maxFish')!));
+    drafts.set('minPlants', Math.min(drafts.get('minPlants')!, drafts.get('maxPlants')!));
     for (const field of LIMIT_FIELDS) {
       world.config[field.key] = drafts.get(field.key)!;
     }
@@ -331,6 +334,7 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
         // Unsaved drafts belong to the user until "apply new limits" is hit.
         if (!limitDirty.get(field.key)) input.value = String(world.config[field.key]);
         if (field.key === 'minFish') input.max = String(world.config.maxFish);
+        if (field.key === 'minPlants') input.max = String(world.config.maxPlants);
       }
       if (document.activeElement !== eliteMaster) eliteMaster.checked = world.config.eliteSpawning;
       for (const field of ELITE_FIELDS) {

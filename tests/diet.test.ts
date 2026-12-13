@@ -163,12 +163,14 @@ function runCase(spec: CaseSpec): void {
   expect(control.biter!.cooldown, `no whiff cooldown ${label}`).toBe(0);
 
   const scale = spec.gainScale ?? 1;
-  // target energies all exceed the transfer here, so the bite is exactly
-  // capped at 2x the attempt cost = cBite * mass * (1 + 2 * biteForce) * 2,
-  // scaled by the diet gain (round 12: omnivores gain exactly half and the
-  // target loses exactly the scaled amount); a refused bite transfers nothing
+  // target energies all exceed the transfer here, so the bite is capped at
+  // 2x the attempt cost = cBite * mass * (1 + 2 * biteForce) * 2, scaled by
+  // the diet gain (omnivores gain exactly half and the target loses exactly
+  // the scaled amount) and, for plants only, the round-14 graze scale 0.6;
+  // a refused bite transfers nothing
+  const graze = spec.target === 'plant' ? 0.6 : 1;
   const transfer = spec.expected === 'transfer'
-    ? Math.min(fed.targetStart, biteCost * 2.0 * scale)
+    ? Math.min(fed.targetStart, biteCost * 2.0 * scale * graze)
     : 0;
 
   if (spec.expected === 'transfer') {
@@ -225,7 +227,7 @@ describe('diet: edibility matrix (bite outcome measured against a control)', () 
   it('herbivore (diet 0.1) cannot bite dragonflies', () => {
     runCase({ biter: { diet: 0.1 }, target: 'dragonfly', expected: 'none' });
   });
-  it('herbivore (diet 0.1) eats plants at the full 2x-attempt transfer', () => {
+  it('herbivore (diet 0.1) eats plants at the full 1.2x-attempt graze transfer', () => {
     runCase({ biter: { diet: 0.1 }, target: 'plant', expected: 'transfer', gainScale: 1 });
   });
   it('herbivore (diet 0.1) eats corals at the full 2x-attempt transfer', () => {
@@ -242,7 +244,7 @@ describe('diet: edibility matrix (bite outcome measured against a control)', () 
   it('omnivore (diet 0.5) eats dragonflies at exactly half the full transfer', () => {
     runCase({ biter: { diet: 0.5 }, target: 'dragonfly', expected: 'transfer', gainScale: 0.5 });
   });
-  it('omnivore (diet 0.5) eats plants at exactly half the full transfer', () => {
+  it('omnivore (diet 0.5) eats plants at exactly half the 1.2x-attempt graze transfer', () => {
     runCase({ biter: { diet: 0.5 }, target: 'plant', expected: 'transfer', gainScale: 0.5 });
   });
   it('omnivore (diet 0.5) eats corals at exactly half the full transfer', () => {
@@ -271,7 +273,7 @@ describe('diet: edibility matrix (bite outcome measured against a control)', () 
 
   // band boundaries: the gates are strict inequalities at 0.33 and 0.67, the
   // gain band is the half-open (0.33, 0.67]
-  it('diet exactly 0.33 is still a herbivore: full-transfer plant, foods and fish refused', () => {
+  it('diet exactly 0.33 is still a herbivore: full plant-graze transfer, foods and fish refused', () => {
     runCase({ biter: { diet: 0.33 }, target: 'plant', expected: 'transfer', gainScale: 1 });
     runCase({ biter: { diet: 0.33 }, target: 'worm', expected: 'none' });
     runCase({ biter: { diet: 0.33, size: 0.5 }, target: 'fish', preySizeGene: 0, expected: 'none' });

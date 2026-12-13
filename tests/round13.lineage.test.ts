@@ -258,14 +258,14 @@ describe('round13 kin rule: related fish-eater kills', () => {
 
 describe('round13 kin rule: herbivore kills never reward', () => {
   it('a herbivore killing a hidden unrelated fish via the auto-bite gains only the plant collateral — never a kill reward — and leaves a corpse', () => {
-    // bushiness 1 -> height 72, foliage radius 22: a size-12 fish at the
+    // bushiness 1 -> height 144, foliage radius 40: a size-12 fish at the
     // foliage center is hidden, which is the ONLY way a herbivore auto-bites
     const w = new World(3430, { ...QUIET, minFish: 0, maxFish: 2, maxPlants: 1, maxCorals: 0 });
     noVents(w);
     const killer = w.spawnFish(306, 0, fishGenome({ diet: 0.1, size: 1, biteForce: 1, defense: 0 }, SEEK_PREY_BIAS));
     const victim = w.spawnFish(320, 0, fishGenome({ defense: 0 }, INERT_OUTPUTS));
     const plant = w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
-    const crownY = w.groundY(320) - 72;
+    const crownY = w.groundY(320) - 144;
     killer.y = crownY;
     victim.y = crownY;
     killer.out[SEEK_PREY_OUT] = 1; // killer id 3 (odd) does not think on tick 0

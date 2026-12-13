@@ -281,15 +281,18 @@ function validateConfig(raw: unknown): WorldConfig {
   if (out.light !== undefined) out.light = gene01(out.light, 'config.light');
   // Clamp the population caps to the World scratch size (0..PANEL_CAP_MAX =
   // 5000): a hand-edited save with a cap above it would overflow the typed
-  // scratch arrays. minFish stays <= maxFish when both are present.
+  // scratch arrays. The floors stay <= their caps when both are present.
   const CAP_MAX = 5000;
-  const capKeys = ['maxFish', 'maxPlants', 'maxCorals', 'maxFoods', 'maxCorpses', 'maxSeeds', 'minFish'] as const;
+  const capKeys = ['maxFish', 'maxPlants', 'maxCorals', 'maxFoods', 'maxCorpses', 'maxSeeds', 'minFish', 'minPlants'] as const;
   for (const key of capKeys) {
     const v = out[key];
     if (v !== undefined) out[key] = Math.max(0, Math.min(CAP_MAX, v));
   }
   if (out.minFish !== undefined && out.maxFish !== undefined) {
     out.minFish = Math.min(out.minFish, out.maxFish);
+  }
+  if (out.minPlants !== undefined && out.maxPlants !== undefined) {
+    out.minPlants = Math.min(out.minPlants, out.maxPlants);
   }
   return out;
 }

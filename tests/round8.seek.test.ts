@@ -288,13 +288,13 @@ describe('round12: seekPrey — chase, auto-bite, kill (no bite output)', () => 
   });
 
   it('a prey standing hidden in a plant is auto-bitten anyway and the plant pays diet-scaled collateral (carnivore 0, omni 25%, herbivore 50%)', () => {
-    // bushiness 1 -> height 72, foliage radius 22: a size-12 fish at the
-    // foliage center is hidden (cover 2.4 >= 0.6 + 1.2); the seeker rests
+    // bushiness 1 -> height 144, foliage radius 40: a size-12 fish at the
+    // foliage center is hidden (cover 4.8 >= 0.6 + 1.2); the seeker rests
     // 30 px away at the same height, inside its 36 px bite range
     const setup = (diet: number): { w: World; plant: ReturnType<World['spawnPlant']>; seeker: ReturnType<World['spawnFish']>; prey: ReturnType<World['spawnFish']> } => {
       const w = new World(97, { ...QUIET, maxFish: 2, maxPlants: 2 });
       const plant = w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
-      const crownY = w.groundY(320) - 72;
+      const crownY = w.groundY(320) - 144;
       const seeker = w.spawnFish(290, crownY, fishGenome(
         { diet, size: 1 },
         [],
@@ -500,7 +500,7 @@ describe('round9: the seekRange gate (all seeks, no lock beyond 400 px)', () => 
 describe('round9: seekPlant / seekSeed steer but never auto-bite', () => {
   it('seekPlant (herbivore) closes on the foliage center; the plant is never bitten', () => {
     const w = new World(88, { ...QUIET, maxFish: 1, maxPlants: 2 });
-    // bushiness 1 -> height 72: the foliage center sits 72 px above the floor
+    // bushiness 1 -> height 144: the foliage center sits 144 px above the floor
     const p = w.spawnPlant(330, WORLD_H, plantGenome({ bushiness: 1 }));
     const f = w.spawnFish(300, w.groundY(300) - 60, fishGenome(
       { diet: 0.2 },
@@ -590,10 +590,10 @@ describe('round9: the idle rule (20 s still, hiding and movement reset)', () => 
 
   it('hiding resets the idle timer: a hidden motionless fish survives past 20 s', () => {
     const w = new World(93, { ...QUIET, maxFish: 1, maxPlants: 2 });
-    // dense plant (bushiness 1, height 72): a size-6 fish at its foliage
-    // center is hidden (cover 2.4 >= 1.2, see the stage1 hiding pins)
+    // dense plant (bushiness 1, height 144): a size-6 fish at its foliage
+    // center is hidden (cover 4.8 >= 1.2, see the stage1 hiding pins)
     w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
-    const f = w.spawnFish(320, w.groundY(320) - 72, fishGenome({}, [], {
+    const f = w.spawnFish(320, w.groundY(320) - 144, fishGenome({}, [], {
       26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: -100,
     }));
     for (let t = 0; t < 1260; t++) w.step();

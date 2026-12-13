@@ -218,7 +218,9 @@ describe('round3 two grids: coral filter feeding drains the WATER grid', () => {
     const cellAtRead = row === floorRow
       ? Math.fround(a1 + aboveAfterPass * DEFAULT_CONFIG.waterSettle)
       : a1;
-    const take = DEFAULT_CONFIG.coralUptake * cellAtRead * (0.5 + c.size / 30) * DT;
+    // surface term uses the doubled MAX_CORAL_SIZE 60 (was 30): a size-12
+    // coral now sits at 0.5 + 12/60, so the same cell feeds a smaller share
+    const take = DEFAULT_CONFIG.coralUptake * cellAtRead * (0.5 + c.size / 60) * DT;
     w.step();
     // the coral reads the stored cell and subtracts its take in float32
     expect(c.energy).toBeCloseTo(before + take * 0.8 - cost, 9);
@@ -282,7 +284,8 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     // Round-13 scale-match tuning: a targetless attempt (findEdible finds
     // nothing edible) pays NOTHING and sets NO cooldown. A connected bite
     // always transfers, so the cost is pinned through the ledger:
-    // delta = basal - cost + transfer, with transfer = 2x the attempt cost.
+    // delta = basal - cost + transfer, with transfer = 1.2x the attempt cost
+    // for plants (round-14 graze scale 0.6).
     const run = (biteForce: number, withTarget: boolean): { delta: number; cooldown: number } => {
       const w = new World(602, { ...ISOLATED, maxFish: 2, maxPlants: withTarget ? 2 : 0 });
       noVents(w);
@@ -306,10 +309,11 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     const burn1 = basalCost(4, DT, DEFAULT_CONFIG);
     const cost0 = DEFAULT_CONFIG.cBite * 1.44 * 1;
     const cost1 = DEFAULT_CONFIG.cBite * 4 * 3;
-    // with a target: basal out, attempt cost out, 2x-attempt transfer in
-    // -> delta (start - energy) = burn + cost - 2*cost = burn - cost
-    expect(run(0, true).delta, 'bf 0 connected ledger').toBeCloseTo(burn0 - cost0, 12);
-    expect(run(1, true).delta, 'bf 1 connected ledger').toBeCloseTo(burn1 - cost1, 12);
+    // with a target: basal out, attempt cost out, 1.2x-attempt plant transfer
+    // in (round-14 graze scale 0.6) -> delta = burn + cost - 1.2*cost
+    // = burn - 0.2*cost
+    expect(run(0, true).delta, 'bf 0 connected ledger').toBeCloseTo(burn0 - 0.2 * cost0, 12);
+    expect(run(1, true).delta, 'bf 1 connected ledger').toBeCloseTo(burn1 - 0.2 * cost1, 12);
     expect(run(0, true).cooldown, 'a connected bite engages the cooldown').toBe(20);
     expect(run(1, true).cooldown).toBe(20);
     // without a target: basal only, no cooldown

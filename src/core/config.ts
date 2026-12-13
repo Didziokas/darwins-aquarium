@@ -30,6 +30,8 @@ export interface WorldConfig {
   idleSpeedThreshold: number;
   /** Continuous minimum fish population (top-up floor, live-editable). */
   minFish: number;
+  /** Continuous minimum plant population (maintenance top-up floor, live-editable). */
+  minPlants: number;
   /** Ambient-energy grid cell size in px. */
   ambientCell: number;
   /** Background worm spawn interval (ticks) and cap. */
@@ -147,15 +149,25 @@ export const DEFAULT_CONFIG: WorldConfig = {
   idleDeathSeconds: 20,
   idleSpeedThreshold: 1,
   minFish: 30,
+  minPlants: 18,
   ambientCell: 32,
   wormInterval: 1200,
   dragonflyInterval: 240,
   basal: 0.05,
-  plantBasal: 0.004,
+  // round-14 size doubling: plant mass doubled, and basal scales with
+  // mass^0.75 (1.68x) — plantBasal drops by the same factor so the burn-to-
+  // income ratio per genome is unchanged (0.004 / 1.68)
+  plantBasal: 0.0024,
   storagePerMass: 40,
   moveCostK: 0.0005,
   drag: 0.9,
-  photo: 17,
+  // round-14 tuning: the doubled stands shade each other harder, so the
+  // fishless flora needs a higher per-plant income to hold ~200 plants.
+  // Third pass: 24 starved plant ESTABLISHMENT on the dispersal-limited seeds
+  // (424242 collapsed to 49, 777777 floor-rode at 18) while seed 20261 still
+  // saturated the cap — its overshoot is a DENSE-stand effect, so it is
+  // braked by shade strength below, not by global income.
+  photo: 27,
   plantReproLo: 0.04,
   plantReproSpan: 0.1,
   // coral establishment pass: healthy residents equilibrate at 0.1-0.3 energy
@@ -164,25 +176,35 @@ export const DEFAULT_CONFIG: WorldConfig = {
   // 30k). The window moves down, mirroring the plantReproLo treatment.
   coralReproLo: 0.05,
   coralReproSpan: 0.1,
+  // round-14: kept at 64 (the doubled bodies reach the valve sooner at the
+  // same radius, so the effective crowding doubled without touching the knob)
   coralCrowdRadius: 64,
-  // raised from 4: with the looser repro window the reef boom-busts
-  // (cCV 0.24) because the crowd valve trips before spawning damps naturally
-  coralCrowdLimit: 6,
+  // round-14: the valve is what sets a DENSE reef's equilibrium (corals sit
+  // on a 1-D shoreline, so limit 8 within 64px packs a stand at ~16-21px
+  // spacing — seed 20261 saturated ~118 corals, far above the 35-70 band).
+  // Limit 3 brakes only saturated reefs (sparse reefs of 6-35 residents sit
+  // well under ~2.4 expected neighbors within the radius and never bind).
+  coralCrowdLimit: 3,
   // establishment pass: the settlement gates floor-rode the fishless reef at
   // MIN_CORALS (long-lived residents, larvae that never settle) — looser
   // water/spacing gates let larvae establish into a real stand
   coralWaterMin: 0.04,
-  // growth gate down too: a settled juvenile in a moderately-fed cell
-  // (0.15..0.3 ambient) must be allowed to grow — intake scales with size,
-  // so growth is how a juvenile escapes the starvation bottleneck
-  coralGrowthWaterMin: 0.15,
+  // growth gate: a settled juvenile in a well-fed cell must be allowed to
+  // grow — intake scales with size, so growth is how a juvenile escapes the
+  // starvation bottleneck. Round-14: raised from 0.15 so only richly fed
+  // cells fund permanent size — doubled bodies burn 2.8x, and stands of many
+  // SMALL corals hold more residents than a few giants on the same flux.
+  coralGrowthWaterMin: 0.22,
   // provisioning pass: settled larvae start near-starved and die before their
   // filter intake ramps up — a real provision bank lets juveniles grow through
   // the bottleneck; the cooldown stays long (1800) because with the lowered
   // repro window a fast valve boom-busts the water budget (cCV 0.24 at 900)
   coralLarvaEnergy: 12,
-  coralReproCooldown: 1800,
-  plantSporeFraction: 0.5,
+  // round-14: 1800 -> 1000. Doubled bodies reproduce from a quadrupled pool,
+  // so the wall-clock cooldown doubles implicitly; 1000 ticks keeps the
+  // larvae-per-resident cadence of the old ~50-stand target.
+  coralReproCooldown: 1000,
+  plantSporeFraction: 0.25,
   coralSpacing: 14,
   floraAnchorGap: 2,
   light: 1,
@@ -196,14 +218,28 @@ export const DEFAULT_CONFIG: WorldConfig = {
   theta: 0.35,
   excretionFrac: 0.5,
   excretaPerMass: 0.15,
-  plantUptake: 0.1,
+  plantUptake: 0.15,
   // coral establishment pass: the fishless reef was vent-input-limited at ~3
   // residents running at 0.01-0.3 energy (starving out after ~100 s) — a
   // stronger filter intake lifts the water-budget carrying capacity; plants
   // are untouched (they photosynthesize from light and feed on the ground grid)
-  coralUptake: 14,
-  plantShadeRadius: 64,
-  plantShadeStrength: 0.57,
+  // round-14 tuning: doubled coral bodies quadrupled their energy pools and
+  // burn; a stronger filter intake lets the reef capture more of each pulsed
+  // feed (dragonfly/worm decay + vents) before it diffuses away. Third pass:
+  // 31 collapsed the marginal 424242 reef to the floor, so 34 is restored —
+  // dense-reef overshoot is braked by the crowd valve below instead.
+  coralUptake: 34,
+  // round-14: 64 -> 48 — the doubled canopies overlap the old radius much
+  // sooner, so a 200-plant stand was shade-floor-bound at ~50; the tighter
+  // radius restores the old relative spacing
+  plantShadeRadius: 48,
+  // round-14 fifth pass: the pass-3 pair (0.75/0.15) was the best fishless
+  // point (20261 at 282/106, off the cap); the establishment failures it
+  // caused on the sparse seeds are addressed by the density-dependent
+  // recruitment aid in world.ts, not by more global income knobs
+  plantShadeStrength: 0.75,
+  // lowered from 0.25 (third pass): the clamp keeps a shaded plant alive, but
+  // a lower clamp lets a saturated stand thin itself toward the band
   plantMinShade: 0.15,
   growthCostK: 3,
   coralGrowthCostK: 60,
@@ -230,4 +266,5 @@ export const PUBLIC_CONFIG: Partial<WorldConfig> = {
   maxCorpses: 240,
   maxSeeds: 320,
   minFish: 30,
+  minPlants: 18,
 };

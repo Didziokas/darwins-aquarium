@@ -304,7 +304,8 @@ describe('round7 elites: performance stats accumulate', () => {
     grazer.energy = 0.5 * grazer.maxEnergy;
     w.step();
     const attempt = DEFAULT_CONFIG.cBite * grazer.mass; // biteForce 0
-    const transfer = Math.min(plant.energy, attempt * 2);
+    // round-14 plant-graze scale 0.6 on the regular 2x-attempt transfer
+    const transfer = Math.min(plant.energy, attempt * 2 * 0.6);
     expect(grazer.foodEnergy, 'the bite transfer lands in foodEnergy').toBeCloseTo(transfer, 9);
     expect(grazer.foodEnergy).toBeGreaterThan(0);
   });

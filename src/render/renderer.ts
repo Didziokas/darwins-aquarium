@@ -135,8 +135,10 @@ const cache = new Map<string, HTMLCanvasElement>();
 // fits the full 4x population working set (~1360 entities x 4 frames ~ 5440
 // keys); it is a CEILING, not a no-churn guarantee — plant size buckets and
 // genome mutations grow the key space beyond the live working set, so some
-// eviction churn remains in long sessions, and the canvases cost tens of MB
-// at the full caps. Lookup stays a plain Map.get.
+// eviction churn remains in long sessions. Round-14 doubled flora bodies grew
+// the canvases ~3-4x in area: at the full caps the flora working set alone is
+// roughly 85-120 MB (320 plants x 4 frames x ~68 KB + 240 corals x 4 x ~37 KB),
+// bounded by this cap. Lookup stays a plain Map.get.
 const CACHE_CAP = 8192;
 
 function spriteCanvas(key: string, make: () => Sprite): HTMLCanvasElement {

@@ -330,8 +330,8 @@ describe('round5: exponential basal costs', () => {
 });
 
 describe('round5: plant size and photosynthesis geometry', () => {
-  it('maxHeight spans 40..180 over the bushiness range (40 + 140*bushiness)', () => {
-    for (const [bush, expected] of [[0, 40], [0.25, 75], [0.5, 110], [1, 180]] as const) {
+  it('maxHeight spans 80..360 over the bushiness range (80 + 280*bushiness)', () => {
+    for (const [bush, expected] of [[0, 80], [0.25, 150], [0.5, 220], [1, 360]] as const) {
       const p = makePlant(1, 100, WORLD_H, plantGenome({}, { bushiness: bush }), makeRng(1));
       expect(p.maxHeight, `bushiness ${bush}`).toBeCloseTo(expected, 9);
       expect(p.height, `bushiness ${bush} starts at 0.4*maxHeight`).toBeCloseTo(expected * 0.4, 9);
@@ -359,22 +359,22 @@ describe('round5: plant size and photosynthesis geometry', () => {
         eta: p.brain.efficiency, // computed brain efficiency, not the legacy trait
       };
     };
-    // min(2.2, height/90): short crown 45 -> 0.5, tall crown 180 -> 2.0
-    const short = run(45);
-    const tall = run(180);
+    // min(2.2, height/180): short crown 90 -> 0.5, tall crown 360 -> 2.0
+    const short = run(90);
+    const tall = run(360);
     expect(tall.gain).toBeGreaterThan(short.gain);
-    // exact contract: gain = photo*(0.5+bush)*(0.5+surface)*min(2.2, h/90)
+    // exact contract: gain = photo*(0.5+bush)*(0.5+surface)*min(2.2, h/180)
     //   * lightAt(y - h)*brainEff*dt - plantBasalCost(mass)^basalMultiplier
     // (single plant: shade factor 1)
     const photo = (r: ReturnType<typeof run>, h: number): number =>
       DEFAULT_CONFIG.photo * (0.5 + 0.5) * (0.5 + 0.5)
-      * Math.min(2.2, h / 90)
+      * Math.min(2.2, h / 180)
       * Math.exp(-DEFAULT_CONFIG.kLight * (r.y - h) / WORLD_H) * DEFAULT_CONFIG.light
       * r.eta * DT;
     const cost = plantBasalCost(short.mass, DT, DEFAULT_CONFIG)
       * (1 + DEFAULT_CONFIG.toxBasalScale * (Math.exp(DEFAULT_CONFIG.toxBasalK * 0) - 1));
-    expect(tall.gain).toBeCloseTo(photo(tall, 180) - cost, 12);
-    expect(short.gain).toBeCloseTo(photo(short, 45) - cost, 12);
+    expect(tall.gain).toBeCloseTo(photo(tall, 360) - cost, 12);
+    expect(short.gain).toBeCloseTo(photo(short, 90) - cost, 12);
   });
 });
 
@@ -570,10 +570,10 @@ describe('round6: foliage feeding bypasses FOV and wins over nearer non-fish tar
     const bareCoral = bare.spawnCoral(320, WORLD_H, coralGenome());
     fed.w.step();
     bare.step();
-    // the bite transfer is exactly 2x the attempt cost (biteForce 0):
-    // cBite * mass * 2 with mass = 40^2 * 0.01 = 16 (scale-match tuning
-    // halved the fish mass scale from 0.02)
-    const transfer = DEFAULT_CONFIG.cBite * 16 * 2;
+    // the bite transfer is 2x the attempt cost (biteForce 0) times the
+    // round-14 plant-graze scale 0.6: cBite * mass * 2 * 0.6 with
+    // mass = 40^2 * 0.01 = 16
+    const transfer = DEFAULT_CONFIG.cBite * 16 * 2 * 0.6;
     expect(fed.plant.energy, 'the plant was bitten').toBeCloseTo(barePlant.energy - transfer, 9);
     expect(fed.coral.energy, 'the nearer coral was NOT bitten').toBeCloseTo(bareCoral.energy, 9);
     // the fish gains the transfer net of basal + attempt cost
@@ -589,32 +589,32 @@ describe('round6: foliage feeding bypasses FOV and wins over nearer non-fish tar
   it('visFood sees the foliage plant through the FOV bypass (the crown center is out of FOV)', () => {
     const { w, grazer } = grazerInFoliage();
     // factory geometry: the fish rests 21 px above the seabed, the foliage
-    // center (height 16) sits 5 px directly ABOVE it. Heading 0 (+x): the
+    // center (height 32) sits 11 px directly ABOVE it. Heading 0 (+x): the
     // dot product with the foliage-center offset is 0 -> the FOV gate would
     // reject the plant; sitting inside the foliage keeps it a food target.
     w.step();
     const visFood = grazer.brain.activationArray[0];
     expect(visFood, 'visFood > 0 through the foliage bypass').toBeGreaterThan(0);
-    // prey distance = the 5 px to the foliage center, vision range 48
-    expect(visFood).toBeCloseTo(1 - 5 / 48, 6);
+    // prey distance = the 11 px to the foliage center, vision range 48
+    expect(visFood).toBeCloseTo(1 - 11 / 48, 6);
   });
 
   it('a closer fish prey still wins over the overlapping plant', () => {
     const w = new World(67, { ...QUIET, maxFish: 3, maxPlants: 1 });
     for (const v of [...w.vents]) w.removeVent(v.id);
-    const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 })); // height 72
+    const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 })); // height 144
     // attacker (id 4, even -> thinks on tick 0): omnivore (eats plants AND
     // fish), big (adult size 40, bite range 36), bite pinned high and movement
     // pinned off, positioned inside the foliage ring but 8 px off the stem:
-    // stem distance 8 < bite range, foliage center (320, groundY-72) is
+    // stem distance 8 < bite range, foliage center (320, groundY-144) is
     // 8*sqrt(2) ~ 11.3 px away -> inside the foliage
-    const attacker = w.spawnFish(328, w.groundY(320) - 64, fishGenome(
+    const attacker = w.spawnFish(328, w.groundY(320) - 136, fishGenome(
       { diet: 0.5, size: 1 }, [[1, 28, 5]], { 26: -100, 27: -100, 28: 5 },
     ));
     attacker.energy = 0.9 * attacker.maxEnergy;
     // prey (id 5): 6 px to the RIGHT of the attacker -> d2 = 36 < 64 = stem
     // d2; pinned still so the distances stay exact through the movement stage
-    const prey = w.spawnFish(334, w.groundY(320) - 64, fishGenome(
+    const prey = w.spawnFish(334, w.groundY(320) - 136, fishGenome(
       { size: 0 }, [], { 26: -100, 27: -100, 28: -10 },
     ));
     prey.energy = 0.5 * prey.maxEnergy;
@@ -634,7 +634,7 @@ function photosynthesisOf(p: Plant): number {
   return DEFAULT_CONFIG.photo
     * (0.5 + p.genome.appearance.bushiness)
     * (0.5 + p.genome.appearance.surface)
-    * Math.min(2.2, p.height / 90)
+    * Math.min(2.2, p.height / 180)
     * Math.exp(-DEFAULT_CONFIG.kLight * (p.y - p.height) / WORLD_H) * DEFAULT_CONFIG.light
     * p.brain.efficiency
     * DT;

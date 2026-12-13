@@ -395,6 +395,15 @@ label {
   outline: 1px solid var(--panel-border);
 }
 
+/* Short windows: the history card at the bottom would overlap the limits
+   panel's apply button; the tank and controls stay the priority, so hide the
+   supplemental sparklines below 720 px of viewport height. */
+@media (max-height: 720px) {
+  .charts {
+    display: none;
+  }
+}
+
 /* Small windows: shrink panels but keep every control usable. */
 @media (max-width: 900px) {
   .panel {

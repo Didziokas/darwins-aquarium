@@ -563,16 +563,32 @@ describe('stage3 sprites: tuned palette + size mapping', () => {
 });
 
 describe('stage3 plant sprite height clamp', () => {
-  it('the rendered plant height clamps to [22, 180] so tiny sprouts and giants both render readably', () => {
+  it('the rendered plant height clamps to [22, 360] so tiny sprouts and giants both render readably', () => {
     // the clamp pins the VISUAL height only: the sim's plant physics
     // (height derived from the appearance genes) is unchanged. The sprite
     // canvas is clampedH + 4 (a 2 px outline margin above and below the
-    // rooted stem), so the canvas heights are 26 / 104 / 184.
+    // rooted stem), so the canvas heights are 26 / 104 / 364.
     const g = randomGenome('plant', makeRng(9), makeInnovationTracker());
     expect(plantSprite(g, 0, 10).h, 'a sprout below the floor renders at H=22').toBe(26);
     expect(plantSprite(g, 0, 22).h, 'the floor value passes through').toBe(26);
     expect(plantSprite(g, 0, 100).h, 'mid heights pass through').toBe(104);
-    expect(plantSprite(g, 0, 180).h, 'the ceiling value passes through').toBe(184);
-    expect(plantSprite(g, 0, 500).h, 'a giant renders at H=180').toBe(184);
+    expect(plantSprite(g, 0, 360).h, 'the ceiling value passes through').toBe(364);
+    expect(plantSprite(g, 0, 500).h, 'a giant renders at H=360').toBe(364);
+  });
+
+  it('the doubled plant/coral bodies roughly double the sprite canvas width', () => {
+    // Round-14 doubled the sim sizes (plants 80..360 px tall, corals 12..60).
+    // Plant width is height-independent, so the leaf spread was doubled:
+    // the old max canvas was 25 px wide; the new max is pad*2+3 = 47 px.
+    const p = randomGenome('plant', makeRng(10), makeInnovationTracker());
+    p.appearance.bushiness = 1;
+    p.appearance.plantLeaf = 1;
+    const wide = plantSprite(p, 0, 360);
+    expect(wide.w, 'plant canvas max width roughly doubles (25 -> 40..55)').toBeGreaterThanOrEqual(40);
+    expect(wide.w).toBeLessThanOrEqual(55);
+    // Coral arm span scales with S: w = 2*S+9. Old max S=30 -> 69; new
+    // max S=60 -> 129, so the canvas width nearly doubles with the body.
+    const c = randomGenome('coral', makeRng(11), makeInnovationTracker());
+    expect(coralSprite(c, 0, 60).w, 'coral max width at S=60').toBe(129);
   });
 });

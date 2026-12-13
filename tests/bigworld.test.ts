@@ -276,7 +276,7 @@ describe('bigworld: food energies and the doubled bite transfer', () => {
     expect(w.spawnDragonfly(200).energy).toBe(400);
   });
 
-  it('a successful plant bite transfers exactly 2x the attempt cost (net-positive)', () => {
+  it('a successful plant bite transfers 1.2x the attempt cost (the 0.6 graze scale)', () => {
     const run = (withPlant: boolean): { energy: number; mass: number; maxEnergy: number; cooldown: number } => {
       const w = new World(208, { ...QUIET, maxFish: 2 }); // dummy + biter [+ plant]
       w.spawnFish(20, 20, fishGenome({})); // parity dummy: the biter (id 4) thinks on step 1
@@ -301,9 +301,10 @@ describe('bigworld: food energies and the doubled bite transfer', () => {
     expect(control.energy, 'control pays basal only (no whiff cost)')
       .toBeCloseTo(start - basalCost(control.mass, 1 / 60, DEFAULT_CONFIG), 9);
     expect(control.cooldown, 'no whiff cooldown').toBe(0);
-    // the connected bite pays the attempt cost and adds exactly 2x it back
-    expect(fed.energy, 'the connected bite adds exactly 2x the attempt cost')
-      .toBeCloseTo(control.energy - biteCost + 2 * biteCost, 9);
+    // the connected plant bite pays the attempt cost and adds back 2x it
+    // scaled by the round-14 plant-graze factor 0.6 (net -0.2x the attempt)
+    expect(fed.energy, 'the connected bite adds 1.2x the attempt cost')
+      .toBeCloseTo(control.energy - biteCost + 2 * 0.6 * biteCost, 9);
   });
 
   it('the fish repro threshold maps to (0.25 + 0.35*repro) * maxEnergy', { timeout: 60_000 }, () => {
