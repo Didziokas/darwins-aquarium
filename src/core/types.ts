@@ -125,4 +125,6 @@ export interface GroundGrid { cols: number; cell: number; values: Float32Array }
 export interface WorldStats {
   tick: number; fish: number; plants: number; corals: number; foods: number;
   corpses: number; births: number; deaths: number; totalFishEnergy: number;
+  /** Fish split by diet class (same bins as the elite archive). */
+  fishHerbivore: number; fishOmnivore: number; fishCarnivore: number;
 }

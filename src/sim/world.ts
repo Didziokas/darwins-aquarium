@@ -876,7 +876,17 @@ export class World {
 
   stats(): WorldStats {
     let totalFishEnergy = 0;
-    for (const f of this.fish) totalFishEnergy += f.energy;
+    let herbivore = 0;
+    let omnivore = 0;
+    let carnivore = 0;
+    for (const f of this.fish) {
+      totalFishEnergy += f.energy;
+      // Same bins as the elite archive, so the graph bands match the sim/UI.
+      const bin = dietBin(f.genome.traits.diet);
+      if (bin === 0) herbivore++;
+      else if (bin === 1) omnivore++;
+      else carnivore++;
+    }
     return {
       tick: this.tick,
       fish: this.fish.length,
@@ -887,6 +897,9 @@ export class World {
       births: this.births,
       deaths: this.deaths,
       totalFishEnergy,
+      fishHerbivore: herbivore,
+      fishOmnivore: omnivore,
+      fishCarnivore: carnivore,
     };
   }
 
@@ -1848,8 +1861,14 @@ export class World {
         && canEatFish(killer.genome.traits.diet)
         && relatedWithin(killer, f);
       if (killer !== undefined && canEatFish(killer.genome.traits.diet) && !kinKill) {
-        // killer takes half the carcass value; the rest dissolves into the bottom
-        let gain = (0.5 * f.maxEnergy + 0.5 * Math.max(0, f.energy))
+        // killer takes half the carcass value; the rest dissolves into the bottom.
+        // The body half must use the victim's CURRENT mass, not its adult
+        // maxEnergy: a newborn is half-size but carries the adult capacity, so
+        // maxEnergy would pay for a full adult body that does not exist and
+        // mint energy (a litter-4 newborn paid killers 4-5x the energy its
+        // body contained). At adult size storagePerMass*mass == maxEnergy.
+        const bodyValue = Math.min(f.maxEnergy, this.config.storagePerMass * f.mass);
+        let gain = (0.5 * bodyValue + 0.5 * Math.max(0, f.energy))
           * dietGainScale(killer.genome.traits.diet);
         if (f.genome.traits.diet > DIET_PLANT_MAX) gain *= 0.5;
         killer.energy = Math.min(killer.maxEnergy, killer.energy + gain);

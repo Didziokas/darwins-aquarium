@@ -228,6 +228,38 @@ describe('round13 kin rule: related fish-eater kills', () => {
       .toBeCloseTo(0.5 * victimEnergyAtDeath(victim), 5);
   });
 
+  it('a newborn kill pays for its CURRENT body, not the adult capacity', () => {
+    // Regression for the carnivore runaway: a newborn is born at half the
+    // parent's size but keeps the ADULT maxEnergy. Paying 0.5*maxEnergy as the
+    // body half handed unrelated killers 4-5x the energy actually in the
+    // newborn (and more than the parent's reproduction cost in a litter).
+    const w = new World(3424, { ...QUIET, minFish: 0, maxFish: 4, maxPlants: 0, maxCorals: 0 });
+    noVents(w);
+    const parent = w.spawnFish(20, 20, fishGenome({ size: 0.5, biteForce: 0.5, defense: 0 }));
+    const killer = w.spawnFish(320, 180, fishGenome(
+      { diet: 0.9, size: 1, biteForce: 1, defense: 0 }, { 28: 5 },
+    ));
+    // unrelated newborn: parent lineage, founder killer
+    const victim = w.spawnFish(
+      327, 180, fishGenome({ size: 0.5, biteForce: 0.5, defense: 0 }),
+      parent.id, 0.5 * parent.size,
+    );
+    killer.energy = 0.5 * killer.maxEnergy;
+    victim.energy = 0.5 * victim.maxEnergy;
+    expect(relatedWithin(killer, victim), 'rig sanity: unrelated').toBe(false);
+    const oldReward = 0.5 * victim.maxEnergy + 0.5 * victimEnergyAtDeath(victim);
+    w.step();
+    expect(w.fish.includes(victim), 'the newborn died of the bite').toBe(false);
+    const currentBody = DEFAULT_CONFIG.storagePerMass * victim.mass;
+    const reward = 0.5 * currentBody + 0.5 * victimEnergyAtDeath(victim);
+    expect(currentBody, 'the body half is the current quarter-mass value')
+      .toBeLessThan(0.5 * victim.maxEnergy);
+    expect(killer.foodEnergy).toBeCloseTo(reward, 9);
+    // the fabricated adult-body half is gone: at 0.5*maxEnergy stored energy
+    // the old reward was 0.75*maxE, the new one is 0.375*maxE
+    expect(killer.foodEnergy).toBeLessThan(oldReward - 0.3 * victim.maxEnergy);
+  });
+
   it('an UNRELATED omnivore kill pays HALF the reward (dietGainScale 0.5), no corpse', () => {
     const { w, killer, victim } = killRig(3422, { diet: 0.5 }, false);
     expect(relatedWithin(killer, victim), 'rig sanity: unrelated').toBe(false);
