@@ -23,30 +23,38 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-/** Structural mutation: perturb weights/toggles, add connection, add node, add/remove delta input, remove connection/node, genes. */
-export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker): void {
+/** Structural mutation: perturb weights/toggles, add connection, add node, add/remove delta input, remove connection/node, genes.
+ *  `scale` is the parent's evolvable mutation level: 1 = the historical rates,
+ *  0 = no mutation at all (the caller returns a clone), 2 = double rates/SDs. */
+export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker, scale = 1): void {
+  if (scale <= 0) return;
+  const s = Math.min(2, scale);
+  const prob = (p: number): number => Math.min(1, p * s);
   for (const c of g.connections) {
-    if (rng.next() < WEIGHT_PERTURB_PROB) {
-      c.weight = clamp(c.weight + rng.gauss(0, WEIGHT_PERTURB_SD), -4, 4);
+    if (rng.next() < prob(WEIGHT_PERTURB_PROB)) {
+      c.weight = clamp(c.weight + rng.gauss(0, WEIGHT_PERTURB_SD * s), -4, 4);
     }
-    if (rng.next() < ENABLE_TOGGLE_PROB) c.enabled = !c.enabled;
+    if (rng.next() < prob(ENABLE_TOGGLE_PROB)) c.enabled = !c.enabled;
   }
   for (const n of g.nodes) {
-    if (n.type !== 'input') n.bias += rng.gauss(0, BIAS_MUTATE_SD);
+    if (n.type !== 'input') n.bias += rng.gauss(0, BIAS_MUTATE_SD * s);
   }
-  if (rng.next() < ADD_CONNECTION_PROB) addConnection(g, rng, tracker);
-  if (rng.next() < ADD_NODE_PROB) addNode(g, rng, tracker);
-  if (rng.next() < ADD_DELTA_INPUT_PROB) addDeltaInput(g, rng, tracker);
-  if (rng.next() < REMOVE_CONNECTION_PROB) removeConnection(g, rng);
-  if (rng.next() < REMOVE_NODE_PROB) removeInputOrOutput(g, rng);
+  if (rng.next() < prob(ADD_CONNECTION_PROB)) addConnection(g, rng, tracker);
+  if (rng.next() < prob(ADD_NODE_PROB)) addNode(g, rng, tracker);
+  if (rng.next() < prob(ADD_DELTA_INPUT_PROB)) addDeltaInput(g, rng, tracker);
+  if (rng.next() < prob(REMOVE_CONNECTION_PROB)) removeConnection(g, rng);
+  if (rng.next() < prob(REMOVE_NODE_PROB)) removeInputOrOutput(g, rng);
   for (const k of TRAIT_KEYS) {
-    if (rng.next() < GENE_MUTATE_PROB) {
-      g.traits[k] = clamp(g.traits[k] + rng.gauss(0, GENE_MUTATE_SD), 0, 1);
+    // the mutation gene is a fish life-history trait; flora keep the 0.5
+    // baseline (skip before the draw so their historical RNG stream is intact)
+    if (k === 'mutation' && g.type !== 'fish') continue;
+    if (rng.next() < prob(GENE_MUTATE_PROB)) {
+      g.traits[k] = clamp(g.traits[k] + rng.gauss(0, GENE_MUTATE_SD * s), 0, 1);
     }
   }
   for (const k of APPEARANCE_KEYS) {
-    if (rng.next() < GENE_MUTATE_PROB) {
-      g.appearance[k] = clamp(g.appearance[k] + rng.gauss(0, GENE_MUTATE_SD), 0, 1);
+    if (rng.next() < prob(GENE_MUTATE_PROB)) {
+      g.appearance[k] = clamp(g.appearance[k] + rng.gauss(0, GENE_MUTATE_SD * s), 0, 1);
     }
   }
 }

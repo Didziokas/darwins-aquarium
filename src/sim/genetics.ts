@@ -12,10 +12,19 @@ export { mutateGenome };
 export { crossoverGenomes };
 export { compatibilityDistance };
 
+/** Parent mutation gene -> mutation-pass scale: 0 -> 0, 0.5 -> 1 (historical), 1 -> 2. */
+export function mutationScale(mutation: number): number {
+  return Math.min(2, Math.max(0, 2 * mutation));
+}
+
 /**
  * Build a newborn genome: sexual crossover against `mate` (parent is the fitter
  * argument) or an asexual clone, then mutate. The child starts with speciesId 0
  * so the species registry re-clusters it at spawn.
+ *
+ * The spawning parent's `mutation` gene scales the whole mutation pass:
+ * 0.5 is the historical 1x rate, 1 is 2x, and 0 returns an exact parent clone
+ * (no crossover, no mutation) — the "all children clones" setting.
  */
 export function offspringGenome(
   parent: Genome,
@@ -23,9 +32,11 @@ export function offspringGenome(
   rng: Rng,
   tracker: InnovationTracker,
 ): Genome {
+  const mutation = Math.min(1, Math.max(0, parent.traits.mutation ?? 0.5));
+  if (mutation <= 0) return cloneGenome(parent);
   const g = mate !== null ? crossoverGenomes(parent, mate, rng, tracker) : cloneGenome(parent);
   g.speciesId = 0;
-  mutateGenome(g, rng, tracker);
+  mutateGenome(g, rng, tracker, mutationScale(mutation));
   return g;
 }
 

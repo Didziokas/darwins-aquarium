@@ -34,7 +34,7 @@ import type { Fish } from '../src/core/types';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1, mutation: 0.5,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -104,6 +104,18 @@ describe('round12 repro: young gene -> litter 2..4', () => {
       expect(clone[0]).toBe(children[0]);
     });
   }
+
+  it('mutation 0 makes the whole litter exact clones of the parent', () => {
+    const { w, spawnParent } = reproWorld(3117, 6);
+    const parent = spawnParent({ young: 1, mutation: 0 });
+    parent.energy = 0.9 * parent.maxEnergy;
+    w.step();
+    const children = w.fish.filter((f) => f.parentId === parent.id);
+    expect(children).toHaveLength(4);
+    for (const c of children) {
+      expect(JSON.stringify(c.genome), `child ${c.id}`).toBe(JSON.stringify(parent.genome));
+    }
+  });
 
   it('a litter is clipped by the fish cap: only the remaining room spawns, offspring += room', () => {
     // dummy + parent + 2 room: a litter-4 breeder spawns exactly the room

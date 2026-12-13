@@ -119,9 +119,12 @@ Production build: `npm run build` then `npm run preview`.
   (capped by each child's adult storage capacity). **One child is an exact clone of the spawning
   parent** (no mutation); the rest take the normal recombined/mutated path. Every child is born at
   **half the parent's current size** and grows linearly to its adult size (12–48 px, from the
-  `size`/`biteForce` genes) over its first 10 s. Hand-edited save files missing these traits default
-  to `reproEnergy = 0.5` and `young = 0` (a two-child litter, the minimum); saves from before the
-  2x-tank round (format v9) are rejected by version, not silently migrated.
+  `size`/`biteForce` genes) over its first 10 s. A third heritable gene, `mutation` (0–1), scales
+  the whole offspring mutation pass: **0 = every child an exact clone, 0.5 = the historical rate,
+  1 = double the mutation probabilities and standard deviations**. Hand-edited save files missing
+  these traits default to `reproEnergy = 0.5`, `young = 0` (a two-child litter, the minimum) and
+  `mutation = 0.5` (1×); saves from before the 2x-tank round (format v9) are rejected by version,
+  not silently migrated.
 - **Tank scale**: the world is 2560×1440 (2× the original 1280×720; the canvas CSS-scales to the
   viewport), with adult fish 12–48 px long, plants 80–360 px tall and corals 12–60 px wide. The
   plant and coral sprites roughly doubled in width with their bodies (plant canvas max 47 px vs
@@ -264,7 +267,7 @@ tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
 
 ```bash
 npm run typecheck
-npm test           # 482 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, lineage cannibalism, plant floor/seedling subsidy, 1-per-10s immigration, doubled flora sizes/sprites, fast-forward history/diet stats, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks
+npm test           # 488 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, two-child clone litters, evolvable mutation rate, lineage cannibalism, plant floor/seedling subsidy, 1-per-10s immigration, doubled flora sizes/sprites, fast-forward history/diet stats, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks
 npm run build
 ```
 

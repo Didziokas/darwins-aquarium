@@ -6,7 +6,7 @@ import { ambientAdd, ambientAt, basalCost } from '../src/sim/energy';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1,
+  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1, mutation: 0.5,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -384,13 +384,14 @@ describe('stage1 world: ambient grid', () => {
     // and the round-16 kill-reward fix (small newborn/adult reward changes
     // shift the long-tail corpse decay by ~2e-7 relative), and the round-17
     // two-child/clone reproduction change (one extra newborn per litter shifts
-    // the same trace by another ~3e-7 relative).
+    // the same trace by another ~3e-7 relative), and the round-18 fish mutation
+    // gene (its extra gene draw changes the fish mutation stream).
     // The 4x-linear-larger world dilutes the pulse across 16x the cells, so
     // the absolute values are far smaller than the round-3 pins — they are
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    expect(seen[2]).toBe(5.541919262875094e-22);
+    expect(seen[2]).toBe(5.541925826197826e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

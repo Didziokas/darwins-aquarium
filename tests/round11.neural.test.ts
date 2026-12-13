@@ -81,7 +81,8 @@ describe('round11: the legacy efficiency trait is gone', () => {
   it('TRAIT_KEYS no longer contains efficiency', () => {
     expect((TRAIT_KEYS as readonly string[]).includes('efficiency')).toBe(false);
     expect(TRAIT_KEYS).toContain('defense');
-    expect(TRAIT_KEYS).toHaveLength(11);
+    expect(TRAIT_KEYS).toContain('mutation');
+    expect(TRAIT_KEYS).toHaveLength(12);
   });
 
   it('randomGenome emits no efficiency value at all (the key is absent)', () => {
@@ -115,7 +116,7 @@ function deltaFishGenome(withOutput27 = true): Genome {
     ],
     traits: {
       size: 0.5, toxicity: 0, resistance: 0, vision: 0.5, repro: 0.5,
-      reproEnergy: 0.5, young: 0, defense: 1, lifespan: 0.5, diet: 0.2, biteForce: 0.5,
+      reproEnergy: 0.5, young: 0, defense: 1, mutation: 0.5, lifespan: 0.5, diet: 0.2, biteForce: 0.5,
     },
     appearance: {
       hue: 0.5, bodyDepth: 0.5, taper: 0.5, tailKind: 0.5, tailLen: 0.5,

@@ -20,6 +20,8 @@ export interface TraitGenes {
   biteForce: number;   // 0..1 -> bite damage (2 + 8*bf) and bite cost cBite*mass*(1 + 2*bf)
   /** 0..1 fish-only -> probability of automatically counter-biting a fish that bites this fish. */
   defense: number;
+  /** 0..1 mutation level: 0 = all children clones, 0.5 = current rates, 1 = 2x rates. */
+  mutation: number;
 }
 export interface AppearanceGenes {
   hue: number;            // 0..1 selects palette family
@@ -120,14 +122,14 @@ export function brainEfficiency(kind: CreatureKind, nodeCount: number, enabledEd
   return Math.min(1.5, Math.max(0.5, eta));
 }
 
-export const TRAIT_KEYS: readonly Exclude<keyof TraitGenes, 'efficiency'>[] = ['size', 'toxicity', 'resistance', 'vision', 'repro', 'reproEnergy', 'young', 'lifespan', 'diet', 'biteForce', 'defense'];
+export const TRAIT_KEYS: readonly Exclude<keyof TraitGenes, 'efficiency'>[] = ['size', 'toxicity', 'resistance', 'vision', 'repro', 'reproEnergy', 'young', 'lifespan', 'diet', 'biteForce', 'defense', 'mutation'];
 
 /**
  * Trait defaults for saves written before a trait existed (validated saves
- * predate the diet, reproEnergy, young and defense genes): diet defaults to
- * dietary neutrality, reproEnergy to the invest midpoint, young to a
- * two-child litter (the minimum), defense to always-defend (the pre-defense
- * behavior).
+ * predate the diet, reproEnergy, young, defense and mutation genes): diet
+ * defaults to dietary neutrality, reproEnergy to the invest midpoint, young to
+ * a two-child litter (the minimum), defense to always-defend (the pre-defense
+ * behavior), mutation to the current 1x rate (0.5).
  * Applied by the persistence validateGenome path.
  */
 export const TRAIT_DEFAULTS: Partial<Record<Exclude<keyof TraitGenes, 'efficiency'>, number>> = {
@@ -135,6 +137,7 @@ export const TRAIT_DEFAULTS: Partial<Record<Exclude<keyof TraitGenes, 'efficienc
   reproEnergy: 0.5,
   young: 0,
   defense: 1,
+  mutation: 0.5,
 };
 export const APPEARANCE_KEYS: readonly (keyof AppearanceGenes)[] = [
   'hue', 'bodyDepth', 'taper', 'tailKind', 'tailLen', 'dorsal', 'finSize',
@@ -169,7 +172,10 @@ export function randomGenome(type: CreatureKind, rng: Rng, tracker: InnovationTr
     }
   }
   const traits = {} as TraitGenes;
-  for (const key of TRAIT_KEYS) traits[key] = rng.next();
+  // mutation is the last TRAIT_KEY and starts at the historical 1x rate
+  // without consuming an RNG draw, so the rest of the genome stream is
+  // unchanged from the pre-mutation-gene worlds.
+  for (const key of TRAIT_KEYS) traits[key] = key === 'mutation' ? 0.5 : rng.next();
   const appearance = {} as AppearanceGenes;
   for (const key of APPEARANCE_KEYS) appearance[key] = rng.next();
   return { type, nodes, connections, traits, appearance, speciesId: 0 };

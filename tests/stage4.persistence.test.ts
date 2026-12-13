@@ -504,18 +504,20 @@ describe('stage4: old saves default round-12 fish fields', () => {
     a.spawnFish(320, 180);
     const doc = JSON.parse(serializeWorld(a));
     const fish = doc.fish[doc.fish.length - 1];
-    // old saves predate birthSize/adultSize and the reproEnergy/young genes
+    // old saves predate birthSize/adultSize and the reproEnergy/young/mutation genes
     delete fish.birthSize;
     delete fish.adultSize;
     delete fish.genome.traits.reproEnergy;
     delete fish.genome.traits.young;
+    delete fish.genome.traits.mutation;
     const b = deserializeWorld(JSON.stringify(doc));
     const loaded = b.fish.find((f) => f.id === fish.id)!;
     // birthSize/adultSize fall back to the saved size (no growth in progress)
     expect(loaded.birthSize).toBe(loaded.size);
     expect(loaded.adultSize).toBe(loaded.size);
-    // reproEnergy invest midpoint, young 0 = the two-child minimum (TRAIT_DEFAULTS)
+    // reproEnergy invest midpoint, young 0 = two-child minimum, mutation 0.5 = 1x
     expect(loaded.genome.traits.reproEnergy).toBe(0.5);
     expect(loaded.genome.traits.young).toBe(0);
+    expect(loaded.genome.traits.mutation).toBe(0.5);
   });
 });
