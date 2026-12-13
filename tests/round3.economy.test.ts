@@ -496,23 +496,24 @@ describe('round3 predation: damage-only bites, costs and health', () => {
 });
 
 describe('round3 spawns: intervals, caps and bands', () => {
-  it('config defaults pin wormInterval 1200 and dragonflyInterval 240', () => {
+  it('config defaults pin wormInterval 1200 and dragonflyInterval 720 (round-20 P1)', () => {
     expect(DEFAULT_CONFIG.wormInterval).toBe(1200);
-    expect(DEFAULT_CONFIG.dragonflyInterval).toBe(240);
+    expect(DEFAULT_CONFIG.dragonflyInterval).toBe(720);
   });
 
-  it('with default intervals a dragonfly appears at tick 240 and a worm at tick 1200', () => {
+  it('with default intervals a dragonfly appears at tick 720 and a worm at tick 1200', () => {
     // maxFish/maxPlants/maxCorals 0 disable the anti-extinction maintenance spawns
     const w = new World(701, { maxFish: 0, maxPlants: 0, maxCorals: 0 });
-    for (let t = 1; t <= 239; t++) w.step();
+    for (let t = 1; t <= 719; t++) w.step();
     expect(w.foods).toHaveLength(0);
-    w.step(); // tick 240
+    w.step(); // tick 720
     expect(w.foods).toHaveLength(1);
     expect(w.foods[0].foodKind).toBe('dragonfly');
-    for (let t = 241; t <= 1199; t++) w.step();
-    // dragonflies from ticks 240/480/720/960 are all still within their
-    // 1800-tick lifetime at tick 1200; only assert the worm arrived
+    for (let t = 721; t <= 1199; t++) w.step();
+    // only the tick-720 dragonfly can exist by tick 1200 (the next would be
+    // at 1440); assert both the dragonfly and the worm arrived
     w.step(); // tick 1200
+    expect(w.foods.filter((f) => f.foodKind === 'dragonfly')).toHaveLength(1);
     expect(w.foods.filter((f) => f.foodKind === 'worm')).toHaveLength(1);
   }, 60_000);
 

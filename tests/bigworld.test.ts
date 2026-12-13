@@ -431,12 +431,16 @@ describe('bigworld: trapezoid tail geometry', () => {
 });
 
 describe('bigworld: water settling pools nutrients above the seabed', () => {
-  it('after a normal run the water column is bottom-heavy, the fullest cell sits at a terrain floor row, and there is no top hotspot', { timeout: 180_000 }, () => {
+  it('after a normal run the water column is bottom-heavy, the fullest cell sits at a terrain floor row, and the top band holds only bounded fly-decay leakage', { timeout: 180_000 }, () => {
     // waterSettle 0.05: each cell passes 5% of its content downward, stopping
     // at the column's seabed row — water must pool just above the terrain
     // instead of spreading up the column or draining under the sand. (A
     // transient top pulse around t=600 from a fish death is acceptable; this
     // pins the settled t=3600 state.)
+    // Round-20 P1 final: food decay now leaks at the food's OWN position, so
+    // uneaten dragonflies hold their ~0.05/s leakage in the TOP band until
+    // eaten or expired — the top quarter is no longer "effectively empty"
+    // (the old < 1% ratio), but it stays a bounded minority of the column.
     const w = new World(212);
     for (let t = 0; t < 3600; t++) w.step();
     const { cols, rows, values } = w.ambient;
@@ -450,12 +454,13 @@ describe('bigworld: water settling pools nutrients above the seabed', () => {
     const q = Math.floor(rows / 4);
     const topQ = rowMean.slice(0, q).reduce((s, v) => s + v, 0) / q;
     const botQ = rowMean.slice(rows - q).reduce((s, v) => s + v, 0) / q;
-    // bottom-heavy: the top quarter holds < 1% of the bottom quarter's mean
-    // (measured ratio ~6e-8 — the top of the column is effectively empty)
-    expect(topQ, 'top-quarter row mean').toBeLessThan(botQ * 0.01);
+    // bottom-heavy: the top quarter holds well under a quarter of the bottom
+    // quarter's mean (measured ratio 0.072 — settling still pools the bulk
+    // above the seabed; the top band's content is decaying-fly leakage)
+    expect(topQ, 'top-quarter row mean').toBeLessThan(botQ * 0.2);
     expect(botQ, 'bottom-quarter row mean is populated').toBeGreaterThan(0);
     // the fullest cell in the whole grid sits at its column's seabed row
-    // (measured: row 42 = floorRow 42), not at the bottom grid row 44 (which
+    // (measured: row 40 = floorRow 40), not at the bottom grid row 44 (which
     // would mean nutrients drained under the sand) nor at the top
     let maxI = 0;
     for (let i = 1; i < values.length; i++) if (values[i] > values[maxI]) maxI = i;
@@ -463,13 +468,14 @@ describe('bigworld: water settling pools nutrients above the seabed', () => {
     const maxCol = maxI % cols;
     const floorRow = Math.min(rows - 1, Math.floor(w.groundY((maxCol + 0.5) * cell) / cell));
     expect(maxRow, 'fullest cell at the terrain floor row').toBe(floorRow);
-    // no top hotspot: the hottest top-quarter cell is negligible next to the
-    // global maximum (measured ~1.8e-6 vs ~6.0)
+    // the hottest top-quarter cell is decaying-fly leakage, bounded well
+    // below the global maximum (measured 2.49 vs 13.5 = 0.18 of it)
     let topMax = 0;
     for (let r = 0; r < q; r++) {
       for (let c = 0; c < cols; c++) topMax = Math.max(topMax, values[r * cols + c]);
     }
-    expect(topMax, 'no top-quarter hotspot').toBeLessThan(0.01 * values[maxI]);
+    expect(topMax, 'the top-quarter hotspot stays a bounded minority')
+      .toBeLessThan(0.5 * values[maxI]);
   });
 });
 

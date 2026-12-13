@@ -1,6 +1,7 @@
 /**
  * Stage 4 excretion (round 3): there is no feces food entity any more. Each
- * fish tick accumulates excretionFrac (0.5) * basalCost into Fish.excreta; once
+ * fish tick accumulates excretionFrac (round-20 P1: 0.35) * basalCost into
+ * Fish.excreta; once
  * the accumulated energy reaches excretaPerMass (0.15) * mass it dissolves
  * directly into the GROUND grid at the fish's x and the accumulator resets.
  * No food entity is created and the fish gains nothing from its excrement.

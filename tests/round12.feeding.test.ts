@@ -24,7 +24,7 @@
 import { describe, expect, it } from 'vitest';
 import { DT, DEFAULT_CONFIG, WORLD_H } from '../src/core/config';
 import { World } from '../src/sim/world';
-import { basalCost, moveCost } from '../src/sim/energy';
+import { ambientAt, basalCost, moveCost } from '../src/sim/energy';
 import { IO } from '../src/sim/genome';
 import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
 
@@ -480,5 +480,70 @@ describe('round12: kill rewards — carnivore full, omnivore half, herbivore not
     const expected = (0.5 * preyMaxEnergy + 0.5 * carcassEnergy) * 0.5;
     expect(killer.foodEnergy).toBeCloseTo(expected, 9);
     expect(corpsesAfter).toBe(0);
+  });
+});
+
+/**
+ * Round-20 P1 final: food decay leaks into the water cell at the food's OWN
+ * position (worms always did; dragonflies previously leaked straight into the
+ * BOTTOM water cell under their x — a fish-present-only ground-flux amplifier
+ * that subsidized the reef from uneaten flies). The leak is the only ambient
+ * injection in a quiet fishless world, so the grid total pins the leak amount
+ * exactly: total = leaked * ambientDecay (decay runs after the diffusion).
+ */
+describe('round20 P1 final: food decay leaks at the food\'s own position', () => {
+  it('a decaying dragonfly leaks into its own top-band cell, never the bottom cell under its x', () => {
+    const w = new World(3120, {
+      ...QUIET, maxFish: 0, maxPlants: 0, maxCorals: 0,
+    });
+    const fly = w.spawnDragonfly(640, 180); // mid top-band cell, center-ish
+    const e0 = fly.energy;
+    expect(e0).toBe(400);
+    w.step();
+    const leaked = e0 * 0.05 * DT; // ORGANIC_DECAY_RATE 0.05 / s
+    // the fly's post-step position cell received the leak
+    expect(ambientAt(w.ambient, fly.x, fly.y), 'the leak landed at the fly')
+      .toBeGreaterThan(0);
+    // the old bug: the whole leak went to the BOTTOM water cell under fly.x
+    expect(ambientAt(w.ambient, fly.x, WORLD_H - 1), 'the bottom cell stays empty')
+      .toBe(0);
+    // conservation: the leaked energy (minus one grid decay tick) stacks on
+    // the valley vents' own per-tick injection, measured by a bare same-seed
+    // control world (the only other ambient source in a fishless world)
+    const bare = new World(3120, {
+      ...QUIET, maxFish: 0, maxPlants: 0, maxCorals: 0,
+    });
+    bare.step();
+    let ventTotal = 0;
+    for (const v of bare.ambient.values) ventTotal += v;
+    let total = 0;
+    for (const v of w.ambient.values) total += v;
+    expect(total).toBeCloseTo(ventTotal + leaked * DEFAULT_CONFIG.ambientDecay, 5);
+    // the fly itself paid exactly the leak
+    expect(fly.energy).toBeCloseTo(e0 - leaked, 9);
+  });
+
+  it('a decaying worm leaks into its own bottom cell (unchanged behavior, pinned for symmetry)', () => {
+    const w = new World(3121, {
+      ...QUIET, maxFish: 0, maxPlants: 0, maxCorals: 0,
+    });
+    const worm = w.spawnWorm(640);
+    const e0 = worm.energy;
+    w.step();
+    const leaked = e0 * 0.05 * DT;
+    expect(ambientAt(w.ambient, worm.x, worm.y), 'the leak landed at the worm')
+      .toBeGreaterThan(0);
+    expect(ambientAt(w.ambient, worm.x, 6), 'the top band stays empty under a worm')
+      .toBe(0);
+    // conservation against the same-seed bare control (vent injection)
+    const bare = new World(3121, {
+      ...QUIET, maxFish: 0, maxPlants: 0, maxCorals: 0,
+    });
+    bare.step();
+    let ventTotal = 0;
+    for (const v of bare.ambient.values) ventTotal += v;
+    let total = 0;
+    for (const v of w.ambient.values) total += v;
+    expect(total).toBeCloseTo(ventTotal + leaked * DEFAULT_CONFIG.ambientDecay, 5);
   });
 });

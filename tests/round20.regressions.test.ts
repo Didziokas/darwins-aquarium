@@ -135,15 +135,16 @@ describe('round20 two-resource growth: the nutrient pool gates the build', () =>
         expect(p.nutrient, 'the pool paid exactly 4 E per grown px and is drained')
           .toBeCloseTo(Math.max(0, nMid - 4 * dh), 12);
         // energy ledger on the growth tick: photosynthesis (crown at the
-        // pre-growth height, step 5) minus the benefit-matched growth cost
-        // whose light factor is evaluated at the POST-growth crown (step 13
-        // raises the height before pricing the tissue); no neighbors -> shade 1
+        // pre-growth height, step 5) minus the growth cost. Round-20 P1/P2:
+        // the cost is NO LONGER multiplied by lightAt — tissue is priced the
+        // same in the dark, so zero-light growth still consumes energy; no
+        // neighbors -> shade 1.
         const la = lightAtCrown(p.y - hPrev, DEFAULT_CONFIG.light);
         const photo = DEFAULT_CONFIG.photo * (0.5 + 0.5) * (0.5 + 0.5)
           * Math.min(2.2, 0.45 + hPrev / 180)
           * la * p.brain.efficiency * DT;
         const growthCost = DEFAULT_CONFIG.growthCostK * (0.5 + 0.5) * (0.5 + 0.5)
-          * lightAtCrown(p.y - p.height, DEFAULT_CONFIG.light) * p.brain.efficiency * dh;
+          * p.brain.efficiency * dh;
         expect(p.energy - ePrev, 'photo gain minus the growth cost').toBeCloseTo(photo - growthCost, 11);
       }
     }
@@ -154,6 +155,41 @@ describe('round20 two-resource growth: the nutrient pool gates the build', () =>
     w.ground.values.fill(0);
     w.step();
     expect(p.height).toBe(h);
+  });
+
+  it('zero-light growth still costs energy: the dark plant pays the full tissue price with no photosynthesis', { timeout: 30_000 }, () => {
+    // Round-20 P1/P2 regression: the growth cost is NOT multiplied by lightAt.
+    // In a zero-light world the ONLY energy flow is the growth cost, so the
+    // plant must LOSE exactly growthCostK * (0.5+b) * (0.5+s) * shade * eff
+    // * dh while it grows — growth in the dark is funded by stored energy,
+    // never free.
+    const w = new World(53, { ...QUIET, light: 0, plantBasal: 0 });
+    const p = w.spawnPlant(320, WORLD_H, growGenome());
+    p.energy = 1000;
+    p.nutrient = 40; // pool/4 >> the per-tick drive: the grow output caps dh
+    let pinned = false;
+    for (let t = 0; t < 12 && !pinned; t++) {
+      w.ground.values.fill(0); // fixture isolation: no uptake, no photo anyway
+      const hPrev = p.height;
+      const ePrev = p.energy;
+      w.step();
+      if (p.height > hPrev) {
+        pinned = true;
+        const grow = p.out[0];
+        // no neighbors -> shade 1; the pool is large so the drive caps dh
+        // (nMid = the pool after this tick's upkeep, as in the source order)
+        const mass = hPrev * (0.4 + 0.5 * 0.6);
+        const upkeep = 0.0033 * Math.pow(mass, 0.75) * DT;
+        const dh = Math.min(2 * grow * DT, p.maxHeight - hPrev, (40 - upkeep) / 4);
+        expect(p.height - hPrev, 'the plant grew in total darkness').toBeCloseTo(dh, 12);
+        const cost = DEFAULT_CONFIG.growthCostK * (0.5 + 0.5) * (0.5 + 0.5)
+          * p.brain.efficiency * dh;
+        expect(p.energy, 'zero-light growth consumes energy').toBeLessThan(ePrev);
+        expect(ePrev - p.energy, 'exactly the light-free tissue price')
+          .toBeCloseTo(cost, 11);
+      }
+    }
+    expect(pinned, 'the plant grew on its first think tick').toBe(true);
   });
 
   it('a dying plant returns its whole nutrient pool to the ground cell at its x', { timeout: 30_000 }, () => {

@@ -556,3 +556,88 @@ describe('stage4: old saves default round-12 fish fields', () => {
     expect(loaded.genome.traits.mutation).toBe(0.5);
   });
 });
+
+/**
+ * Round-20 P2: the old-plant-IO migration fires only when the genome carries
+ * BOTH old signatures — no 'input' node with id 6..8 AND no 'output' node with
+ * id >= 10. A new-format genome that structurally lost outputs 10..12 (output
+ * 9 survives, inputs 6..8 present) used to be misread as pre-round-19 and
+ * remapped (its surviving grow output 9 became 12, its inputs 6..8 became
+ * 9..11); the dual-signature test leaves it untouched.
+ */
+describe('stage4: plant IO migration needs BOTH old signatures', () => {
+  /** Hand-build a plant genome JSON of the given node ids, keeping the
+   *  traits/appearance of the reference plant so validation passes. */
+  function plantGenomeJson(
+    base: { traits: unknown; appearance: unknown },
+    inputs: number[],
+    outputs: number[],
+    conns: Array<[number, number]>,
+    biases: Record<number, number> = {},
+  ) {
+    return {
+      type: 'plant',
+      nodes: [
+        ...inputs.map((id) => ({ id, type: 'input', bias: biases[id] ?? 0 })),
+        ...outputs.map((id) => ({ id, type: 'output', bias: biases[id] ?? 0 })),
+      ],
+      connections: conns.map(([from, to], i) => ({ innovation: i, from, to, weight: 2, enabled: true })),
+      traits: base.traits,
+      appearance: base.appearance,
+    };
+  }
+
+  function plantDoc(): { doc: any; plant: any } {
+    const a = buildWorld();
+    a.spawnPlant(320, 100);
+    const doc = JSON.parse(serializeWorld(a)) as any;
+    const plant = doc.plants[doc.plants.length - 1];
+    return { doc, plant };
+  }
+
+  it('a true old-format genome (inputs 1..5, outputs 6..9) is still remapped +3 with inputs 6..8 inserted', () => {
+    const { doc, plant } = plantDoc();
+    plant.genome = plantGenomeJson(plant.genome, [1, 2, 3, 4, 5], [6, 7, 8, 9], [[1, 6]]);
+    delete plant.brainPrev; // old saves predate the delta memory
+    const b = deserializeWorld(JSON.stringify(doc));
+    const g = b.plants.find((p) => p.id === plant.id)!.genome;
+    expect(g.nodes.map((n) => n.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    // the inserted sensors carry bias 0; the outputs sit at 9..12
+    expect(g.nodes.filter((n) => n.type === 'input').map((n) => n.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(g.nodes.filter((n) => n.type === 'output').map((n) => n.id)).toEqual([9, 10, 11, 12]);
+    expect(g.nodes.find((n) => n.id === 6 && n.type === 'input')!.bias).toBe(0);
+    // the connection followed the remap: old grow output 6 -> new grow 9
+    expect(g.connections.map((c) => [c.from, c.to])).toEqual([[1, 9]]);
+  });
+
+  it('a new-format genome that lost outputs 10..12 (inputs 6..8, output 9 only) is NOT remapped', () => {
+    const { doc, plant } = plantDoc();
+    plant.genome = plantGenomeJson(
+      plant.genome, [1, 2, 3, 4, 5, 6, 7, 8], [9], [[2, 9]],
+      { 6: 0.1, 7: 0.2, 8: 0.3, 9: 0.4 },
+    );
+    delete plant.brainPrev;
+    const b = deserializeWorld(JSON.stringify(doc));
+    const g = b.plants.find((p) => p.id === plant.id)!.genome;
+    // the ids are untouched: no +3 shift, no inserted sensors, no duplicate ids
+    expect(g.nodes.map((n) => n.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(g.nodes.filter((n) => n.type === 'input').map((n) => n.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(g.nodes.filter((n) => n.type === 'output').map((n) => n.id)).toEqual([9]);
+    // the round-19 sensor biases and the surviving grow output survive verbatim
+    expect(g.nodes.find((n) => n.id === 6)!.bias).toBe(0.1);
+    expect(g.nodes.find((n) => n.id === 9)!.bias).toBe(0.4);
+    expect(g.connections.map((c) => [c.from, c.to])).toEqual([[2, 9]]);
+  });
+
+  it('a genome with an output >= 10 but no inputs 6..8 is NOT remapped (either signature suffices)', () => {
+    const { doc, plant } = plantDoc();
+    plant.genome = plantGenomeJson(plant.genome, [1, 2, 3, 4, 5], [9, 10], [[1, 10]], { 10: 0.7 });
+    delete plant.brainPrev;
+    const b = deserializeWorld(JSON.stringify(doc));
+    const g = b.plants.find((p) => p.id === plant.id)!.genome;
+    expect(g.nodes.map((n) => n.id)).toEqual([1, 2, 3, 4, 5, 9, 10]);
+    expect(g.nodes.filter((n) => n.type === 'output').map((n) => n.id)).toEqual([9, 10]);
+    expect(g.nodes.find((n) => n.id === 10)!.bias).toBe(0.7);
+    expect(g.connections.map((c) => [c.from, c.to])).toEqual([[1, 10]]);
+  });
+});

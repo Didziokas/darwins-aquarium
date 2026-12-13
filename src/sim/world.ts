@@ -172,6 +172,12 @@ const PLANT_NUTRIENT_PER_PX = 4; // nutrient E per px grown (round-20 keeps 4:
 // endow ~130 E, lifespan ~6000 s -> N* ~ 100 fishless; fish excreta/corpses
 // roughly double F -> N* ~ 200 with fish. This burn is what makes NUTRIENTS
 // (not anchors, not light) set the flora's carrying capacity.
+// Round-20 P1a: 0.0033 kept. Probed 0.0036 (+9%): the fish-on equilibrium is
+// recruitment/grazing-bound, not demand-bound — the dense-seed 60k tail came
+// back 208 vs 193 (within the +-15-plant run chaos), so the burn raise bought
+// nothing and only thinned fishless. The binding fish-present levers proved
+// to be root capture (plantUptake) and the dragonfly bed-leak (see the food
+// decay comment).
 const PLANT_NUTRIENT_UPKEEP = 0.0033;
 export const SEED_NUTRIENT_ENDOW = 0.08; // fraction of the child's nutrientMax that a
 // spore parent pays (and the child banks) / a seed carries for its seedling —
@@ -985,9 +991,17 @@ export class World {
    * the top-up: birth is never free. The normal reproduce-output pipeline
    * (step 7) is untouched and does not share this cooldown. If the cap or the
    * cooldown blocks the birth, the gain clamps as before (excess lost).
+   * When the overflow itself exceeds the child's whole pool (overflow >
+   * child.maxEnergy), childE caps at child.maxEnergy and the excess is LOST —
+   * cap-safe by construction (child at its own cap, parent clamped at max);
+   * the parent stays at its maxEnergy, having paid nothing in that case.
    * Called from every eating gain site (bite transfer, passive seed share,
    * dragonfly swallow, predation kill reward, plant collateral); NOT from the
-   * defensive counter-bite (that is a wound refund, not food).
+   * defensive counter-bite (that is a wound refund, not food). The plant
+   * collateral site is wired for symmetry but cannot overflow by
+   * construction: its amount is capped at 0.5x the regular transfer (=
+   * plantCollateralFactor max) while the fish has just paid that same bite
+   * cost, so energy + amount <= the pre-bite energy <= maxEnergy.
    */
   private gainEnergy(f: Fish, gain: number): void {
     if (gain <= 0) return;
@@ -1085,8 +1099,14 @@ export class World {
     mix(this.tick);
     for (const f of this.fish) {
       mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.heading); mix(f.energy);
+      mix(f.autoReproAt); // round-20: overflow-repro cooldown state is sim state
     }
-    for (const p of this.plants) { mix(p.id); mix(p.x); mix(p.y); mix(p.height); mix(p.energy); }
+    for (const p of this.plants) {
+      mix(p.id); mix(p.x); mix(p.y); mix(p.height); mix(p.energy);
+      // round-19/20: the nutrient pool is real sim state (two-resource model) —
+      // a hash blind to it can equalize worlds with different pools
+      mix(p.nutrient); mix(p.nutrientMax);
+    }
     for (const c of this.corals) { mix(c.id); mix(c.x); mix(c.y); mix(c.size); mix(c.energy); }
     for (const f of this.foods) { mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.energy); }
     for (const s of this.seeds) { mix(s.id); mix(s.x); mix(s.y); mix(s.vx); mix(s.vy); mix(s.energy); }
@@ -1675,9 +1695,16 @@ export class World {
       fd.age += dt;
       const leaked = fd.energy * ORGANIC_DECAY_RATE * dt;
       fd.energy -= leaked;
-      // dragonflies live in the top band, but their nutrients sink: leak and
-      // death energy goes into the bottom water cell under their x
-      const leakY = fd.foodKind === 'dragonfly' ? this.groundY(fd.x) - 2 : fd.y;
+      // Food decay leaks into the water cell at the food's own position.
+      // Round-20 P1a: dragonflies previously leaked straight into the BOTTOM
+      // water cell under their x ("nutrients sink") — at 0.05/s x 400 E that
+      // is ~20 E/s per standing fly injected at coral-filter height, a
+      // fish-present-only ground-flux amplifier (reef detritus -> plant
+      // roots). Surface leakage decays in the top band before it can reach
+      // the reef, so an uneaten dragonfly no longer subsidizes the flora;
+      // eaten ones still recirculate through fish metabolism (excreta and
+      // corpses) as any prey does.
+      const leakY = fd.y;
       ambientAdd(this.ambient, fd.x, leakY, leaked);
       if (fd.energy <= 0 || fd.age > fd.ttl) {
         if (fd.energy > 0) ambientAdd(this.ambient, fd.x, leakY, fd.energy);
@@ -2020,15 +2047,17 @@ export class World {
         if (dh > 0) {
           p.height += dh;
           if (p.height > p.maxHeightReached) p.maxHeightReached = p.height;
-          // benefit-matched growth cost: the same factors as the photosynthesis
-          // rate per px at the crown (light * shade * surface genes), scaled by
-          // growthCostK — growing a px costs roughly what that px earns over the
-          // payback horizon encoded in growthCostK, so no height is strictly
-          // dominant and crowded plants do not grow into their own shade
+          // benefit-matched growth cost: like the photosynthesis rate per px
+          // (shade * surface genes) scaled by growthCostK — growing a px costs
+          // roughly what that px earns over the payback horizon encoded in
+          // growthCostK, so no height is strictly dominant and crowded plants
+          // do not grow into their own shade. Round-20 fix: the crown LIGHT
+          // factor is NOT in the cost — a zero-light (deep-water) plant must
+          // still pay energy to grow, otherwise growth there is energy-free
+          // and only gated by nutrient.
           p.energy -= this.config.growthCostK
             * (0.5 + p.genome.appearance.bushiness)
             * (0.5 + p.genome.appearance.surface)
-            * lightAt(p.y - p.height, this.config)
             * this.shadeOf(p, pi, this.config)
             * p.brain.efficiency
             * dh;

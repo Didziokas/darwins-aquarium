@@ -388,13 +388,17 @@ describe('stage1 world: ambient grid', () => {
     // gene (its extra gene draw changes the fish mutation stream), and the
     // round-19 plant anchor gene (its extra appearance-gene draw shifts the
     // elite-spawn mutation stream, re-rolling the floor fish and their grid
-    // feeding — the third checkpoint moved by ~1e-27 absolute, ~5e-6 relative).
+    // feeding — the third checkpoint moved by ~1e-27 absolute, ~5e-6 relative),
+    // and the round-20 P1/P2 economy retune (plantUptake 0.25 / excretionFrac
+    // 0.35 change the fish/plant metabolism feeding the grid — the third
+    // checkpoint moved again by ~1.5e-28 absolute, ~2.7e-7 relative; the first
+    // two checkpoints are unchanged).
     // The 4x-linear-larger world dilutes the pulse across 16x the cells, so
     // the absolute values are far smaller than the round-3 pins — they are
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    expect(seen[2]).toBe(5.541920272617053e-22);
+    expect(seen[2]).toBe(5.541918758004115e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

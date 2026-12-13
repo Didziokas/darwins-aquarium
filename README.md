@@ -1,6 +1,6 @@
 # Darwin's Aquarium
 
-A 2D evolution aquarium sandbox: fish, plants, and corals live in a 1280×720 pixel tank, forage,
+A 2D evolution aquarium sandbox: fish, plants, and corals live in a 2560×1440 pixel tank, forage,
 reproduce, and evolve NEAT-style neural networks under ecological pressure. Procedural pixel-art
 creatures are generated from their genes — no external art assets.
 
@@ -61,10 +61,10 @@ Production build: `npm run build` then `npm run preview`.
   normalized to the live p95). Vent plumes are hidden while the overlay is on so only nutrient
   green is visible.
 - **Limits panel** (under the top-left stats): population caps for fish (800), plants (320),
-  corals (240), foods (480), corpses (240) plus **continuous minima for fish (30) and plants
-  (18)** — the caps are
-  4x the original ceilings while the floors are live-editable (a plant floor refills at most eight
-  seedlings per 10 s) and the starter population is 4x the
+  corals (30), foods (480), corpses (240) plus **continuous minima for fish (30) and plants
+  (18)** — fish/plants keep the 4x original ceilings; the coral cap was cut to 30 in the round-20
+  P1 pass so reef detritus cannot push the plant stand past 200. Floors are live-editable (a plant
+  floor refills at most eight seedlings per 10 s) and the starter population is 4x the
   original starter (120/48/24). Inputs are
   drafts — edit freely, then press
   `apply new limits`; nothing changes until you apply. An **elite generation** master switch plus
@@ -135,11 +135,15 @@ Production build: `npm run build` then `npm run preview`.
   (`offspringGenome`, so the `mutation` gene applies: an exact clone at 0). The child is endowed
   `max(overflow, 15 % of the child's maxEnergy)` and the parent pays any top-up above the
   overflow out of its own store, so **parent + child gain equals the bite gain exactly** (energy
-  is conserved; an overflow larger than the child's whole pool loses the excess as before). A
+  is conserved; an overflow larger than the child's whole pool loses the excess — the child caps
+  at its own `maxEnergy`, the parent stays full, nothing is minted). A
   saturated fish therefore drops by up to the 15 % minimum endowment below its cap on an overflow
   birth — reproduction is never free. This applies to every eating gain (plant/coral/food bites,
   passive seed share, dragonfly swallow, predation kill reward, plant collateral) but not to the
-  defensive counter-bite; the regular brain-driven reproduce pipeline above is unchanged.
+  defensive counter-bite; the regular brain-driven reproduce pipeline above is unchanged. The
+  plant-collateral site cannot overflow by construction: its transfer is capped at 0.5x the
+  regular bite and the fish has just paid that same bite cost, so the gain never exceeds the
+  headroom the bite opened.
 - **Tank scale**: the world is 2560×1440 (2× the original 1280×720; the canvas CSS-scales to the
   viewport), with adult fish 12–48 px long, plants 80–360 px tall and corals 12–60 px wide. The
   plant and coral sprites roughly doubled in width with their bodies (plant canvas max 47 px vs
@@ -223,7 +227,7 @@ Production build: `npm run build` then `npm run preview`.
   tall plants shade lower ones). Two water-stream vents exist by default, each seated in a floor
   valley and at least 25 % of the tank width apart, enriching the water plume (with a little ground
   diffusion). Worms are rare bottom spawns that crawl along the terrain; dragonflies are plentiful
-  high-value meals (400 energy, cap 10, ~4 s spawn interval) that hover and bounce within the top
+  high-value meals (400 energy, cap 10, ~12 s spawn interval) that hover and bounce within the top
   visual band.
   Manual worm/dragonfly spawns appear at the cursor and fall/rise into their habitat.
 - **Hiding**: aggregate cover — nearby plants and corals contribute cover based on size/proximity;
@@ -267,8 +271,9 @@ Production build: `npm run build` then `npm run preview`.
   bias, food-closeness → thrust/bite and bearing → turn, predator avoidance, reproduction), and
   successful bites are net-positive so feeding pays; ecological selection and mutation do the rest.
   The fish population floor is 30, anti-extinction floors keep at least 18 plants and 6 corals
-  alive (tripled/doubled in round 11), and population caps are 800 fish / 320 plants / 240 corals
-  (4x the original ceilings; floor unchanged, starter population 4x the original 120/48/24).
+  alive, and population caps are 800 fish / 320 plants / 30 corals (fish/plants 4x the original
+  ceilings; the coral cap was cut in the round-20 P1 pass so detritus cannot push plants past 200;
+  starter population 4x the original 120/48/24).
   Fish lifespans run 600–2400 s, plants 3600–9000 s, corals 1800–7200 s (heritable). Species are
   shown in the roster by type (fish/plant/coral); reseeding prevents extinction spirals, with new
   fish swimming in from a random screen edge.
@@ -300,7 +305,7 @@ tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
 
 ```bash
 npm run typecheck
-npm test           # 513 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, two-child clone litters, evolvable mutation rate, overflow-eating offspring, lineage cannibalism, plant floor/seedling subsidy, 1-per-10s immigration, doubled flora sizes/sprites, two-resource plants (energy+nutrient), evolvable 4–13 px anchors, seed-vs-spore, dragonfly toggle, fast-forward history/diet stats, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks
+npm test           # 520 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, two-child clone litters, evolvable mutation rate, overflow-eating offspring, lineage cannibalism, plant floor/seedling subsidy, 1-per-10s immigration, doubled flora sizes/sprites, two-resource plants (energy+nutrient), evolvable 4–13 px anchors, seed-vs-spore, dragonfly toggle/decay, fast-forward history/diet stats, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks
 npm run build
 ```
 

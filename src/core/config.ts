@@ -181,7 +181,17 @@ export const DEFAULT_CONFIG: WorldConfig = {
   minPlants: 18,
   ambientCell: 32,
   wormInterval: 1200,
-  dragonflyInterval: 240,
+  // round-20 P1b: 240 -> 720. A 400 E dragonfly every 240 ticks is an up to
+  // ~8.3k E/5k income stream that only diet > 0.33 can eat (omnivores at
+  // half, carnivores at FULL gain — measured carnivore dFood 2.2-5.6k per 5k
+  // vs herbivore ~0-543 in probe-p1b). That subsidy funds sustained
+  // carnivory: herbivores/omnivores crash to 0-6 by 35k and the community
+  // rides the minFish floor as near-carn-only. 720 cuts the stream ~3x
+  // (still "rich but common") so carnivore biomass — and with it the kill
+  // pressure on the other classes — settles near the dragonfly-OFF level
+  // where all three classes coexist. Tradeoff: fewer dragonflies for the
+  // surface chase; omnivores lose some of their half-gain income too.
+  dragonflyInterval: 720,
   dragonflySpawns: true,
   basal: 0.05,
   // round-14 size doubling: plant mass doubled, and basal scales with
@@ -275,7 +285,7 @@ export const DEFAULT_CONFIG: WorldConfig = {
   ambientDiffuse: 0.01,
   waterSettle: 0.05,
   theta: 0.35,
-  excretionFrac: 0.7,
+  excretionFrac: 0.35,
   excretaPerMass: 0.15,
   // round-19: 0.15 -> 0.20 -> 0.6 (two-resource model). This now fills the
   // plant's NUTRIENT pool (growth/reproduction capital), not its energy, so
@@ -285,7 +295,22 @@ export const DEFAULT_CONFIG: WorldConfig = {
   // the stand pinned at ~65-70; 0.6 lets the roots capture ~all of the shared
   // flux, putting the equilibrium at the ~100 (fishless) / ~200 (fish)
   // flux/upkeep split. Shade remains the local density brake.
-  plantUptake: 0.6,
+  // round-20 P1a: 0.6 -> 0.25. Ground-budget probe (tmp/round20/probe-flux,
+  // dragonfly-off 20k): the fish-present flux is ~55 E/s (coral detritus 36
+  // from the fish-enriched reef, fish excreta ~6.5, corpses ~3, vents ~1.6)
+  // while the STEADY demand of a 250-plant stand is only ~20 E/s (upkeep
+  // 0.064 E/s/plant + tissue amortization) — the stand was cap/anchor-bound,
+  // not flux-bound, so only cutting the ROOT CAPTURE (not the flux) brings
+  // the fish-present equilibrium under 200. Measured: uptake 0.6 -> plant
+  // tails 217-244 fish-on; 0.3 -> 230/176-204; 0.25 -> dragonfly-off settle
+  // 152-183 (fish 60-63, all three diet classes). Tradeoff: fishless stands
+  // thin ~100-130 -> ~45-55 (height mix survives; minPlants floor 18
+  // unaffected). Second pass 0.25 -> 0.2: the test-writer's end-to-end PUBLIC
+  // fish-on 60k tail was still 231-246 — fish-on sits right AT the flux
+  // boundary and the dragonfly-leak channel proved non-binding (coral intake
+  // saturates) — so -20% capture puts the fish-on tail under 200 with margin
+  // while dragonfly-off (~125-155) and fishless (~38-46, >= 30 accepted) hold.
+  plantUptake: 0.2,
   // coral establishment pass: the fishless reef was vent-input-limited at ~3
   // residents running at 0.01-0.3 energy (starving out after ~100 s) — a
   // stronger filter intake lifts the water-budget carrying capacity; plants
@@ -357,15 +382,20 @@ export const DEFAULT_CONFIG: WorldConfig = {
 };
 
 /**
- * GitHub/live app config: 4x the DEFAULT_CONFIG population ceilings so the
- * public tank can run denser populations. Starter/floor sizes are untouched —
- * this raises the caps only, so the default ecology is unchanged. Not the
- * test default — tests and old saves depend on DEFAULT_CONFIG staying as-is.
+ * GitHub/live app config: higher population ceilings so the public tank can
+ * run denser populations. Starter/floor sizes are untouched — this raises the
+ * caps only, so the default ecology is unchanged. Not the test default —
+ * tests and old saves depend on DEFAULT_CONFIG staying as-is.
+ * Round-20 P1a: maxCorals 240 -> 30. The ground-budget probe showed coral
+ * detritus is the dominant fish-amplified ground flux (coral count, not size,
+ * sets it: fishless ~12 corals vs fish-on 95 at the same body sizes), and the
+ * fish-on stand stayed 217-244 at a 60-reef cap. 30 is the measured point
+ * (the dragonfly-off cell, same levers: settle 152-183); DEFAULT stays 60.
  */
 export const PUBLIC_CONFIG: Partial<WorldConfig> = {
   maxFish: 800,
   maxPlants: 320,
-  maxCorals: 240,
+  maxCorals: 30,
   maxFoods: 480,
   maxCorpses: 240,
   maxSeeds: 320,

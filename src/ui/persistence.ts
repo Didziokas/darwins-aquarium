@@ -236,15 +236,22 @@ export function serializeWorld(world: World): string {
  *      start disconnected: neutral 0 = "no fish/coral nearby"),
  *   4. the caller pads a restored brainPrev.inputs from length 5 to 8 with
  *      zeros (padPlantBrainPrev below).
- * Detection: an OLD plant genome has no 'output' node with id >= 10. Every
- * new-format genome carries outputs 9..12 unless structural mutation removed
- * them; a mutated new genome that lost all three of outputs 10..12 would be
- * misread as old and its remaining output 9 renumbered to 12 — accepted as a
- * rare, bounded risk because the alternative (not migrating a genuine old
- * genome) zeroes every plant output.
+ * Detection (round-20 fix): an OLD plant genome has BOTH (a) no 'input' node
+ * with id 6..8 (the round-19 sensors) and (b) no 'output' node with id >= 10.
+ * The old single-signature test (outputs alone) misread a new-format genome
+ * that structurally lost outputs 10..12 as pre-round-19 and remapped its
+ * surviving output 9 to 12. Inputs 6..8 alone are not a safe discriminator
+ * either — mutation's removeInputOrOutput can delete an input node — so the
+ * test requires BOTH old signatures: a genome carrying ANY new-format input
+ * (6..8) or ANY new-format output (>= 10) is never remapped. Residual risk:
+ * a new genome that lost all three new inputs AND every output >= 10 (both
+ * structurally possible but vanishingly rare) is indistinguishable from old
+ * without a save-version bump.
  */
 function migratePlantGenomeIo(genome: Genome): boolean {
-  const old = !genome.nodes.some((n) => n.type === 'output' && n.id >= 10);
+  const hasNewInput = genome.nodes.some((n) => n.type === 'input' && n.id >= 6 && n.id <= 8);
+  const hasNewOutput = genome.nodes.some((n) => n.type === 'output' && n.id >= 10);
+  const old = !hasNewInput && !hasNewOutput;
   if (!old) return false;
   const remap = (id: number): number => (id >= 6 && id <= 9 ? id + 3 : id);
   for (const n of genome.nodes) n.id = remap(n.id);

@@ -7,7 +7,7 @@ describe('round10 public config', () => {
     expect(PUBLIC_CONFIG).toEqual({
       maxFish: 800,
       maxPlants: 320,
-      maxCorals: 240,
+      maxCorals: 30, // round-20 P1a: 240 -> 30
       maxFoods: 480,
       maxCorpses: 240,
       maxSeeds: 320,
@@ -31,7 +31,8 @@ describe('round10 public config', () => {
     const w = new World(123, PUBLIC_CONFIG);
     expect(w.config.maxFish).toBe(800);
     expect(w.config.maxPlants).toBe(320);
-    expect(w.config.maxCorals).toBe(240);
+    // round-20 P1a: the public coral cap drops 240 -> 30 (DEFAULT stays 60)
+    expect(w.config.maxCorals).toBe(30);
     expect(w.config.maxFoods).toBe(480);
     expect(w.config.maxCorpses).toBe(240);
     expect(w.config.maxSeeds).toBe(320);

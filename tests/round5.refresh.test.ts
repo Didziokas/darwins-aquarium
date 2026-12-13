@@ -439,9 +439,10 @@ describe('round5: limits in config', () => {
     expect(DEFAULT_CONFIG.minFish).toBe(30);
   });
 
-  it('background food caps are worm 4 / dragonfly 10 (spawn intervals 1200/240)', () => {
+  it('background food caps are worm 4 / dragonfly 10 (spawn intervals 1200/720)', () => {
     expect(DEFAULT_CONFIG.wormInterval).toBe(1200);
-    expect(DEFAULT_CONFIG.dragonflyInterval).toBe(240);
+    // round-20 P1: the dragonfly cadence slows 240 -> 720
+    expect(DEFAULT_CONFIG.dragonflyInterval).toBe(720);
     // behavioral cap pins live in round3.economy ('worms cap at 4 / flies 10')
     // and behaviour ('accumulates >= 5 flies (cap 10) while worms stay <= 4')
   });

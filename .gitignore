@@ -10,3 +10,14 @@ HANDOFF.md
 
 # User-supplied diagnostics/example exports; never commit.
 ExampleNN/
+
+# tsc emissions would shadow the .ts sources in vitest/vite (noEmit is set in
+# tsconfig, but an explicit `npx tsc` outside it must not be committable).
+src/**/*.js
+src/**/*.js.map
+tests/**/*.js
+tests/**/*.js.map
+scripts/**/*.js
+scripts/**/*.js.map
+vite.config.js
+vite.config.js.map

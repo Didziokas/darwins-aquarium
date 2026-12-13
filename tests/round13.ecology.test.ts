@@ -5,21 +5,25 @@
  * rewards x0.5 on carnivore victims, kin-within-10 reward 0, defense gene,
  * lineage lists) must sustain a real ecosystem from the PUBLIC starter.
  *
- * Setup mirrors main.ts exactly: PUBLIC_CONFIG (caps 800/320/240/480/240,
- * minFish 30) with a 120 fish / 48 plants / 24 corals starter population
- * spawned through the genome-less (elite/bootstrap) paths, NORMAL background
- * metabolism (worm/dragonfly spawns on, no quiet overrides).
+ * Setup mirrors main.ts exactly: PUBLIC_CONFIG (caps 800/320/30/480/240 —
+ * round-20 P1a drops the public coral cap to 30, minFish 30) with a
+ * 120 fish / 48 plants / 24 corals starter population spawned through the
+ * genome-less (elite/bootstrap) paths, NORMAL background metabolism
+ * (worm/dragonfly spawns on, no quiet overrides).
  *
- * MEASURED (2026-12-13, round-19/20 source, 3 fixed seeds x 3000 ticks) — the
- * bands below are loose floors around that truth, not exact populations:
- *   seed 20261 : fish 83, plants 218, corals 71, diet h=0.205 o=0.133 c=0.663
- *   seed 424242: fish 77, plants 105, corals 65, diet h=0.130 o=0.247 c=0.623
- *   seed 777777: fish 68, plants 168, corals 55, diet h=0.235 o=0.206 c=0.559
- * All sampled checkpoints stayed above the maintenance floors (fish minimum
- * 68 > 30, plants minimum 105 >= 18, corals minimum 55 >= 6), every entity
- * stayed finite, and the diet mixes diverge: the maximum pairwise L1
- * distance between the three mixes is 0.23 (the seed 424242 omnivore share
- * 0.247 vs 0.133 elsewhere) — pinned loosely at >= 0.2.
+ * MEASURED (2026-12-13, round-20 P1 final source — plantUptake 0.2,
+ * excretionFrac 0.35, maxCorals 30, decay leaks at the food's own position —
+ * 3 fixed seeds x 3000 ticks) — the bands below are loose floors around that
+ * truth, not exact populations:
+ *   seed 20261 : fish 69, plants 148, corals 30, diet h=0.319 o=0.159 c=0.522
+ *   seed 424242: fish 68, plants 121, corals 30, diet h=0.176 o=0.309 c=0.515
+ *   seed 777777: fish 48, plants 149, corals 30, diet h=0.188 o=0.250 c=0.563
+ * The reef now rides the 30-coral public cap in all three seeds (the P1a cap,
+ * not a collapse: the maintenance floor is 6). All sampled checkpoints stayed
+ * above the maintenance floors, every entity stayed finite, and the diet
+ * mixes diverge: the maximum pairwise L1 distance between the three mixes is
+ * 0.300 (the seed 20261 carnivore share 0.522 vs 0.563 elsewhere) — pinned
+ * loosely at >= 0.2.
  */
 import { describe, expect, it } from 'vitest';
 import { PUBLIC_CONFIG, WORLD_H, WORLD_W } from '../src/core/config';
@@ -77,7 +81,7 @@ describe('round13 ecology: the tuned public starter sustains 3 seeds x 3000 tick
         for (let t = 1; t <= TICKS; t++) {
           w.step();
           if (t % SAMPLE_EVERY === 0) {
-            // loose checkpoints (measured minimum fish 64): the population
+            // loose checkpoints (round-20 P1-final finals 48..69 fish): the population
             // sits ABOVE the maintenance floor, never merely at it
             expect(w.fish.length, `seed ${seed} fish at t=${t}`).toBeGreaterThan(30);
             expect(w.plants.length, `seed ${seed} plants at t=${t}`).toBeGreaterThanOrEqual(18);
@@ -113,8 +117,9 @@ describe('round13 ecology: the tuned public starter sustains 3 seeds x 3000 tick
       );
 
       // distinct diet mixes: at least two seeds differ materially (measured
-      // max pairwise L1 0.46 — the herbivore/carnivore balance shifts and
-      // seed 777777 grows a large omnivore share; pinned loosely at 0.2)
+      // round-20 P1-final max pairwise L1 0.300 — the herbivore/carnivore
+      // balance shifts across seeds (20261 c=0.522 vs 777777 c=0.563); pinned
+      // loosely at 0.2)
       let maxPair = 0;
       for (let i = 0; i < mixes.length; i++) {
         for (let j = i + 1; j < mixes.length; j++) {
@@ -122,6 +127,47 @@ describe('round13 ecology: the tuned public starter sustains 3 seeds x 3000 tick
         }
       }
       expect(maxPair, 'the diet mixes diverge across seeds (L1 >= 0.2)').toBeGreaterThanOrEqual(0.2);
+    },
+  );
+
+  it(
+    'the PUBLIC fish-on 60k equilibrium: seed 20261 tail 193..198 plants (one 209 transient at 50k), seed 424242 tail 78..81, all three diet classes persist',
+    { timeout: 1_200_000 },
+    () => {
+      // MEASURED (2026-12-13, round-20 P1 final source, per-tick tail
+      // samples): seed 20261 settles 209 / 197 / 193 at the 50k / 55k / 60k
+      // checkpoints with a per-tick 55k-60k tail of 193..198 (the 209 at 50k
+      // is a single decaying transient, documented, NOT the equilibrium);
+      // seed 424242 holds 78..81 (final 78). Fish ride the 30 floor
+      // throughout (30..35) with all three diet classes alive at the end
+      // (20261 END h4/o3/c28, 424242 END h5/o12/c14), corals pinned at the
+      // 30-coral public cap in every checkpoint. Upper bound 199 enforces the
+      // user's "below 200" ceiling; the measured max is 198.
+      for (const [seed, lo, hi] of [[20261, 185, 199], [424242, 70, 90]] as const) {
+        const w = new World(seed, { ...PUBLIC_CONFIG });
+        for (let i = 0; i < 120; i++) {
+          w.spawnFish(w.rng.float(40, WORLD_W - 40), w.rng.float(40, 400));
+        }
+        for (let i = 0; i < 48; i++) w.spawnPlant(w.rng.float(20, WORLD_W - 20), WORLD_H);
+        for (let i = 0; i < 24; i++) w.spawnCoral(w.rng.float(20, WORLD_W - 20), WORLD_H);
+        const tail: number[] = [];
+        for (let t = 1; t <= 60_000; t++) {
+          w.step();
+          if (t > 55_000) tail.push(w.plants.length);
+        }
+        expect(Math.min(...tail), `seed ${seed} tail plants`).toBeGreaterThanOrEqual(lo);
+        expect(Math.max(...tail), `seed ${seed} tail plants`).toBeLessThanOrEqual(hi);
+        expect(w.fish.length, `seed ${seed} fish above the floor`).toBeGreaterThan(30);
+        const mix = dietMix(w);
+        expect(mix[0], `seed ${seed} herbivores persist`).toBeGreaterThan(0);
+        expect(mix[1], `seed ${seed} omnivores persist`).toBeGreaterThan(0);
+        expect(mix[2], `seed ${seed} carnivores persist`).toBeGreaterThan(0);
+        expect(w.corals.length, `seed ${seed} reef rides the 30 cap`).toBe(30);
+        // eslint-disable-next-line no-console
+        console.log(`[round13 fish-on 60k] seed ${seed}: tail plants `
+          + `${Math.min(...tail)}..${Math.max(...tail)}, fish ${w.fish.length}, `
+          + `diet h=${mix[0].toFixed(3)} o=${mix[1].toFixed(3)} c=${mix[2].toFixed(3)}`);
+      }
     },
   );
 });
