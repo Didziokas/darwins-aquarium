@@ -25,6 +25,7 @@ import { createBrain } from '../sim/brain/brain';
 import type { Brain } from '../sim/brain/brain';
 import { PANEL_CAP_MAX, SEED_NUTRIENT_ENDOW, World } from '../sim/world';
 import { ELITE_BIN_MAX } from '../sim/elites';
+import { MAX_LIFT_SPEED } from '../sim/vent';
 import { plantMaxHeight, plantMaxNutrient } from '../sim/entities/plant';
 
 export const SAVE_VERSION = 10;
@@ -183,7 +184,7 @@ export function serializeWorld(world: World): string {
       },
       lastActivationTick: f.lastActivationTick, excreta: f.excreta,
       wounds: f.wounds, lastBiterId: f.lastBiterId, lastBiteTick: f.lastBiteTick,
-      idleTime: f.idleTime, lastSpeed: f.lastSpeed,
+      idleTime: f.idleTime, lastSpeed: f.lastSpeed, ventLift: f.ventLift,
       // Delta-brain memory: keeps evolved delta inputs correct across a save
       // (absent for delta-free genomes, so the JSON is unchanged for them).
       brainPrev: serializeBrainPrev(f.brain),
@@ -553,6 +554,7 @@ function validateFish(raw: unknown, i: number): Fish {
     // Idle-watch fields postdate v9 saves; both start at zero on load.
     idleTime: o.idleTime === undefined ? 0 : nonNegNum(o.idleTime, 'fish[' + i + '].idleTime'),
     lastSpeed: o.lastSpeed === undefined ? 0 : nonNegNum(o.lastSpeed, 'fish[' + i + '].lastSpeed'),
+    ventLift: o.ventLift === undefined ? 0 : Math.min(MAX_LIFT_SPEED, nonNegNum(o.ventLift, 'fish[' + i + '].ventLift')),
     // Lifetime perf stats postdate v5 saves; default them to a clean slate.
     distance: o.distance === undefined ? 0 : nonNegNum(o.distance, 'fish[' + i + '].distance'),
     foodEnergy: o.foodEnergy === undefined ? 0 : nonNegNum(o.foodEnergy, 'fish[' + i + '].foodEnergy'),

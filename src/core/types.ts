@@ -55,8 +55,10 @@ export interface Fish {
   carriedSeed: CarriedSeed | null;
   /** Seconds spent below idleSpeedThreshold while not hiding; at idleDeathSeconds the fish dies. */
   idleTime: number;
-  /** Actual displacement speed of the last movement tick (px/s), incl. seek surge — movement-energy basis. */
+  /** Swimming speed including seek surge, excluding passive currents (px/s). */
   lastSpeed: number;
+  /** Upward speed supplied by vent water (px/s). */
+  ventLift: number;
 }
 export interface Plant {
   id: number; kind: 'plant';

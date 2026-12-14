@@ -126,17 +126,16 @@ describe('round5/14 no-fish stability (empty world, public caps)', () => {
   );
 
   it(
-    'seed 20261 holds a dead-stable 70-plant stand with the reef above its floor',
+    'seed 20261 holds a stable stand clear of the vents with the reef above its floor',
     { timeout: 600_000 },
     () => {
       const r = soak(20261, 40_000);
-      // measured tail 73..73 plants (pCV 0.0000) / corals 10..12 (round-21
-      // bake + 50/50 spawn stream) — the reef recovers ABOVE its 6 floor
-      // under the final economy
-      expect(Math.min(...r.plantTail), 'banded equilibrium plants').toBeGreaterThanOrEqual(55);
-      expect(Math.max(...r.plantTail), 'banded equilibrium plants').toBeLessThanOrEqual(90);
+      // With the chimney footprint reserved the tail is 96..99 plants, 13..15 corals.
+      expect(Math.min(...r.plantTail), 'banded equilibrium plants').toBeGreaterThanOrEqual(90);
+      expect(Math.max(...r.plantTail), 'banded equilibrium plants').toBeLessThanOrEqual(105);
+      for (const e of [...r.w.plants, ...r.w.corals]) expect(r.w.ventAtAnchor(e.x)).toBe(false);
       expect(Math.min(...r.coralTail), 'the reef sits above its floor').toBeGreaterThanOrEqual(7);
-      expect(r.w.plants.length, 'bootstrap reached the band').toBeGreaterThanOrEqual(55);
+      expect(r.w.plants.length, 'bootstrap reached the band').toBeGreaterThanOrEqual(90);
       expect(r.w.corals.length, 'the reef is not extinct').toBeGreaterThanOrEqual(6);
       expect(r.pCV).toBeLessThan(0.05);
       expect(r.cCV).toBeLessThan(0.15);

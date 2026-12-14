@@ -1,4 +1,4 @@
-import { DT, DEFAULT_CONFIG, WORLD_H, WORLD_W } from '../core/config';
+import { DT, DEFAULT_CONFIG, TICK_HZ, WORLD_H, WORLD_W } from '../core/config';
 import type { WorldConfig } from '../core/config';
 import type {
   AmbientGrid, CarriedSeed, Coral, Corpse, Fish, Food, GroundGrid, Plant, Seed, Vent, WorldStats,
@@ -26,6 +26,7 @@ import { makeFish } from './entities/fish';
 import { makePlant, plantAnchorGap, plantMaxEnergy, plantMaxHeight, plantMaxNutrient } from './entities/plant';
 import { makeDragonfly, makeWorm } from './entities/food';
 import { integrateFish, SpatialHash, StemIndex, wrapAngle } from './physics';
+import { applyVentLift, VENT_HALF_WIDTH } from './vent';
 import {
   ambientAdd, ambientAt, basalCost, basalMultiplier, groundAdd, groundAt, lightAt, moveCost,
 } from './energy';
@@ -805,6 +806,20 @@ export class World {
     return f;
   }
 
+  ventAtAnchor(x: number): boolean {
+    for (const vent of this.vents) {
+      if (Math.abs(vent.x - x) < VENT_HALF_WIDTH) return true;
+    }
+    return false;
+  }
+
+  /** A manually edited tank can have vents covering the entire seabed. */
+  private hasFloraHabitat(): boolean {
+    if (this.vents.length * 2 * VENT_HALF_WIDTH < WORLD_W) return true;
+    for (let x = 0; x < WORLD_W; x++) if (!this.ventAtAnchor(x)) return true;
+    return false;
+  }
+
   /**
    * Flora anchor spacing (round-19 per-type, evolvable): plants and corals
    * all anchor on the ground. A PLANT anchor must clear, against every
@@ -827,8 +842,9 @@ export class World {
    */
   private freeFloraAnchor(x: number, type: 'plant' | 'coral', plantGap = 0): number {
     const floraGap = this.config.floraAnchorGap;
-    const step = floraGap;
+    const step = Math.max(1, floraGap);
     const blocked = (ax: number): boolean => {
+      if (this.ventAtAnchor(ax)) return true;
       if (type === 'coral') {
         for (const c of this.corals) {
           if (Math.abs(c.x - ax) < floraGap) return true;
@@ -855,10 +871,14 @@ export class World {
       const minus = x - off;
       if (minus >= 0 && !blocked(minus)) return minus;
     }
-    for (let ax = 0; ax < WORLD_W; ax += step) {
+    for (let ax = 0; ax < WORLD_W; ax++) {
       if (!blocked(ax)) return ax;
     }
-    return x;
+    // At extreme density keep the historical spacing fallback, but never
+    // put a root on a chimney, even when all other anchors are occupied.
+    if (!this.ventAtAnchor(x)) return x;
+    for (let ax = 0; ax < WORLD_W; ax++) if (!this.ventAtAnchor(ax)) return ax;
+    throw new Error('No seabed available outside vents');
   }
 
   spawnPlant(x: number, _y: number, genome?: Genome, seedling = false): Plant {
@@ -1106,7 +1126,7 @@ export class World {
     };
     mix(this.tick);
     for (const f of this.fish) {
-      mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.heading); mix(f.energy);
+      mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.ventLift); mix(f.heading); mix(f.energy);
       mix(f.autoReproAt); // round-20: overflow-repro cooldown state is sim state
     }
     for (const p of this.plants) {
@@ -1246,6 +1266,7 @@ export class World {
     // Hide and plant seeking share candidates. Hide alone only needs local
     // cover, not every stem in a grazer's much larger foraging range.
     const seekQueryR = Math.max(this.config.seekRange, this.config.plantSeekRange, MAX_FOLIAGE_RADIUS);
+    const time = this.tick / TICK_HZ;
     for (const f of this.fish) {
       if (f.cooldown > 0) f.cooldown--; // fused from step 1 (first read: step 6/7)
       const px = f.x;
@@ -1302,6 +1323,9 @@ export class World {
       // movement-energy charge in step 5 bills this, so the seek surge costs
       // energy like any other speed
       f.lastSpeed = moved / dt;
+      // Apply the current after recording powered movement. Its velocity is
+      // kept separate so neither this tick nor later ticks bill for drift.
+      applyVentLift(f, this.vents, time, dt);
       // idle watch: a non-hiding fish below the speed threshold accumulates
       // idle time and dies at idleDeathSeconds (step 14); movement or hiding
       // resets the timer
@@ -1318,6 +1342,7 @@ export class World {
       this.fishLiveHash.insert(i, f.x, f.y);
     }
 
+    const canSettle = this.hasFloraHabitat();
     // 5. metabolism (basal, scaled by toxin/resistance upkeep, + move); wounds
     //    heal; starvation/age/wound death resolves in step 14
     for (const f of this.fish) {
@@ -1349,7 +1374,7 @@ export class World {
         // comment at the constants above), so parent cost = fish food + child
         // endowment with nothing minted. At the plant cap the fish keeps
         // carrying (no replacement, no loss).
-        if (f.carriedSeed && this.plants.length < this.config.maxPlants) {
+        if (f.carriedSeed && canSettle && this.plants.length < this.config.maxPlants) {
           const carried: CarriedSeed = f.carriedSeed;
           f.carriedSeed = null;
           const child = this.spawnPlant(f.x, 0, carried.genome);
@@ -1529,7 +1554,7 @@ export class World {
     const minEndowment = SEED_NUTRIENT_ENDOW * plantMaxNutrient(plantMaxHeight(0));
     for (let i = 0, n = this.plants.length; i < n; i++) {
       const p = this.plants[i];
-      if (this.plants.length >= this.config.maxPlants) break;
+      if (!canSettle || this.plants.length >= this.config.maxPlants) break;
       if (this.lastOut(p, OUT_PLANT_REPRO) <= 0.5) continue;
       if (p.energy <= reproThreshold(p, this.config) || p.cooldown !== 0) continue;
       const sparse = clamp(1 - this.plants.length / SPARSE_STAND_REF, 0, 1);
@@ -1610,7 +1635,7 @@ export class World {
       // respects cooldown/crowd/settlement gates.
       const saturated = c.energy > 0.5 * c.maxEnergy;
       if (this.lastOut(c, OUT_CORAL_LARVAE) <= 0.5 && !saturated) continue;
-      if (this.corals.length >= this.config.maxCorals) continue; // cap-safe: no spawn-then-drop
+      if (!canSettle || this.corals.length >= this.config.maxCorals) continue;
       if (c.energy <= reproThreshold(c, this.config) || c.cooldown !== 0) continue;
       // negative density dependence: skip larvae while the neighborhood is
       // crowded, so the population settles below the cap instead of booming
@@ -2005,7 +2030,7 @@ export class World {
     // population. The plant/coral floors stay on the 600-tick interval; the
     // fish floor runs every tick at the END of the step (after step 14's
     // deaths and the caps), so no post-step snapshot ever reads below MIN_FISH.
-    if (this.tick % MAINTENANCE_INTERVAL === 0) {
+    if (canSettle && this.tick % MAINTENANCE_INTERVAL === 0) {
       // Rate-capped seedling top-up: at most FLOOR_TOPUP_PER_PASS plants per
       // pass regardless of the shortfall, so the floor's energy injection
       // stays bounded at high minPlants (see FLOOR_TOPUP_PER_PASS above).

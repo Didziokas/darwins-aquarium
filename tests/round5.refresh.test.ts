@@ -480,6 +480,8 @@ describe('round6: directional plant/coral inputs and depth', () => {
   /** Dummy (id 3) + actor (id 4, thinks on step 1) at the given position. */
   function actorAt(x: number, y: number): { w: World; f: Fish } {
     const w = new World(65, { ...QUIET, maxFish: 2, maxPlants: 1, maxCorals: 1 });
+    // Keep the exact sensor targets free of vent settlement exclusions.
+    for (const vent of [...w.vents]) w.removeVent(vent.id);
     spawnParityDummy(w);
     const f = w.spawnFish(x, y, fishGenome({ vision: 0 }));
     return { w, f };

@@ -1,6 +1,9 @@
 import { hash32 } from '../core/rng';
 import type { Vent } from '../core/types';
 import type { World } from '../sim/world';
+import {
+  MOUTH_Y, PLUME_FRAMES, VENT_HALF_WIDTH, plumeFrameIndex, plumeHalfWidth, plumeHeight, plumeOffset,
+} from '../sim/vent';
 
 // Chunky basalt ledges, mineral deposits and a dark open throat. Each cell
 // is three tank pixels so the rim is still visible when the tank fits a phone.
@@ -28,9 +31,7 @@ const STONE: Record<string, string> = {
   '#': '#181425', d: '#30334e', m: '#515d79', h: '#8797ac',
   s: '#e8b796', t: '#b9dbe1',
 };
-const MOUTH_Y = 37;
 const PLUME_WIDTH = 144;
-const FRAMES = 36;
 const frames: HTMLCanvasElement[] = [];
 let chimney: HTMLCanvasElement | undefined;
 
@@ -55,25 +56,19 @@ function drawChimney(ctx: CanvasRenderingContext2D, x: number, y: number): void 
     });
     chimney = g.canvas;
   }
-  ctx.drawImage(chimney, x - 39, y - MOUTH_Y - 7, 78, ROCK.length * 3);
-}
-
-// Flow starts narrow at the opening, splitting into a broad, translucent
-// current. Use the same wave for the suspended particles and the water.
-function drift(rise: number, phase: number): number {
-  return rise * (5 * Math.sin(10 * rise - phase) + 3 * Math.sin(24 * rise - phase * 2));
+  ctx.drawImage(chimney, x - VENT_HALF_WIDTH, y - MOUTH_Y - 7, VENT_HALF_WIDTH * 2, ROCK.length * 3);
 }
 
 function plumeFrame(frame: number): HTMLCanvasElement {
   const height = 220;
   const g = surface(72, height);
-  const t = frame / FRAMES;
+  const t = frame / PLUME_FRAMES;
   const phase = t * Math.PI * 2;
   for (let row = 0; row < height; row++) {
     const rise = row / height;
     const y = height - 1 - row;
-    const middle = 36 + drift(rise, phase);
-    const width = 4 + Math.sqrt(rise) * (14 + 3 * Math.sin(rise * 28 - phase * 2));
+    const middle = 36 + plumeOffset(rise, phase) / 2;
+    const width = plumeHalfWidth(rise, phase) / 2;
     const fade = (1 - rise) ** 2;
     g.globalAlpha = 0.32 * fade;
     g.fillStyle = '#73bed3';
@@ -93,7 +88,7 @@ function plumeFrame(frame: number): HTMLCanvasElement {
     const rise = (hash32(i, 1) % 1000 / 1000 + t) % 1;
     const lane = (hash32(i, 2) % 201 - 100) / 100;
     const spread = 3 + Math.sqrt(rise) * 20;
-    const x = Math.round(36 + drift(rise, phase) + lane * spread + Math.sin(rise * 23 + i) * 2);
+    const x = Math.round(36 + plumeOffset(rise, phase) / 2 + lane * spread + Math.sin(rise * 23 + i) * 2);
     const y = height - 1 - Math.round(rise * height);
     g.globalAlpha = Math.min(1, (1 - rise) * 3);
     if (i % 4 === 0) {
@@ -117,9 +112,9 @@ function drawPlume(
   ctx: CanvasRenderingContext2D, x: number, y: number, strength: number, time: number, id: number,
 ): void {
   // All vents share one bounded animation; offset their phases and scale at draw time.
-  const frame = (Math.floor(time * 14) + id * 13) % FRAMES;
+  const frame = plumeFrameIndex(time, id);
   const image = frames[frame] ??= plumeFrame(frame);
-  const height = Math.round(Math.min(520, 120 + strength * 40));
+  const height = plumeHeight(strength);
   ctx.drawImage(image, x - PLUME_WIDTH / 2, y - MOUTH_Y - height, PLUME_WIDTH, height);
 }
 

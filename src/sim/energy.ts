@@ -10,9 +10,9 @@ export function lightAt(y: number, config: WorldConfig): number {
 /**
  * P_move = moveCostK * (1/eta) * 0.5 * m * v^2 over dt, where eta is the
  * computed brain efficiency (derived from compiled brain size: nodes +
- * enabled edges, log-scaled, clamped 0.5..1.5). The speed is the ACTUAL
- * displacement of the last movement tick (f.lastSpeed, recorded after
- * integration + seek surge + terrain clamps), so direct seek-surge
+ * enabled edges, log-scaled, clamped 0.5..1.5). Swimming displacement is
+ * recorded after integration + seek surge + terrain clamps, before the
+ * free drift supplied by vents, so direct seek-surge
  * displacement is billed like any other speed instead of riding free on the
  * pre-surge velocity.
  */

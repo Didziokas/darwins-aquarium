@@ -18,7 +18,7 @@ Use **Hide UI** or `H` for an unobstructed view. **Show UI** brings the controls
 ## How evolution works
 
 - **Brains:** NEAT-style networks turn sensory inputs into actions. Offspring can inherit different weights, connections and nodes. Larger networks cost more energy to run.
-- **Ecology:** Plants compete for light and ground nutrients. Corals feed from the water. Waste and decay return nutrients to the tank, and fish can disperse seeds.
+- **Ecology:** Plants compete for light and ground nutrients. Corals feed from the water. Waste and decay return nutrients to the tank, and fish can disperse seeds. Vent plumes gently lift passing fish without spending their energy. Plants and corals settle clear of vent openings.
 - **Inheritance:** Traits affect diet, size, vision, defense and reproduction. Procedural sprites reflect the genome. An archive of successful genomes can supply future arrivals.
 - **Time:** The simulation advances at 60 ticks per simulated second. Higher speeds are targets; fast-forward skips tank rendering and reports the measured speed. Starting the same seed with the same settings reproduces the initial world.
 

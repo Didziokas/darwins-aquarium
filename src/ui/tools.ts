@@ -142,6 +142,9 @@ export function mountTools(root: HTMLElement, env: ToolEnv): ToolHandle {
     spawnAt(x: number, y: number, tolerance = 0): void {
       const world = env.getWorld();
       const { config } = world;
+      if ((active === 'plant' || active === 'coral') && world.ventAtAnchor(x)) {
+        return env.notify('Choose a spot clear of the vent.');
+      }
       if ((active === 'fish' && world.fish.length >= config.maxFish)
         || (active === 'plant' && world.plants.length >= config.maxPlants)
         || (active === 'coral' && world.corals.length >= config.maxCorals)
