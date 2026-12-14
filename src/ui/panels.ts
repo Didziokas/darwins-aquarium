@@ -101,6 +101,7 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
     <div class="panel limits-panel">
       <div class="panel-title">Population limits</div>
       ${LIMITS.map(([key, name]) => `<label>${name}<input id="${key}" type="number" min="0" max="${PANEL_CAP_MAX}" inputmode="numeric"></label>`).join('')}
+      <p>Below the plant minimum, up to 8 seedlings arrive every 10 simulated seconds. New plants mature in 30–60 seconds.</p>
       <p>Lowering a maximum removes the oldest excess creatures immediately.</p>
       <button id="apply-limits-btn">Apply limits</button>
     </div>

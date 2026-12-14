@@ -4,7 +4,7 @@
  * and bounded by maxFish. maxFish 0 keeps a fishless world fishless.
  */
 import { describe, expect, it } from 'vitest';
-import { PUBLIC_CONFIG } from '../src/core/config';
+import { PUBLIC_CONFIG, WORLD_H } from '../src/core/config';
 import { World } from '../src/sim/world';
 
 const QUIET = { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 };
@@ -22,6 +22,28 @@ function world(minFish: number, maxFish: number): World {
 }
 
 describe('round14 immigration stream (1 fish per 600 ticks)', () => {
+  it('places floor immigrants in their diet bands while omnivores can enter midwater', () => {
+    const w = world(240, 240);
+    w.step();
+    let grazers = 0;
+    let predators = 0;
+    let midwaterOmnivores = 0;
+    for (const f of w.fish) {
+      expect(f.y - f.size / 2).toBeGreaterThanOrEqual(0);
+      expect(f.y + f.size / 2).toBeLessThanOrEqual(w.groundY(f.x));
+      if (f.genome.traits.diet <= 0.33) {
+        grazers++;
+        expect(f.y - f.size / 2).toBeGreaterThanOrEqual(2 * WORLD_H / 3);
+      } else if (f.genome.traits.diet > 0.67) {
+        predators++;
+        expect(f.y + f.size / 2).toBeLessThanOrEqual(WORLD_H / 3);
+      } else if (f.y > WORLD_H / 3 && f.y < 2 * WORLD_H / 3) midwaterOmnivores++;
+    }
+    expect(grazers).toBeGreaterThan(0);
+    expect(predators).toBeGreaterThan(0);
+    expect(midwaterOmnivores).toBeGreaterThan(0);
+  });
+
   it('adds exactly one arrival per 600-tick window and continues above minFish', () => {
     // minFish 1: the per-tick floor fills the first fish immediately; the
     // stream then adds one at ticks 600, 1200, ... on top of it.

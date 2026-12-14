@@ -109,6 +109,7 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     // plant id 3 thinks when tick % 20 === 3 (i.e. on steps 4, 24, ...)
     // round-19 output ids: grow 9, reproduce 10, toxin 11, dropSeed 12
     const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, [], { 9: -100, 10: -100, 11: -100, 12: 5 }));
+    plant.age = 60;
     const cost = seedCostOf(plant);
     expect(cost).toBeCloseTo(80, 9);
 
@@ -158,6 +159,7 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     const w = new World(92, { ...QUIET, maxFish: 0, maxPlants: 2, maxSeeds: 8 });
     for (const v of [...w.vents]) w.removeVent(v.id);
     const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, [], { 9: -100, 10: -100, 11: -100, 12: 5 }));
+    plant.age = 60;
     for (let t = 0; t < 30 && w.seeds.length === 0; t++) w.step();
     expect(w.seeds.length).toBe(1);
     const s = w.seeds[0];
@@ -352,6 +354,7 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     const w = new World(99, { ...QUIET, maxFish: 0, maxPlants: 2, maxSeeds: 2 });
     for (const v of [...w.vents]) w.removeVent(v.id);
     const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, [], { 9: -100, 10: -100, 11: -100, 12: 5 }));
+    plant.age = 60;
     expect(plant.energy, 'the plant can afford the drop').toBeGreaterThanOrEqual(3 * seedCostOf(plant));
     w.spawnSeed(100, 100, plant.genome, 5, -1);
     w.spawnSeed(110, 100, plant.genome, 5, -1);
@@ -473,6 +476,7 @@ describe('round7 seeds: plant brain shape (8 inputs / 4 outputs, dropSeed = node
     for (const v of [...w.vents]) w.removeVent(v.id);
     // spore reproduction needs no fish: reproduce pinned high, energy rich
     const parent = w.spawnPlant(320, WORLD_H, plantGenome({}, [[2, 10, 10]], { 10: 5 }));
+    parent.age = 60;
     parent.energy = parent.maxEnergy;
     const before = w.plants.length;
     for (let t = 0; t < 30 && w.plants.length === before; t++) w.step();

@@ -1,7 +1,21 @@
 import type { Plant } from '../../core/types';
-import type { Rng } from '../../core/rng';
+import { hash32, type Rng } from '../../core/rng';
+import { TICK_HZ } from '../../core/config';
 import type { Genome } from '../genome';
 import { createBrain } from '../brain/brain';
+
+export const PLANT_STARVATION_TICKS = 10 * TICK_HZ;
+// Rebuild one nutrient unit before resuming growth. Otherwise the first tiny
+// uptake can reset the clock and be spent on growth again in the same tick.
+export const PLANT_RECOVERY_RESERVE = 1;
+
+/** Seconds until the first spore or seed is allowed. Stagger the initial
+ * stand without consuming simulation RNG. ID and age survive save/load. */
+export function plantMaturityRemaining(p: Plant): number {
+  if (p.age >= 60) return 0;
+  const ticks = 30 * TICK_HZ + hash32(p.id, 0x706c) % (30 * TICK_HZ);
+  return Math.max(0, ticks - Math.round(p.age * TICK_HZ)) / TICK_HZ;
+}
 
 /** Plant max height from the bushiness gene: 80..360 px (doubled from 40..180). */
 export function plantMaxHeight(bushiness: number): number {
@@ -54,6 +68,7 @@ export function makePlant(id: number, x: number, y: number, genome: Genome, rng:
     // children override this with their (smaller) establishment endowment
     nutrient: nutrientMax * 0.5,
     nutrientMax,
+    starvationTicks: 0,
     age: 0,
     // 10x the previous range (360-900 s -> 3600-9000 s) per user request.
     lifespan: 3600 + genome.traits.lifespan * 5400,

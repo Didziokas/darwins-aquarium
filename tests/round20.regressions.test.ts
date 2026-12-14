@@ -118,11 +118,11 @@ describe('round20 two-resource growth: the nutrient pool gates the build', () =>
     expect(p.height).toBe(h0);
   });
 
-  it('with nutrient scarce the build is exactly pool/4 px and the ledger spends both resources', { timeout: 30_000 }, () => {
+  it('with nutrient scarce the build spends only the surplus above the survival reserve', { timeout: 30_000 }, () => {
     const w = new World(53, { ...QUIET, plantBasal: 0 });
     const p = w.spawnPlant(320, WORLD_H, growGenome());
     p.energy = 1000;
-    p.nutrient = 0.04; // pool/4 = ~0.01 px, below the 2*grow*dt drive (~0.033)
+    p.nutrient = 1.04; // 0.04 above the reserve funds at most 0.01 px
     let pinned = false;
     for (let t = 0; t < 12 && !pinned; t++) {
       w.ground.values.fill(0); // fixture isolation: uptake stays 0 at x=320
@@ -137,10 +137,9 @@ describe('round20 two-resource growth: the nutrient pool gates the build', () =>
         const mass = hPrev * (0.4 + 0.5 * 0.6); // built height (round-20)
         const upkeep = 0.0033 * Math.pow(mass, 0.75) * DT;
         const nMid = nPrev - upkeep;
-        const dh = Math.min(2 * grow * DT, p.maxHeight - hPrev, nMid / 4);
+        const dh = Math.min(2 * grow * DT, p.maxHeight - hPrev, (nMid - 1) / 4);
         expect(p.height - hPrev, 'grown exactly the nutrient-funded height').toBeCloseTo(dh, 12);
-        expect(p.nutrient, 'the pool paid exactly 4 E per grown px and is drained')
-          .toBeCloseTo(Math.max(0, nMid - 4 * dh), 12);
+        expect(p.nutrient, 'the pool paid 4 E per grown px and kept the reserve').toBeCloseTo(1, 12);
         // energy ledger on the growth tick: photosynthesis (crown at the
         // pre-growth height, step 5) minus the growth cost. Round-20 P1/P2:
         // the cost is NO LONGER multiplied by lightAt — tissue is priced the
@@ -156,8 +155,7 @@ describe('round20 two-resource growth: the nutrient pool gates the build', () =>
       }
     }
     expect(pinned, 'the plant grew on its first think tick').toBe(true);
-    // the pool is spent to exactly 0: the next tick stalls again (growth is
-    // nutrient-gated every tick, not a one-shot)
+    // The reserve funds upkeep but cannot be spent on further growth.
     const h = p.height;
     w.ground.values.fill(0);
     w.step();
@@ -422,6 +420,7 @@ describe('round20 seed-vs-spore parent efficiency', () => {
       const parent = w.spawnPlant(320, WORLD_H, plantGenome(
         { bushiness: 0.5, surface: 0.5, anchor: 0 }, [[2, wired, 10]],
       ));
+      parent.age = 60; // compare costs after the juvenile period
       parent.energy = 3000; // >= seedCost*3 and any repro threshold
       const e0 = parent.energy;
       for (let t = 0; t < 8; t++) {

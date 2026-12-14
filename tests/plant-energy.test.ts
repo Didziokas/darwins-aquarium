@@ -142,6 +142,7 @@ describe('plant reproduction: spore parent pays a density-dependent provision + 
       speciesId: 0,
     };
     const parent = w.spawnPlant(320, WORLD_H, g);
+    parent.age = 60; // mature parent for the spore cost ledger
     const e0 = parent.maxEnergy; // above any repro threshold
     parent.energy = e0;
     const n0 = parent.nutrient; // fresh spawn: half the nutrient pool banked

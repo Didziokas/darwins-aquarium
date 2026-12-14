@@ -175,11 +175,11 @@ describe('bigworld: immigrant floor fish', () => {
     const newcomers = w.fish.filter((f) => !school.includes(f));
     expect(newcomers.length, 'the refill is immigrant fish').toBeGreaterThanOrEqual(25);
     for (const f of newcomers) {
-      // within ~8 px of an edge: left (x - size/2), right, top (y) or seabed
+      // Measure from the body edge on all four sides.
       const dLeft = f.x - f.size / 2;
       const dRight = WORLD_W - (f.x + f.size / 2);
-      const dTop = f.y;
-      const dFloor = groundY(w.terrain, f.x) - f.y;
+      const dTop = f.y - f.size / 2;
+      const dFloor = groundY(w.terrain, f.x) - f.y - f.size / 2;
       const dEdge = Math.min(dLeft, dRight, dTop, dFloor);
       expect(dEdge, `immigrant ${f.id} enters at an edge (d=${dEdge})`).toBeLessThanOrEqual(9);
       // nonzero velocity pointing INTO the world

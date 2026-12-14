@@ -23,7 +23,10 @@ import { discardPlantMutation } from './brain/mutation';
 import type { SpeciesRosterEntry } from './brain/species';
 import { makeCoral } from './entities/coral';
 import { makeFish } from './entities/fish';
-import { makePlant, plantAnchorGap, plantMaxEnergy, plantMaxHeight, plantMaxNutrient } from './entities/plant';
+import {
+  makePlant, plantAnchorGap, plantMaturityRemaining, plantMaxEnergy, plantMaxHeight, plantMaxNutrient,
+  PLANT_RECOVERY_RESERVE, PLANT_STARVATION_TICKS,
+} from './entities/plant';
 import { makeDragonfly, makeWorm } from './entities/food';
 import { integrateFish, SpatialHash, StemIndex, wrapAngle } from './physics';
 import { applyVentLift, VENT_HALF_WIDTH } from './vent';
@@ -950,14 +953,24 @@ export class World {
   spawnImmigrantFish(): Fish {
     const tx = this.rng.float(40, WORLD_W - 40);
     const ty = this.rng.float(40, Math.max(41, this.groundY(tx) - 40));
-    const edge = Math.floor(this.rng.float(0, 4)); // 0 left, 1 right, 2 top, 3 bottom
+    let edge = Math.floor(this.rng.float(0, 4)); // 0 left, 1 right, 2 top, 3 bottom
     const f = this.spawnFish(0, 0);
-    if (edge === 0) f.x = 2 + f.size / 2;
-    else if (edge === 1) f.x = WORLD_W - 2 - f.size / 2;
-    else f.x = this.rng.float(20, WORLD_W - 20);
-    if (edge === 2) f.y = 8;
-    else if (edge === 3) f.y = Math.max(9, this.groundY(f.x) - 8);
-    else f.y = this.rng.float(8, Math.max(9, this.groundY(f.x) - 8));
+    // Classify the actual offspring after mutation, using the same boundaries
+    // as stats(). Redirect the opposite edge without rerolling the genome.
+    const diet = f.genome.traits.diet;
+    const herbivore = diet <= DIET_PREY_MIN;
+    const carnivore = diet > DIET_PLANT_MAX;
+    if (herbivore && edge === 2) edge = 3;
+    if (carnivore && edge === 3) edge = 2;
+    const margin = 2 + f.size / 2;
+    if (edge === 0) f.x = margin;
+    else if (edge === 1) f.x = WORLD_W - margin;
+    else f.x = this.rng.float(40, WORLD_W - 40);
+    const top = (herbivore ? 2 * WORLD_H / 3 : 0) + margin;
+    const bottom = (carnivore ? WORLD_H / 3 : this.groundY(f.x)) - margin;
+    if (edge === 2) f.y = top;
+    else if (edge === 3) f.y = bottom;
+    else f.y = this.rng.float(top, bottom);
     f.heading = Math.atan2(ty - f.y, tx - f.x);
     const speed = this.rng.float(8, 22);
     f.vx = Math.cos(f.heading) * speed;
@@ -1133,7 +1146,7 @@ export class World {
       mix(p.id); mix(p.x); mix(p.y); mix(p.height); mix(p.energy);
       // round-19/20: the nutrient pool is real sim state (two-resource model) —
       // a hash blind to it can equalize worlds with different pools
-      mix(p.nutrient); mix(p.nutrientMax);
+      mix(p.nutrient); mix(p.nutrientMax); mix(p.starvationTicks);
     }
     for (const c of this.corals) { mix(c.id); mix(c.x); mix(c.y); mix(c.size); mix(c.energy); }
     for (const f of this.foods) { mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.energy); }
@@ -1409,17 +1422,19 @@ export class World {
       // brake), the crown light level, the computed brain efficiency
       // (log-scaled brain size) as metabolic efficiency, plus the shade
       // factor from neighboring plants (density penalty); clamped at maxEnergy
-      p.energy = Math.min(
-        p.maxEnergy,
-        p.energy + this.config.photo
-          * (0.5 + p.genome.appearance.bushiness)
-          * (0.5 + p.genome.appearance.surface)
-          * Math.min(2.2, 0.45 + p.height / 180)
-          * lightAt(p.y - p.height, this.config)
-          * p.brain.efficiency
-          * this.shadeOf(p, pi, this.config)
-          * dt,
-      );
+      if (p.nutrient > 0 && !p.starvationTicks) {
+        p.energy = Math.min(
+          p.maxEnergy,
+          p.energy + this.config.photo
+            * (0.5 + p.genome.appearance.bushiness)
+            * (0.5 + p.genome.appearance.surface)
+            * Math.min(2.2, 0.45 + p.height / 180)
+            * lightAt(p.y - p.height, this.config)
+            * p.brain.efficiency
+            * this.shadeOf(p, pi, this.config)
+            * dt,
+        );
+      }
       // nutrient uptake from the ground grid at the root column
       // (fish excreta / coral metabolism -> ground -> plant roots). Round-19
       // two-resource model: this fills the plant's NUTRIENT pool only — never
@@ -1556,7 +1571,8 @@ export class World {
       const p = this.plants[i];
       if (!canSettle || this.plants.length >= this.config.maxPlants) break;
       if (this.lastOut(p, OUT_PLANT_REPRO) <= 0.5) continue;
-      if (p.energy <= reproThreshold(p, this.config) || p.cooldown !== 0) continue;
+      if (p.starvationTicks || p.energy <= reproThreshold(p, this.config)
+        || p.cooldown !== 0 || plantMaturityRemaining(p) > 0) continue;
       const sparse = clamp(1 - this.plants.length / SPARSE_STAND_REF, 0, 1);
       if (p.nutrient < minEndowment * (1 - SPARSE_COST_DISCOUNT * sparse)
         && discardPlantMutation(p.genome, this.rng)) continue;
@@ -2057,7 +2073,7 @@ export class World {
     for (let pi = 0; pi < this.plants.length; pi++) {
       const p = this.plants[pi];
       const grow = Math.max(0, this.lastOut(p, OUT_GROW));
-      if (grow > 0 && p.height < p.maxHeight) {
+      if (p.nutrient > PLANT_RECOVERY_RESERVE && grow > 0 && p.height < p.maxHeight) {
         // round-19 two-resource model: growth spends BOTH resources — the
         // benefit-matched energy cost below AND a flat nutrient cost per px
         // (PLANT_NUTRIENT_PER_PX) drawn from the ground-fed nutrient pool.
@@ -2067,7 +2083,7 @@ export class World {
         const dh = Math.min(
           2 * grow * dt,
           p.maxHeight - p.height,
-          p.nutrient / PLANT_NUTRIENT_PER_PX,
+          (p.nutrient - PLANT_RECOVERY_RESERVE) / PLANT_NUTRIENT_PER_PX,
         );
         if (dh > 0) {
           p.height += dh;
@@ -2107,8 +2123,9 @@ export class World {
       // Round-19: the seed also carries the seedling's ground-nutrient
       // establishment endowment, paid from the parent's nutrient pool.
       const seedCost = Math.min(SEED_COST_MAX, Math.max(SEED_COST_MIN, 0.08 * p.maxEnergy));
-      if (this.lastOut(p, OUT_PLANT_SEED) > 0.5 && p.seedCooldown === 0
+      if (!p.starvationTicks && this.lastOut(p, OUT_PLANT_SEED) > 0.5 && p.seedCooldown === 0
         && this.seeds.length < this.config.maxSeeds && p.energy >= seedCost * 3
+        && plantMaturityRemaining(p) === 0
         && !(p.nutrient < minEndowment && discardPlantMutation(p.genome, this.rng))) {
         const seedGenome = offspringGenome(p.genome, null, this.rng, this.innovation);
         const seedNutrient = SEED_NUTRIENT_ENDOW
@@ -2128,6 +2145,10 @@ export class World {
           );
         }
       }
+      // Check after all spending, including growth. Starving plants still
+      // take up nutrients and pay upkeep while they rebuild their reserve.
+      if (p.nutrient >= PLANT_RECOVERY_RESERVE) p.starvationTicks = 0;
+      else if (p.nutrient <= 0 || p.starvationTicks > 0) p.starvationTicks++;
       p.swayPhase = (p.swayPhase + dt * 2) % TAU;
     }
 
@@ -2201,7 +2222,7 @@ export class World {
     }
     for (let i = this.plants.length - 1; i >= 0; i--) {
       const p = this.plants[i];
-      if (p.energy <= 0 || p.age > p.lifespan) {
+      if (p.energy <= 0 || p.age > p.lifespan || p.starvationTicks >= PLANT_STARVATION_TICKS) {
         // natural deaths evaluate for the plant elite archive
         eliteAdmit(
           this.plantElites,

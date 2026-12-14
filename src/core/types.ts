@@ -75,6 +75,8 @@ export interface Plant {
    * ground cell at the plant's x (conservative).
    */
   nutrient: number; nutrientMax: number;
+  /** Ticks since nutrient exhaustion, reset once a small reserve is restored. */
+  starvationTicks: number;
   age: number; lifespan: number;
   foliageRadius: number;            // current hide zone radius
   genome: Genome; brain: Brain;

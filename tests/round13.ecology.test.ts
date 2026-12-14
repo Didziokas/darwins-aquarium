@@ -125,8 +125,8 @@ describe('round13 ecology: the tuned public starter sustains 4 seeds x 3000 tick
     'public fish-on 60k equilibrium: plants stay under 200, vent openings remain clear and all diets persist',
     { timeout: 1_200_000 },
     () => {
-      // Remeasured after vent lift and clearance: 148..151 and 151..152
-      // plants respectively over the last 5,000 ticks.
+      // Staggered maturity and nutrient starvation: 114..115 and 118..119
+      // plants over the last 5,000 ticks in the surface-start fixture.
       for (const seed of [20261, 424242]) {
         const w = new World(seed, { ...PUBLIC_CONFIG });
         for (let i = 0; i < 120; i++) {
@@ -139,8 +139,8 @@ describe('round13 ecology: the tuned public starter sustains 4 seeds x 3000 tick
           w.step();
           if (t > 55_000) tail.push(w.plants.length);
         }
-        expect(Math.min(...tail), `seed ${seed} tail plants`).toBeGreaterThanOrEqual(145);
-        expect(Math.max(...tail), `seed ${seed} tail plants`).toBeLessThanOrEqual(156);
+        expect(Math.min(...tail), `seed ${seed} tail plants`).toBeGreaterThanOrEqual(110);
+        expect(Math.max(...tail), `seed ${seed} tail plants`).toBeLessThanOrEqual(125);
         for (const e of [...w.plants, ...w.corals]) expect(w.ventAtAnchor(e.x)).toBe(false);
         expect(w.fish.length, `seed ${seed} fish above the floor`).toBeGreaterThan(30);
         const mix = dietMix(w);

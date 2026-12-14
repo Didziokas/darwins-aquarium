@@ -19,6 +19,8 @@ Use **Hide UI** or `H` for an unobstructed view. **Show UI** brings the controls
 
 - **Brains:** NEAT-style networks turn sensory inputs into actions. Offspring can inherit different weights, connections and nodes. Larger networks cost more energy to run.
 - **Ecology:** Plants compete for light and ground nutrients. Corals feed from the water. Waste and decay return nutrients to the tank, and fish can disperse seeds. Vent plumes gently lift passing fish without spending their energy. Plants and corals settle clear of vent openings.
+- **Arrivals:** Herbivore immigrants enter in the bottom third of the tank, carnivores in the top third and omnivores at any depth. New plants take 30–60 simulated seconds to mature before releasing spores or seeds. Below the plant minimum, the tank adds up to eight seedlings every 10 simulated seconds.
+- **Nutrient starvation:** A plant that runs out of nutrients stops photosynthesizing, growing and reproducing. It has 10 simulated seconds to rebuild one nutrient unit before it dies. Select a plant to see its reserves and recovery countdown.
 - **Inheritance:** Traits affect diet, size, vision, defense and reproduction. Procedural sprites reflect the genome. An archive of successful genomes can supply future arrivals.
 - **Time:** The simulation advances at 60 ticks per simulated second. Higher speeds are targets; fast-forward skips tank rendering and reports the measured speed. Starting the same seed with the same settings reproduces the initial world.
 

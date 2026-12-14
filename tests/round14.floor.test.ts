@@ -24,6 +24,19 @@ function floorWorld(minPlants: number, maxPlants: number): World {
 }
 
 describe('round14 plant floor: live-editable, rate-capped seedlings', () => {
+  it('stops at the applied minimum and follows edits on the next maintenance pass', () => {
+    const w = floorWorld(3, 40);
+    for (let t = 0; t < 600; t++) w.step();
+    expect(w.plants).toHaveLength(3);
+    w.config.minPlants = 7;
+    for (let t = 0; t < 600; t++) w.step();
+    expect(w.plants).toHaveLength(7);
+    w.config.minPlants = 0;
+    w.plants.length = 0;
+    for (let t = 0; t < 600; t++) w.step();
+    expect(w.plants).toHaveLength(0);
+  });
+
   it('tops up at most 8 seedlings per 600-tick pass, even when minPlants is far higher', () => {
     const w = floorWorld(200, 220);
     w.step();

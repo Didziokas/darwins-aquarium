@@ -1,6 +1,7 @@
 import type { Coral, Fish, Plant } from '../core/types';
 import { creatureSprite } from '../render/renderer';
-import { plantAnchorGap } from '../sim/entities/plant';
+import { TICK_HZ } from '../core/config';
+import { plantAnchorGap, plantMaturityRemaining, PLANT_STARVATION_TICKS } from '../sim/entities/plant';
 import { IO } from '../sim/genome';
 import type { World } from '../sim/world';
 import { mountBrainView } from './brain-view';
@@ -122,7 +123,16 @@ export function mountInspector(root: HTMLElement, onClear: () => void): Inspecto
           `Excreta ${e.excreta.toFixed(2)} E · Wounds ${e.wounds.toFixed(2)}`);
         const out = effectiveFishOutput(e);
         effective.textContent = `Thrust ${out.thrust.toFixed(2)} · Turn ${out.turn.toFixed(2)}${out.overridden ? ' · Seek override' : ''}`;
-      } else if (e.kind === 'plant') lines.push(`Nutrients ${Math.round(e.nutrient)} / ${Math.round(e.nutrientMax)}`);
+      } else if (e.kind === 'plant') {
+        const nutrients = e.nutrient > 0 && e.nutrient < 0.01 ? '<0.01' : e.nutrient.toFixed(2);
+        lines.push(`Nutrients ${nutrients} / ${Math.round(e.nutrientMax)}`);
+        if (e.starvationTicks) {
+          const seconds = Math.ceil((PLANT_STARVATION_TICKS - e.starvationTicks) / TICK_HZ);
+          lines.push(`Starving · ${seconds} s to recover`);
+        }
+        const remaining = plantMaturityRemaining(e);
+        if (remaining > 0) lines.push(`Matures in ${Math.ceil(remaining)} s`);
+      }
       lines.push(`Energy ${Math.round(e.energy)} / ${Math.round(e.maxEnergy)}`);
       status.textContent = lines.join('\n');
       energy.style.width = `${Math.max(0, Math.min(1, e.energy / e.maxEnergy)) * 100}%`;
