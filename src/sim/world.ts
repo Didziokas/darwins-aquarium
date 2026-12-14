@@ -14,7 +14,7 @@ import {
 } from './genetics';
 import {
   DIET_BIN_CENTERS, ELITE_BINS, ELITE_PREPOPULATE,
-  admitFishElite, coralEliteScore, dietBin, eliteAdmit, legacyFishScore, plantEliteScore,
+  admitFishElite, admitFishFounder, coralEliteScore, dietBin, eliteAdmit, legacyFishScore, pickFishParent, plantEliteScore,
 } from './elites';
 import type { EliteEntry } from './elites';
 import { SEED_ELITES, seededFounder } from './seed-elites';
@@ -30,7 +30,7 @@ import {
 } from './entities/plant';
 import { DRAGONFLY_DECAY, DRAGONFLY_DEPLETED, makeDragonfly, makeWorm } from './entities/food';
 import { integrateFish, SpatialHash, StemIndex, wrapAngle } from './physics';
-import { biteMeal, CREDIT_TICKS, feedingTicks, fishReach, healthThreshold, shareKill, wound } from './feeding';
+import { biteMeal, CREDIT_TICKS, feedingTicks, fishReach, grazingCost, healthThreshold, shareKill, wound } from './feeding';
 import { applyVentLift, VENT_HALF_WIDTH } from './vent';
 import {
   ambientAdd, ambientAt, basalCost, basalMultiplier, groundAdd, groundAt, lightAt, moveCost,
@@ -49,6 +49,7 @@ const OUT_FISH_DRAGON = 5;
 const OUT_FISH_PREY = 6;
 const OUT_FISH_PLANT = 7;
 const OUT_FISH_SEED = 8;
+const OUT_FISH_BODIES = 9;
 const OUT_PLANT_REPRO = 1;
 const OUT_PLANT_TOXIN = 2;
 const OUT_PLANT_SEED = 3;
@@ -102,6 +103,7 @@ const MIN_OVERFLOW_ENDOW = 0.15; // fraction of the child's maxEnergy
 // for a much taller one.
 const SHADE_EQUAL_HEIGHT = 0.25;
 const CORPSE_TTL = 900;
+const BODY_TTL = 120; // seconds to leach a whole fish into the water
 const CORPSE_SINK_SPEED = 40;     // px/s downward until the corpse lands on the floor
 const ORGANIC_DECAY_RATE = 0.05;  // non-dragonfly food energy leaked per second
 const WOUND_HEAL_RATE = 0.2;      // wounds healed per second
@@ -459,7 +461,7 @@ export class World {
           if (dietBin(g.traits.diet) !== bin) continue; // defensive: never mis-bin
           g.speciesId = 0;
           g.traits.toxicity = 0; // fish carry no toxin
-          eliteAdmit(this.elites[bin], g, legacyFishScore(entry.score));
+          admitFishFounder(this.elites[bin], g, legacyFishScore(entry.score));
         }
       }
     }
@@ -542,7 +544,7 @@ export class World {
             });
           }
         }
-        eliteAdmit(this.elites[bin], g, 0);
+        admitFishFounder(this.elites[bin], g, 0);
       }
     }
     for (const type of ['plant', 'coral'] as const) {
@@ -684,8 +686,7 @@ export class World {
    * elite cloned and mutated — designed elite genomes should sometimes
    * reproduce true to type, not always be blended), 50% a sexual recombination
    * of two elites from one diet bin (rank-biased toward higher archive scores)
-   * then a standard mutation. Bin chosen by random draw over all entries, so
-   * bins are represented roughly in proportion to their archive size;
+   * then a standard mutation. Draw a diet uniformly, then balance strategies;
    * bootstrap fallback only while every bin is empty. Single-member bins only
    * have the clone + mutate path.
    */
@@ -693,22 +694,11 @@ export class World {
     if (!this.config.eliteSpawning || !this.config.eliteFish) {
       return bootstrapGenome('fish', this.rng, this.innovation);
     }
-    let total = 0;
-    for (const b of this.elites) total += b.length;
-    if (total === 0) return bootstrapGenome('fish', this.rng, this.innovation);
-    let pick = Math.floor(this.rng.float(0, total));
-    let bin: EliteEntry[] | undefined;
-    let first = 0;
-    for (const b of this.elites) {
-      if (pick < b.length) {
-        bin = b;
-        first = pick;
-        break;
-      }
-      pick -= b.length;
-    }
-    if (!bin) return bootstrapGenome('fish', this.rng, this.innovation);
-    return this.recombineElitePair(bin, first);
+    const bins = this.elites.filter(b => b.length > 0);
+    if (!bins.length) return bootstrapGenome('fish', this.rng, this.innovation);
+    const pick = this.rng.next() * bins.length;
+    const bin = bins[Math.floor(pick)];
+    return this.recombineElitePair(bin, pickFishParent(bin, pick % 1));
   }
 
   /**
@@ -1260,7 +1250,7 @@ export class World {
 
     // 4. movement + drag + bounds every tick, using the last outputs
     //    (seek steering happens before integration; later locks win heading
-    //    conflicts, so the priority order is dragonfly > prey > plant > seed)
+    //    conflicts; order is dragonfly, prey, plant, seed, body)
     // Hide and plant seeking share candidates. Hide alone only needs local
     // cover, not every stem in a grazer's much larger foraging range.
     const seekQueryR = Math.max(this.config.seekRange, this.config.plantSeekRange, MAX_FOLIAGE_RADIUS);
@@ -1301,11 +1291,13 @@ export class World {
       const lockedPrey = this.applySeekPrey(f, dt, preyQn);
       const lockedPlant = this.applySeekPlant(f, dt, plantPn);
       const lockedSeed = this.applySeekSeed(f, dt, seedSn);
+      const lockedBody = out[OUT_FISH_BODIES] > 0.5 && canEatFish(f.genome.traits.diet)
+        && this.applySeekBodies(f, dt);
       // Only a real surface pursuit gets the discount. Other simultaneous
       // locks also steer the fish, so mixed chases pay the regular cost.
-      f.surfaceChase = lockedDragon && !lockedPrey && !lockedPlant && !lockedSeed && f.y <= DRAGONFLY_BAND_BOTTOM;
+      f.surfaceChase = lockedDragon && !lockedPrey && !lockedPlant && !lockedSeed && !lockedBody && f.y <= DRAGONFLY_BAND_BOTTOM;
       integrateFish(f, dt, this.config);
-      if (lockedDragon || lockedPrey || lockedPlant || lockedSeed) {
+      if (lockedDragon || lockedPrey || lockedPlant || lockedSeed || lockedBody) {
         // chase surge: direct speed toward the heading on top of the
         // drag-limited physics (quadratic drag caps cruise at ~24 px/s, far
         // too slow to close a chase inside the catch window). Keyed on an
@@ -1489,9 +1481,7 @@ export class World {
     for (let i = 0, n = this.fish.length; i < n; i++) {
       const f = this.fish[i];
       if (this.lastOut(f, OUT_FISH_BITE) <= 0.5 || f.cooldown > 0 || f.energy <= 0 || f.wounds >= healthThreshold(f)) continue;
-      // target first: no target (or a target with no energy left) means no bite
-      // happens and nothing is paid — only a real bite attempt pays the full
-      // attempt cost and sets the cooldown (strong bites cost more)
+      // Only a real meal or strike triggers feeding recovery.
       const target = this.findEdible(f, largestFish);
       // A hunter with both seek and bite active can tear through a nearby
       // shelter. This decision never queries the presence of a hidden fish.
@@ -1499,19 +1489,16 @@ export class World {
       if (!target || target.energy <= 0) continue;
       if (target.kind === 'fish') {
         this.applyFishBite(f, target);
+      } else if (target.kind === 'corpse') {
+        this.scavenge(f, target);
       } else {
-        f.energy -= this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce);
+        const attempt = this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce);
+        f.energy -= target.kind === 'plant' ? grazingCost(f, attempt) : attempt;
         const portion = target.kind === 'food' ? (target.foodKind === 'dragonfly' ? 14 : 10) : f.size;
         f.cooldown = feedingTicks(f, portion);
-        // successful bite: transfer 2x the attempt cost (scaled by bite force),
-        // so herbivory and food-feeding are stable energy strategies; the
-        // attempt cost itself is still paid above. Omnivores gain only half
-        // from every source — and the target loses exactly that scaled
-        // transfer (energy is conserved), with the toxin cost on the same
-        // scaled amount. Plant bites additionally run through
-        // PLANT_GRAZE_SCALE (see the constant above).
-        const base = this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce) * 2.0
-          * dietGainScale(f.genome.traits.diet);
+        // The plant loses exactly the mouthful consumed, with toxin exposure
+        // scaled to the same amount, independently of effort spent grazing.
+        const base = attempt * 2 * dietGainScale(f.genome.traits.diet);
         const transfer = Math.min(
           target.kind === 'plant' ? ediblePlantEnergy(target) : target.energy,
           target.kind === 'plant' ? base * PLANT_GRAZE_SCALE : base,
@@ -1819,14 +1806,19 @@ export class World {
       }
     }
 
-    // 9. corpses sink (visual only); on landing the stored energy splits half
-    //    into the water grid and half into the ground grid at that x
+    // 9. Fish bodies keep leaching into the water on the seabed. Ordinary
+    // debris still splits between water and ground upon landing.
     for (let i = this.corpses.length - 1; i >= 0; i--) {
       const c = this.corpses[i];
       c.age += dt;
-      const floorY = this.groundY(c.x) - 1;
+      const floorY = this.groundY(c.x) - 1 - (c.body ? c.body.size * 0.2 : 0);
       c.y = Math.min(c.y + CORPSE_SINK_SPEED * dt, floorY);
-      if (c.y >= floorY || c.age > c.ttl) {
+      if (c.body) {
+        const released = c.age >= c.ttl ? c.energy : Math.min(c.energy, c.body.initialEnergy * dt / c.ttl);
+        c.energy -= released;
+        if (released > 0) ambientAdd(this.ambient, c.x, c.y, released);
+        if (c.energy <= 0) this.corpses.splice(i, 1);
+      } else if (c.y >= floorY || c.age > c.ttl) {
         const half = c.energy * 0.5;
         if (half > 0) {
           ambientAdd(this.ambient, c.x, c.y, half);
@@ -2159,9 +2151,17 @@ export class World {
         // to the vents
         ambientAdd(this.ambient, f.x, this.groundY(f.x) - 2, 0.5 * Math.max(0, f.energy));
       } else {
+        // Idle removals and uncredited wound kills retain the debris path:
+        // a kin kill must not become a second way to collect a kill reward.
+        const natural = f.energy <= 0 || f.age > f.lifespan;
+        const energy = Math.max(0, f.energy) + (natural ? 0.25 * f.maxEnergy : 0);
         this.corpses.push({
-          id: this.nextId++, kind: 'corpse',
-          x: f.x, y: f.y, energy: Math.max(0, f.energy), age: 0, ttl: CORPSE_TTL,
+          id: this.nextId++, kind: 'corpse', x: f.x, y: f.y, energy, age: 0,
+          ttl: natural ? BODY_TTL : CORPSE_TTL,
+          body: natural ? {
+            size: f.size, left: Math.cos(f.heading) < 0, initialEnergy: energy,
+            genome: { ...f.genome, speciesId: 0, nodes: [], connections: [] },
+          } : undefined,
         });
       }
     }
@@ -2254,6 +2254,10 @@ export class World {
       let oldest = 0;
       for (let i = 1; i < arr.length; i++) {
         if (arr[i].age > arr[oldest].age) oldest = i;
+      }
+      if (arr === this.corpses) {
+        const c = this.corpses[oldest];
+        if (c.body) ambientAdd(this.ambient, c.x, c.y, c.energy);
       }
       arr.splice(oldest, 1);
     }
@@ -2459,10 +2463,10 @@ export class World {
     nearest.energy = Math.max(0, nearest.energy - 2 * cost);
   }
 
-  private findEdible(f: Fish, largestFish: number): Fish | Plant | Coral | Food | undefined {
+  private findEdible(f: Fish, largestFish: number): Fish | Plant | Coral | Food | Corpse | undefined {
     const range = f.size * 0.8 + 4;
     const range2 = range * range;
-    let best: Fish | Plant | Coral | Food | undefined;
+    let best: Fish | Plant | Coral | Food | Corpse | undefined;
     let bestD2 = Infinity;
     let bestId = 0;
 
@@ -2560,7 +2564,55 @@ export class World {
         bestD2 = overlapD2;
       }
     }
+    if (canEatFish(diet)) {
+      const body = this.nearestBody(f, range);
+      if (body) {
+        const d2 = (body.x - f.x) ** 2 + (body.y - f.y) ** 2;
+        if (d2 < bestD2 || (d2 === bestD2 && body.id < bestId)) return body;
+      }
+    }
     return best;
+  }
+
+  private nearestBody(f: Fish, range: number): Corpse | undefined {
+    let best: Corpse | undefined;
+    let limit = range * range;
+    for (const c of this.corpses) {
+      if (!c.body || c.energy <= 0) continue;
+      const d2 = (c.x - f.x) ** 2 + (c.y - f.y) ** 2;
+      if (d2 < limit || (d2 === limit && (!best || c.id < best.id))) {
+        best = c;
+        limit = d2;
+      }
+    }
+    return best;
+  }
+
+  /** Soft remains require no attack. Both diets assimilate the entire
+   * mouthful, up to 10% of the scavenger's current-size capacity. */
+  private scavenge(f: Fish, c: Corpse): void {
+    const meal = Math.min(c.energy, 0.1 * this.config.storagePerMass * f.mass);
+    if (meal <= 0) return;
+    c.energy -= meal;
+    f.cooldown = feedingTicks(f, f.size);
+    this.gainEnergy(f, meal);
+    f.foodEnergy += meal;
+    f.scavengedEnergy += meal;
+  }
+
+  private applySeekBodies(f: Fish, dt: number): boolean {
+    const body = this.nearestBody(f, this.config.seekRange);
+    if (!body) return false;
+    const dx = body.x - f.x;
+    const dy = body.y - f.y;
+    const diff = wrapAngle(Math.atan2(dy, dx) - f.heading);
+    f.heading = wrapAngle(f.heading + clamp(SEEK_TURN_GAIN * diff, -1, 1) * SEEK_TURN_BOOST * (12 / (6 + f.size)) * dt);
+    f.out[0] = 1;
+    f.out[1] = 0;
+    if (dx * dx + dy * dy <= (f.size * 0.8 + 4) ** 2 && f.cooldown === 0 && f.energy > 0 && f.wounds < healthThreshold(f)) {
+      this.scavenge(f, body);
+    }
+    return true;
   }
 
   private readonly creditPrey = (hunter: Fish, gain: number): void => {
@@ -2670,6 +2722,21 @@ export class World {
       if (d2 < preyD2 || (d2 === preyD2 && t.id < preyId)) {
         preyD2 = d2;
         preyId = t.id;
+        preyB = d2 > 0 ? (dy * cosH - dx * sinH) / Math.sqrt(d2) : 0;
+      }
+    }
+
+    if (eatsFish) {
+      for (const c of this.corpses) {
+        if (!c.body || c.energy <= 0) continue;
+        const dx = c.x - f.x;
+        const dy = c.y - f.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > range2 || d2 > preyD2 || (d2 === preyD2 && c.id >= preyId)) continue;
+        const dot = dx * cosH + dy * sinH;
+        if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
+        preyD2 = d2;
+        preyId = c.id;
         preyB = d2 > 0 ? (dy * cosH - dx * sinH) / Math.sqrt(d2) : 0;
       }
     }

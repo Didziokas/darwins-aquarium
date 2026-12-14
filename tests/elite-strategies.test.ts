@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeRng } from '../src/core/rng';
 import { makeFish } from '../src/sim/entities/fish';
-import { admitFishElite, eliteScore, ELITE_BIN_MAX, fishStrategy, type EliteEntry } from '../src/sim/elites';
+import { admitFishElite, eliteScore, ELITE_BIN_MAX, fishStrategy, pickFishParent, type EliteEntry } from '../src/sim/elites';
 import { SEED_ELITES } from '../src/sim/seed-elites';
 import { World } from '../src/sim/world';
 import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
@@ -9,7 +9,7 @@ import { makeGenome } from './stage2.helpers';
 
 function contender(output: number) {
   const genome = makeGenome('fish', {
-    inputs: 25, outputs: 9, biases: { [output]: 3 }, conns: [], traits: { diet: 0.5 },
+    inputs: 25, outputs: 10, biases: { [output]: 3 }, conns: [], traits: { diet: 0.5 },
   });
   const fish = makeFish(1, 200, 200, genome, makeRng(1));
   fish.age = 120;
@@ -46,8 +46,18 @@ describe('fish archive competition', () => {
   it('protects the last specialist in a full bin and ignores appearance when identifying a strategy', () => {
     const specialist = contender(31);
     const bin: EliteEntry[] = [{ genome: specialist.genome, score: 0 }];
-    while (bin.length < ELITE_BIN_MAX) bin.push({ genome: contender(32).genome, score: bin.length });
-    const newcomer = contender(33);
+    // Distinct wiring, two representatives per strategy, leaving the
+    // scavenger strategy available for the newcomer.
+    while (bin.length < ELITE_BIN_MAX) {
+      const { genome } = contender(32);
+      const mask = Math.floor(bin.length / 2);
+      for (const [bit, id] of [30, 31, 33, 34].entries()) {
+        if (mask & (1 << bit)) genome.nodes.find(n => n.id === id)!.bias = 3;
+      }
+      genome.connections.push({ innovation: bin.length, from: bin.length, to: 26, weight: 1, enabled: true });
+      bin.push({ genome, score: bin.length });
+    }
+    const newcomer = contender(35);
     expect(admitFishElite(bin, newcomer)).toBe(true);
     expect(bin).toHaveLength(ELITE_BIN_MAX);
     expect(bin.some(e => e.genome === specialist.genome)).toBe(true);
@@ -55,6 +65,30 @@ describe('fish archive competition', () => {
     const recolored = contender(31);
     recolored.genome.appearance.hue = 0.9;
     expect(fishStrategy(recolored.genome)).toBe(fishStrategy(specialist.genome));
+  });
+
+  it('limits relatives even when each variant switches on a new seek action', () => {
+    const bin: EliteEntry[] = [];
+    for (const output of [31, 32, 33]) expect(admitFishElite(bin, contender(output))).toBe(true);
+    const scavenger = contender(35);
+    expect(fishStrategy(scavenger.genome)).toBe(32);
+    expect(admitFishElite(bin, scavenger)).toBe(false);
+    scavenger.genome.connections.push({ innovation: 1, from: 1, to: 26, weight: 1, enabled: true });
+    expect(admitFishElite(bin, scavenger)).toBe(true);
+  });
+
+  it('limits one response across unrelated families and balances parent draws by response, then score', () => {
+    const bin: EliteEntry[] = [];
+    for (let i = 1; i <= 4; i++) {
+      const fish = contender(32);
+      fish.genome.connections.push({ innovation: i, from: i, to: 26, weight: 1, enabled: true });
+      expect(admitFishElite(bin, fish)).toBe(i <= 3);
+    }
+    expect(admitFishElite(bin, contender(35))).toBe(true);
+    bin[0].score = 61;
+    const draws = [0, 0, 0, 0];
+    for (let i = 0; i < 80; i++) draws[pickFishParent(bin, (i + 0.5) / 80)]++;
+    expect(draws).toEqual([20, 10, 10, 40]);
   });
 });
 

@@ -95,7 +95,7 @@ export function deltaInputIndex(id: number): number {
 export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNames: string[]; outputNames: string[] }> = {
   fish: {
     inputs: 25,
-    outputs: 9,
+    outputs: 10,
     inputNames: [
       'visFood', 'visPredator', 'visCover', 'visCoral', 'visMate',
       'bearFood', 'bearPredator', 'bearCover', 'bearCoral', 'bearMate',
@@ -104,7 +104,7 @@ export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNa
       'plantDx', 'plantDy', 'coralDx', 'coralDy', 'depth',
       'seedDx', 'seedDy',
     ],
-    outputNames: ['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed'],
+    outputNames: ['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed', 'seekBodies'],
   },
   plant: {
     // Round-19 symbiosis pass: three faunal sensors widen the plant IO from
@@ -127,6 +127,20 @@ export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNa
     outputNames: ['grow', 'spawnLarvae', 'stingPulse'],
   },
 };
+
+/** Upgrade only pre-scavenging networks. The extra output is appended to the
+ * existing layout, so all earlier input, output and hidden IDs remain valid.
+ * Hungry founders begin looking for bodies at roughly 17% energy. */
+export function addBodyOutput(g: Genome, hungerDrive = true): void {
+  if (g.type !== 'fish' || g.nodes.some(n => n.id === 35)) return;
+  const hunger = hungerDrive && g.nodes.some(n => n.type === 'input' && n.id === 11);
+  g.nodes.push({ id: 35, type: 'output', bias: hunger ? 0.8 : 0 });
+  g.nodes.sort((a, b) => a.id - b.id);
+  if (hunger) {
+    // Shared reserved innovation keeps this edge aligned across old lineages.
+    g.connections.push({ innovation: 1_000_035, from: 11, to: 35, weight: -1.5, enabled: true });
+  }
+}
 
 /**
  * Heritable brain-size efficiency (replaces the legacy efficiency gene):

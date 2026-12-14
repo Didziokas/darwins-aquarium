@@ -15,8 +15,14 @@ export const REMOVE_NODE_PROB = 0.015;        // per offspring: input/output nod
 export const GENE_MUTATE_PROB = 0.1;     // per trait/appearance gene
 export const GENE_MUTATE_SD = 0.05;
 export const BIAS_MUTATE_SD = 0.1;       // stage-1 carryover: non-input node bias jitter
-export const MAX_NODES = 40;             // total nodes per genome (incl. inputs/outputs)
-export const MAX_CONNECTIONS = 120;      // total connection genes per genome
+export const MAX_NODES = 40;
+export const MAX_CONNECTIONS = 120;
+
+// Reserve one additional output and its input edge for scavenging. Migrating
+// a full fish brain must not delete an evolved node or shrink the hidden budget.
+function bodyAllowance(g: Genome): number {
+  return g.type === 'fish' && g.nodes.some(n => n.id === 35 && n.type === 'output') ? 1 : 0;
+}
 const HIDDEN_ID_START = 1000;
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -131,7 +137,7 @@ function reaches(g: Genome, start: number, target: number): boolean {
 
 /** Random new edge between two existing nodes; skips invalid pairs, duplicates, cycles. */
 function addConnection(g: Genome, rng: Rng, tracker: InnovationTracker): void {
-  if (g.connections.length >= MAX_CONNECTIONS) return;
+  if (g.connections.length >= MAX_CONNECTIONS + bodyAllowance(g)) return;
   const from = rng.pick(g.nodes);
   const to = rng.pick(g.nodes);
   if (from.id === to.id) return;
@@ -152,7 +158,8 @@ function addConnection(g: Genome, rng: Rng, tracker: InnovationTracker): void {
 
 /** Split a random enabled connection around a fresh hidden node (id from 1000 up). */
 function addNode(g: Genome, rng: Rng, tracker: InnovationTracker): void {
-  if (g.nodes.length >= MAX_NODES) return;
+  const extra = bodyAllowance(g);
+  if (g.nodes.length >= MAX_NODES + extra || g.connections.length + 2 > MAX_CONNECTIONS + extra) return;
   const enabled = g.connections.filter((c) => c.enabled);
   if (enabled.length === 0) return;
   const old = rng.pick(enabled);
@@ -191,7 +198,8 @@ function addNode(g: Genome, rng: Rng, tracker: InnovationTracker): void {
  * non-input target list is empty.
  */
 function addDeltaInput(g: Genome, rng: Rng, tracker: InnovationTracker): void {
-  if (g.nodes.length >= MAX_NODES || g.connections.length >= MAX_CONNECTIONS) return;
+  const extra = bodyAllowance(g);
+  if (g.nodes.length >= MAX_NODES + extra || g.connections.length >= MAX_CONNECTIONS + extra) return;
   const io = IO[g.type];
   const existing = new Set<number>(g.nodes.map((n) => n.id));
   const free: number[] = [];

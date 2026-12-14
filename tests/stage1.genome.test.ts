@@ -16,9 +16,9 @@ const ZERO_APPEARANCE: AppearanceGenes = {
 };
 
 describe('stage1 genome: IO contract', () => {
-  it('fish declares exactly 25 inputs / 9 outputs with the contract names', () => {
+  it('fish declares exactly 25 inputs / 10 outputs with the contract names', () => {
     expect(IO.fish.inputs).toBe(25);
-    expect(IO.fish.outputs).toBe(9);
+    expect(IO.fish.outputs).toBe(10);
     expect(IO.fish.inputNames).toEqual([
       'visFood', 'visPredator', 'visCover', 'visCoral', 'visMate',
       'bearFood', 'bearPredator', 'bearCover', 'bearCoral', 'bearMate',
@@ -27,7 +27,7 @@ describe('stage1 genome: IO contract', () => {
       'plantDx', 'plantDy', 'coralDx', 'coralDy', 'depth',
       'seedDx', 'seedDy',
     ]);
-    expect(IO.fish.outputNames).toEqual(['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed']);
+    expect(IO.fish.outputNames).toEqual(['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed', 'seekBodies']);
   });
 
   it('plant declares exactly 8 inputs / 4 outputs with the contract names', () => {
@@ -51,14 +51,14 @@ describe('stage1 genome: IO contract', () => {
 });
 
 describe('stage1 genome: randomGenome', () => {
-  it('fish: node ids are inputs 1..25 and outputs 26..34, no hidden nodes', () => {
+  it('fish: node ids are inputs 1..25 and outputs 26..35, no hidden nodes', () => {
     const g = randomGenome('fish', makeRng(3), makeInnovationTracker());
     expect(g.type).toBe('fish');
     expect(g.speciesId).toBe(0);
     const inputs = g.nodes.filter((n) => n.type === 'input');
     const outputs = g.nodes.filter((n) => n.type === 'output');
     expect(inputs.map((n) => n.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
-    expect(outputs.map((n) => n.id)).toEqual([26, 27, 28, 29, 30, 31, 32, 33, 34]);
+    expect(outputs.map((n) => n.id)).toEqual([26, 27, 28, 29, 30, 31, 32, 33, 34, 35]);
     expect(g.nodes.some((n) => n.type === 'hidden')).toBe(false);
   });
 
@@ -70,7 +70,7 @@ describe('stage1 genome: randomGenome', () => {
         expect(c.from).toBeGreaterThanOrEqual(1);
         expect(c.from).toBeLessThanOrEqual(25);
         expect(c.to).toBeGreaterThanOrEqual(26);
-        expect(c.to).toBeLessThanOrEqual(34);
+        expect(c.to).toBeLessThanOrEqual(35);
         expect(c.enabled).toBe(true);
         expect(Math.abs(c.weight)).toBeLessThanOrEqual(4);
         keys.add(c.from + '->' + c.to);

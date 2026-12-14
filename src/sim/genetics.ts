@@ -47,7 +47,7 @@ export function offspringGenome(
 // (visFood, visPredator, visCover, visCoral, visMate, bearFood, bearPredator,
 // bearCover, bearCoral, bearMate, energyFrac, ageFrac, ambientDensity,
 // localToxicity, neighborDensity, hiding, visSimilar, edgeProximity,
-// plantDx, plantDy, coralDx, coralDy, depth, seedDx, seedDy), outputs 26..34;
+// plantDx, plantDy, coralDx, coralDy, depth, seedDx, seedDy), outputs 26..35;
 // plant inputs 1..8 (lightCrown, energyFrac, sizeFrac, crowding,
 // ambientToxicity, fishProximity, fishDensity, coralProximity), outputs 9..12;
 // coral inputs 1..5, outputs 6..8 in IO order.
@@ -76,6 +76,7 @@ const FISH_PRIORS: PriorEdge[] = [
   // plant seeking from here — plant eating still needs the bite output)
   { from: 24, to: 34, weight: 0.15 }, // seedDx -> seekSeed (trace only, same
   // reason; seeds are still eaten passively on overlap without the output)
+  { from: 11, to: 35, weight: -1.5 }, // energyFrac -> seekBodies
 ];
 const PLANT_PRIORS: PriorEdge[] = [
   { from: 1, to: 9, weight: 2.0 },   // lightCrown -> grow (strong: floor light is
@@ -161,8 +162,8 @@ export function bootstrapGenome(
     for (const node of g.nodes) {
       if (node.id === io.inputs + 1 + 0) {
         node.bias = 0.6;
-        break;
       }
+      if (node.id === 35) node.bias = 0.8;
     }
   }
   if (type === 'coral') {

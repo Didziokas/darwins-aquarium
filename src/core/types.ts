@@ -56,6 +56,8 @@ export interface Fish {
   foodEnergy: number;
   /** Subset of foodEnergy from offensive fish bites and shared kills. */
   preyEnergy: number;
+  /** Subset of foodEnergy obtained from dead fish. */
+  scavengedEnergy: number;
   /** Number of children this fish spawned. */
   offspring: number;
   /** Seed currently carried in the gut (eaten whole, planted on excretion). */
@@ -154,7 +156,11 @@ export interface CarriedSeed {
   parentId: number;
 }
 export interface Vent { id: number; kind: 'vent'; x: number; y: number; strength: number; radius: number }
-export interface Corpse { id: number; kind: 'corpse'; x: number; y: number; energy: number; age: number; ttl: number }
+export interface Corpse {
+  id: number; kind: 'corpse'; x: number; y: number; energy: number; age: number; ttl: number;
+  /** Absent on flora detritus and legacy debris. Only fish bodies are edible. */
+  body?: { size: number; left: boolean; initialEnergy: number; genome: Genome };
+}
 export type Entity = Fish | Plant | Coral | Food | Vent | Corpse | Seed;
 
 export interface AmbientGrid { cols: number; rows: number; cell: number; values: Float32Array }

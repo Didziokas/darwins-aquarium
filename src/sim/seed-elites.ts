@@ -1,6 +1,6 @@
 import raw from './seed-elites.json';
 import { hash32, makeRng } from '../core/rng';
-import { cloneGenome, type Genome } from './genome';
+import { addBodyOutput, cloneGenome, type Genome } from './genome';
 
 /** One baked elite: the evolved genome and the score it earned in the offline
  *  observation world (0 for a designed founder that never lived). */
@@ -61,9 +61,13 @@ function entries(value: unknown): SeedEliteEntry[] {
     if (!item || typeof item !== 'object') continue;
     const e = item as { score?: unknown; genome?: unknown };
     if (!e.genome || typeof e.genome !== 'object') continue;
+    const genome = cloneGenome(e.genome as Genome);
+    // Keep a mix of specialists and hungry scavengers in each starting diet.
+    // All get the new output, but only half start with the hunger reflex.
+    addBodyOutput(genome, out.length >= value.length / 2);
     out.push({
       score: typeof e.score === 'number' && Number.isFinite(e.score) ? e.score : 0,
-      genome: e.genome as Genome,
+      genome,
     });
   }
   return out;

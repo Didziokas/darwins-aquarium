@@ -31,6 +31,11 @@ export function dietBin(diet: number): number {
 }
 
 export const FISH_SCORE_VERSION = 2;
+// Small weight mutations can flip a seek bit without changing the underlying
+// controller. Bound both the family of related networks and the seek pattern.
+const MAX_PER_FAMILY = 3;
+const MAX_PER_STRATEGY = 3;
+const FAMILY_DISTANCE = 0.75;
 
 /** Diminishing returns keep any one metric from dominating. Half credit at
  * one full energy store eaten, one two-fish litter, two minutes alive and
@@ -52,7 +57,7 @@ export function legacyFishScore(score: number): number {
 // for delta inputs. A fresh brain avoids touching any living fish's memory.
 const sensorSamples: ReadonlyArray<Record<string, number>> = [
   { energyFrac: 0.5, depth: 0.5 },
-  { energyFrac: 0.2, depth: 0.1, visFood: 0.9, bearFood: -0.5 },
+  { energyFrac: 0.1, depth: 0.1, visFood: 0.9, bearFood: -0.5 },
   { energyFrac: 0.3, depth: 0.9, visFood: 0.8, visCover: 0.9, plantDx: 0.6, plantDy: 0.3 },
   { energyFrac: 0.6, depth: 0.8, visPredator: 0.9, visCover: 0.8, bearCover: -0.5 },
   { energyFrac: 0.9, depth: 0.6, visFood: 0.4, visPredator: 0.2, visCover: 0.1, seedDx: -0.5, seedDy: 0.4 },
@@ -62,7 +67,7 @@ const encounters = sensorSamples.map(sensors => Float32Array.from(IO.fish.inputN
 // Archived genomes never mutate in place. Recompute lazily after save/load.
 const strategies = new WeakMap<Genome, number>();
 
-/** Bit set of usable seek actions (cover, dragonfly, prey, plant, seed).
+/** Bit set of usable seek actions (cover, dragonfly, prey, plant, seed, bodies).
  * These are response probes, not a count of connections or a color bonus. */
 export function fishStrategy(genome: Genome): number {
   const cached = strategies.get(genome);
@@ -78,6 +83,7 @@ export function fishStrategy(genome: Genome): number {
     if (out[6] > 0.5) mask |= 4;
     if (out[7] > 0.5 && diet < DIET_BIN_EDGES[1]) mask |= 8;
     if (out[8] > 0.5 && diet < DIET_BIN_EDGES[1]) mask |= 16;
+    if (out[9] > 0.5 && diet > DIET_BIN_EDGES[0]) mask |= 32;
   }
   strategies.set(genome, mask);
   return mask;
@@ -89,42 +95,108 @@ export function eligibleFish(f: Fish): boolean {
   return f.age >= 10 && f.foodEnergy > 0 && (f.offspring > 0 || f.foodEnergy >= 0.25 * f.maxEnergy);
 }
 
-/** Only evaluate natural deaths. Near relatives with the same strategy
- * compete for one slot; new responses matter even with similar wiring. */
+/** Follow chains of minor mutations too: a grandchild can be outside the
+ * founder's distance threshold but still be close to its parent. */
+function extendFamily(bin: EliteEntry[], relatives: Set<number>): void {
+  for (const i of relatives) {
+    for (let j = 0; j < bin.length; j++) {
+      if (!relatives.has(j) && compatibilityDistance(bin[i].genome, bin[j].genome) <= FAMILY_DISTANCE) relatives.add(j);
+    }
+  }
+}
+
+/** Screen behavioral and structural similarity independently. New slots
+ * require a different response or genuinely different wiring. An improved
+ * variant has to beat its own peer by a meaningful margin. */
 export function admitFishElite(bin: EliteEntry[], f: Fish): boolean {
   if (!eligibleFish(f)) return false;
   const score = eliteScore(f);
   const strategy = fishStrategy(f.genome);
-  let closest = -1;
-  let nearest = ELITE_MIN_DISTANCE;
-  const counts = new Uint8Array(32);
+  const counts = new Uint8Array(64);
+  const relatives = new Set<number>();
+  let peer = -1;
   for (let i = 0; i < bin.length; i++) {
     const other = fishStrategy(bin[i].genome);
     counts[other]++;
-    if (other !== strategy) continue;
     const distance = compatibilityDistance(f.genome, bin[i].genome);
-    if (distance <= nearest) {
-      closest = i;
-      nearest = distance;
-    }
+    if (distance <= FAMILY_DISTANCE) relatives.add(i);
+    if (other === strategy && distance <= ELITE_MIN_DISTANCE
+      && (peer < 0 || bin[i].score < bin[peer].score)) peer = i;
   }
-  let replace = closest;
-  if (replace < 0 && bin.length < ELITE_BIN_MAX) {
+  extendFamily(bin, relatives);
+  // Don't merge two large families via a bridge genome.
+  if (relatives.size > MAX_PER_FAMILY) return false;
+  const crowdedFamily = relatives.size >= MAX_PER_FAMILY;
+  const crowdedStrategy = counts[strategy] >= MAX_PER_STRATEGY;
+  if (peer < 0 && !crowdedFamily && !crowdedStrategy && bin.length < ELITE_BIN_MAX) {
     bin.push({ genome: f.genome, score });
     return true;
   }
-  if (replace < 0) {
-    // Keep at least one representative of each response. A newcomer can
-    // displace its own strategy's champion but not another's last member.
-    for (let i = 0; i < bin.length; i++) {
-      const other = fishStrategy(bin[i].genome);
-      if (other !== strategy && counts[other] === 1) continue;
-      if (replace < 0 || bin[i].score < bin[replace].score) replace = i;
-    }
+  let replace = -1;
+  for (let i = 0; i < bin.length; i++) {
+    const other = fishStrategy(bin[i].genome);
+    if (peer >= 0 && i !== peer) continue;
+    if (crowdedFamily && !relatives.has(i)) continue;
+    if (crowdedStrategy && other !== strategy) continue;
+    if (other !== strategy && counts[other] === 1) continue;
+    if (replace < 0 || bin[i].score < bin[replace].score) replace = i;
   }
-  if (replace < 0 || score <= bin[replace].score) return false;
+  if (replace < 0) return false;
+  const incumbent = bin[replace];
+  // Novel strategies get a lower hurdle than another variation on a winner.
+  const margin = counts[strategy] === 0 && !crowdedFamily ? 1 : 4;
+  if (score < incumbent.score + margin) return false;
   bin[replace] = { genome: f.genome, score };
   return true;
+}
+
+/** Starter genomes already pass the stricter pairwise wiring gate. */
+export function admitFishFounder(bin: EliteEntry[], genome: Genome, score: number): boolean {
+  const strategy = fishStrategy(genome);
+  if (bin.filter(e => fishStrategy(e.genome) === strategy).length >= MAX_PER_STRATEGY) return false;
+  return eliteAdmit(bin, genome, score);
+}
+
+function fitsFamily(bin: EliteEntry[], genome: Genome): boolean {
+  const family = new Set<number>();
+  for (let i = 0; i < bin.length; i++) {
+    if (compatibilityDistance(bin[i].genome, genome) <= FAMILY_DISTANCE) family.add(i);
+  }
+  extendFamily(bin, family);
+  return family.size < MAX_PER_FAMILY;
+}
+
+/** Repair legacy archives once, keeping the strongest distinct entries first.
+ * Retain original slot order for the survivors. */
+export function diversifyLegacyBin(bin: EliteEntry[]): void {
+  const kept: EliteEntry[] = [];
+  const counts = new Uint8Array(64);
+  for (const entry of [...bin].sort((a, b) => b.score - a.score)) {
+    const strategy = fishStrategy(entry.genome);
+    if (counts[strategy] >= MAX_PER_STRATEGY) continue;
+    if (!fitsFamily(kept, entry.genome)) continue;
+    if (kept.some(e => fishStrategy(e.genome) === strategy && compatibilityDistance(e.genome, entry.genome) <= ELITE_MIN_DISTANCE)) continue;
+    kept.push(entry);
+    counts[strategy]++;
+  }
+  for (let i = bin.length - 1; i >= 0; i--) if (!kept.includes(bin[i])) bin.splice(i, 1);
+}
+
+/** Each represented strategy gets one equal share of the first-parent draw.
+ * Split that share by performance among its representatives. */
+export function pickFishParent(bin: EliteEntry[], fraction: number): number {
+  const totals = new Map<number, number>();
+  for (const e of bin) {
+    const strategy = fishStrategy(e.genome);
+    totals.set(strategy, (totals.get(strategy) ?? 0) + 1 + Math.max(0, e.score));
+  }
+  let pick = fraction * totals.size;
+  for (let i = 0; i < bin.length; i++) {
+    const e = bin[i];
+    pick -= (1 + Math.max(0, e.score)) / totals.get(fishStrategy(e.genome))!;
+    if (pick < 0) return i;
+  }
+  return bin.length - 1;
 }
 
 /** Plant elite score: survival, spread, stature and seed output, minus an

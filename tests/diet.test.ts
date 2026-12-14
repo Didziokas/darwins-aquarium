@@ -172,8 +172,10 @@ function runCase(spec: CaseSpec): void {
     : 0;
 
   if (spec.expected === 'transfer') {
+    const omniGraze = spec.target === 'plant' && biter.genome.traits.diet > 0.33;
+    if (omniGraze) expect(biter.energy).toBeGreaterThan(start);
     expect(biter.energy, `bite transfer ${label}`)
-      .toBeCloseTo(start - burn - biteCost + transfer, 9);
+      .toBeCloseTo(start - burn - biteCost * (omniGraze ? 0.4 : 1) + transfer, 9);
   } else if (spec.expected === 'damage') {
     const victim = fed.victim!;
     const before = 0.5 * victim.maxEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG);

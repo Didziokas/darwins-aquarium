@@ -18,13 +18,13 @@ import type { WorldConfig } from '../core/config';
 import type { CarriedSeed, Coral, Corpse, Entity, Fish, Food, Plant, Seed, Vent } from '../core/types';
 import type { Rng } from '../core/rng';
 import { makeRng } from '../core/rng';
-import { makeInnovationTracker } from '../sim/genome';
+import { addBodyOutput, makeInnovationTracker } from '../sim/genome';
 import type { Genome, InnovationTracker, NodeGene } from '../sim/genome';
 import { APPEARANCE_DEFAULTS, APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } from '../sim/genome';
 import { createBrain } from '../sim/brain/brain';
 import type { Brain } from '../sim/brain/brain';
 import { PANEL_CAP_MAX, SEED_NUTRIENT_ENDOW, World } from '../sim/world';
-import { ELITE_BIN_MAX, FISH_SCORE_VERSION, legacyFishScore } from '../sim/elites';
+import { diversifyLegacyBin, ELITE_BIN_MAX, FISH_SCORE_VERSION, legacyFishScore } from '../sim/elites';
 import { MAX_LIFT_SPEED } from '../sim/vent';
 import { plantMaxHeight, plantMaxNutrient } from '../sim/entities/plant';
 
@@ -152,6 +152,7 @@ export function serializeWorld(world: World): string {
     // Archive order affects the next immigrant's genome. Older v10 files
     // without archives retain the constructor's starter population of elites.
     fishScoreVersion: FISH_SCORE_VERSION,
+    fishOutputs: IO.fish.outputs,
     archives: [...world.elites, world.plantElites, world.coralElites],
     vents: world.vents.map((v) => ({ ...v })),
     ambient: {
@@ -177,7 +178,8 @@ export function serializeWorld(world: World): string {
       toxicity: f.toxicity, resistance: f.resistance, hiding: f.hiding,
       parentId: f.parentId,
       lineage: [...f.lineage],
-      distance: f.distance, foodEnergy: f.foodEnergy, preyEnergy: f.preyEnergy, offspring: f.offspring,
+      distance: f.distance, foodEnergy: f.foodEnergy, preyEnergy: f.preyEnergy, scavengedEnergy: f.scavengedEnergy,
+      offspring: f.offspring,
       carriedSeed: f.carriedSeed === null ? null : {
         genome: serializeGenome(f.carriedSeed.genome),
         energy: f.carriedSeed.energy,
@@ -421,7 +423,14 @@ function validateFood(raw: unknown, i: number): Food {
 
 function validateCorpse(raw: unknown, i: number): Corpse {
   const o = asObject(raw, 'corpses[' + i + ']');
+  const key = `corpses[${i}].body`;
+  const body = o.body === undefined ? undefined : asObject(o.body, key);
   return {
+    body: body && {
+      size: posNum(body.size, key + '.size'), left: boolVal(body.left, key + '.left'),
+      initialEnergy: posNum(body.initialEnergy, key + '.initialEnergy'),
+      genome: validateGenome(body.genome, key + '.genome', 'fish'),
+    },
     id: intNum(o.id, 'corpses[' + i + '].id'),
     kind: 'corpse',
     x: finiteNum(o.x, 'corpses[' + i + '].x'),
@@ -506,9 +515,14 @@ function validateSeed(raw: unknown, i: number): Seed {
   };
 }
 
-function validateFish(raw: unknown, i: number): Fish {
+function validateFish(raw: unknown, i: number, legacy: boolean): Fish {
   const o = asObject(raw, 'fish[' + i + ']');
   const genome = validateGenome(o.genome, 'fish[' + i + '].genome', 'fish');
+  if (legacy) {
+    addBodyOutput(genome);
+    const outputs = asArray(o.out, `fish[${i}].out`);
+    if (outputs.length === 9) outputs.push(0);
+  }
   const brain = createBrain(genome);
   // Delta-brain memory after the brain exists (old saves: absent, first
   // thought reads delta 0).
@@ -582,6 +596,7 @@ function validateFish(raw: unknown, i: number): Fish {
     distance: o.distance === undefined ? 0 : nonNegNum(o.distance, 'fish[' + i + '].distance'),
     foodEnergy: o.foodEnergy === undefined ? 0 : nonNegNum(o.foodEnergy, 'fish[' + i + '].foodEnergy'),
     preyEnergy: o.preyEnergy === undefined ? 0 : nonNegNum(o.preyEnergy, 'fish[' + i + '].preyEnergy'),
+    scavengedEnergy: o.scavengedEnergy === undefined ? 0 : nonNegNum(o.scavengedEnergy, `fish[${i}].scavengedEnergy`),
     offspring: o.offspring === undefined ? 0 : nonNegInt(o.offspring, 'fish[' + i + '].offspring'),
     carriedSeed: validateCarriedSeed(o.carriedSeed, 'fish[' + i + '].carriedSeed'),
     out: validateOut(o.out, IO.fish.outputs, 'fish[' + i + '].out'),
@@ -688,7 +703,9 @@ export function deserializeWorld(json: string): World {
   const capOf = (key: 'maxFish' | 'maxPlants' | 'maxCorals' | 'maxFoods' | 'maxCorpses' | 'maxSeeds'): number =>
     typeof cfg[key] === 'number' && Number.isFinite(cfg[key]) ? cfg[key] : DEFAULT_CONFIG[key];
 
-  const fish = asArray(d.fish, 'fish').map(validateFish);
+  const legacy = d.fishOutputs === undefined || d.fishOutputs === 9;
+  if (!legacy && d.fishOutputs !== IO.fish.outputs) fail('unsupported fish output count');
+  const fish = asArray(d.fish, 'fish').map((f, i) => validateFish(f, i, legacy));
   const plants = asArray(d.plants, 'plants').map(validatePlant);
   const corals = asArray(d.corals, 'corals').map(validateCoral);
   const foods = asArray(d.foods, 'foods').map(validateFood);
@@ -776,11 +793,14 @@ export function deserializeWorld(json: string): World {
       for (const raw of entries) {
         const entry = asObject(raw, 'archive entry');
         const score = finiteNum(entry.score, 'archive score');
+        const genome = validateGenome(entry.genome, 'archive genome', type);
+        if (legacy && type === 'fish') addBodyOutput(genome);
         bin.push({
-          genome: validateGenome(entry.genome, 'archive genome', type),
+          genome,
           score: type === 'fish' && d.fishScoreVersion === undefined ? legacyFishScore(score) : score,
         });
       }
+      if (legacy && type === 'fish') diversifyLegacyBin(bin);
     });
   }
 

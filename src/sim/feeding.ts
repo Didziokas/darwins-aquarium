@@ -5,6 +5,12 @@ import { relatedWithin } from './genetics';
 export const CREDIT_TICKS = 5 * TICK_HZ;
 export const OMNIVORE_FISH_EFFICIENCY = 0.65;
 
+/** Omnivores take a smaller plant mouthful. A shallow graze costs less than
+ * a hunting strike, leaving a margin before toxins and movement costs. */
+export function grazingCost(f: Fish, attempt: number): number {
+  return f.genome.traits.diet > 0.33 ? attempt * 0.4 : attempt;
+}
+
 /** Ordinary bite reach, extended to the flank of larger targets. */
 export function fishReach(size: number, preySize: number): number {
   return size * 0.8 + 4 + Math.max(0, preySize - size) * 0.5;

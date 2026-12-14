@@ -293,8 +293,33 @@ export function render(
   // The seabed masks the vents, and all living things pass in front.
   for (const vent of world.vents) drawVent(ctx, world, vent, t, showNutrients);
 
-  // Corpses: small gray shapes.
+  // Edible bodies keep the fish's markings, but lie belly-up and fade as
+  // they are consumed. Desaturate once per sprite, not on every draw.
   for (const c of world.corpses) {
+    if (c.body) {
+      const { genome, size, left, initialEnergy } = c.body;
+      const bucket = Math.min(FISH_RASTER_LENGTH, Math.round(size / FISH_BUCKET) * FISH_BUCKET);
+      const sprite = spriteCanvas('body-' + spriteKey('fish', genome, 0, bucket), () => {
+        const s = fishSprite(genome, 0, bucket);
+        const p = s.data;
+        for (let i = 0; i < p.length; i += 4) {
+          const gray = 0.3 * p[i] + 0.6 * p[i + 1] + 0.1 * p[i + 2];
+          for (let j = i; j < i + 3; j++) p[j] = 0.25 * p[j] + 0.75 * gray;
+        }
+        return s;
+      });
+      const fraction = Math.min(1, c.energy / initialEnergy);
+      const scale = Math.max(1, size / FISH_RASTER_LENGTH) * (0.6 + 0.4 * fraction);
+      const w = Math.round(sprite.width * scale);
+      const h = Math.round(sprite.height * scale);
+      ctx.save();
+      ctx.globalAlpha = 0.45 + 0.5 * fraction;
+      ctx.translate(Math.round(c.x), Math.round(c.y));
+      ctx.scale(left ? -1 : 1, -1);
+      ctx.drawImage(sprite, -Math.round(w / 2), -Math.round(h / 2), w, h);
+      ctx.restore();
+      continue;
+    }
     const x = Math.round(c.x) - 1;
     const y = Math.round(c.y) - 1;
     ctx.fillStyle = css(CORPSE_TONES[1]);

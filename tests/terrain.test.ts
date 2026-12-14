@@ -165,7 +165,7 @@ describe('terrain: grounded spawns and resting heights in the World', () => {
     expect(still.y).toBe(w.groundY(still.x) - 2);
   });
 
-  it('corpses sink to groundY(x) - 1 and split 50/50 water/ground on landing', () => {
+  it('non-edible debris sinks to groundY(x) - 1 and splits 50/50 water/ground on landing', () => {
     const w2 = new World(4242, {
       wormInterval: 1_000_000_000,
       dragonflyInterval: 1_000_000_000,
@@ -181,7 +181,7 @@ describe('terrain: grounded spawns and resting heights in the World', () => {
     // only energy loss before death is its own basal cost (step 5)
     const fishGenome = staticFishGenome();
     const f = w2.spawnFish(400, 200, fishGenome);
-    f.age = f.lifespan + 1; // die this tick with energy left: a non-predated corpse
+    f.idleTime = w2.config.idleDeathSeconds; // idle cleanup leaves ordinary debris
     f.energy = 20;
     w2.step();
     expect(w2.corpses.length).toBeGreaterThan(0);

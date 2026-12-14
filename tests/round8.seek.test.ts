@@ -4,9 +4,9 @@
  * gate, the elite spawn toggles and the out-buffer width.
  *
  * Facts pinned here (verified against src, 2026-12-12):
- * - Fish IO is 25 inputs / 9 outputs: ids 26 thrust, 27 turn, 28 bite,
+ * - Fish IO is 25 inputs / 10 outputs: ids 26 thrust, 27 turn, 28 bite,
  *   29 reproduce, 30 seekHide, 31 seekDragonfly, 32 seekPrey, 33 seekPlant,
- *   34 seekSeed; the live fish out buffer has 9 slots. The four seek outputs
+ *   34 seekSeed, 35 seekBodies. The four seek outputs
  *   carry bootstrap priors (visFood->31/32, visCover->33, seedDx->34; pinned
  *   in stage2.bootstrap).
  * - ALL seeks are gated by config.seekRange (400 px after the scale-match
@@ -95,21 +95,19 @@ function genomeJson(g: Genome): string {
   return JSON.stringify({ nodes: g.nodes, connections: g.connections, traits: g.traits, appearance: g.appearance });
 }
 
-describe('round9: fish output surface (9 outputs, out buffer, node ids)', () => {
-  it('fish IO declares 25 inputs / 9 outputs with the two plant-side seeks last', () => {
-    expect(IO.fish.outputs).toBe(9);
-    expect(IO.fish.outputNames.slice(5)).toEqual(['seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed']);
+describe('fish output surface (10 outputs, out buffer, node ids)', () => {
+  it('appends seekBodies after the two plant-side seeks', () => {
+    expect(IO.fish.outputs).toBe(10);
+    expect(IO.fish.outputNames.slice(5)).toEqual(['seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed', 'seekBodies']);
   });
 
-  it('a live fish carries a 9-slot out buffer whose brain covers output nodes 26..34', () => {
+  it('a live fish carries a 10-slot out buffer whose brain covers output nodes 26..35', () => {
     const w = new World(81, { ...QUIET, maxFish: 1 });
     const f = w.spawnFish(320, 100, fishGenome({}, [], {
       26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: -100,
     }));
-    // live buffer is 9 wide (IO.fish.outputs); persistence validates the same
-    // width on save (stage4 round-trips it bit-exactly)
-    expect(f.out.length).toBe(9);
-    for (const id of [26, 27, 28, 29, 30, 31, 32, 33, 34]) {
+    expect(f.out.length).toBe(10);
+    for (const id of [26, 27, 28, 29, 30, 31, 32, 33, 34, 35]) {
       expect(f.brain.nodeIds, `output node ${id} present`).toContain(id);
     }
   });

@@ -21,7 +21,9 @@ The **Sunlit Lagoon** background is generated from the world seed. Pixelated sun
 
 - **Brains:** NEAT-style networks turn sensory inputs into actions. Offspring can inherit different weights, connections and nodes. Larger networks cost more energy to run.
 - **Size:** Fish can evolve beyond the founders’ 48-pixel maximum. Mass and adult energy capacity scale with the square of body length. Bigger fish pay more to move, bite and reproduce.
-- **Hunting:** Carnivores and omnivores can attack fish of any size. Nonlethal bites transfer a small meal from the prey’s reserves. Surviving, unrelated fish eaters split the final reward in proportion to damage dealt in the last five simulated seconds. Omnivores assimilate 65% of their fish meals. The inspector shows how much food came from fish prey.
+- **Hunting:** Carnivores and omnivores can attack fish of any size. Nonlethal bites transfer a small meal from the prey’s reserves. Surviving, unrelated fish eaters split the final reward in proportion to damage dealt in the last five simulated seconds. Omnivores assimilate 65% of meals from live prey.
+- **Scavenging:** A starving fish leaves a body worth 25% of its maximum energy. A fish dying of old age also leaves its remaining energy. Bodies sink and release nutrients into the water over two simulated minutes, even on the seabed. Carnivores and omnivores can bite them or use `seekBodies` to pursue and eat them. Both get the full value of each mouthful. The inspector tracks scavenging separately from hunting.
+- **Grazing:** An omnivore pays 40% of its normal bite cost to graze. A full mouthful supplies 60% of that normal cost before toxins. A highly toxic or nearly depleted plant can still cost more than it gives back.
 - **Surface hunting:** Dragonflies start with 400 energy, lose 2% of their remaining energy per simulated second and return their last 60 energy or less to the water when depleted. Fish pursuing only a dragonfly in the top quarter of the tank spend half the usual movement energy.
 - **Hiding:** Each plant or coral can hide three fish. Overlapping cover adds up, but each fish competes for a spot at its strongest shelter. Crowded shelters redraw spots every three simulated seconds, giving offspring and adults equal chances once they qualify. `seekHide` ignores full shelters until a spot opens. Faded fish break pursuit and avoid direct bites. Hunters can damage cover, and a hidden attacker can still be counter-bitten.
 - **Feeding rhythm:** Small fish recover faster between comparable bites. Stronger bites take longer, while a meal a quarter of the eater’s length or smaller allows another bite on the next tick. Reproduction has its own recovery timer.
@@ -36,7 +38,9 @@ The **Sunlit Lagoon** background is generated from the world seed. Pixelated sun
 
 Select a fish to see its current score. At natural death, a fish qualifies for consideration if it lived at least 10 simulated seconds and either ate a quarter of its energy capacity or both fed and reproduced. The score gives up to 40 points for food relative to capacity, 30 for offspring, 20 for survival and 10 for distance. Each contribution has diminishing returns.
 
-Each diet has up to 20 archive slots. The simulation tests a copy of the fish’s brain in the same five situations, checking whether it seeks cover, dragonflies, prey, plants or seeds. A stronger fish can replace a similar one using the same strategy. A different strategy cannot evict the last representative of another. The archive supplies parents for future arrivals.
+Each diet has up to 20 archive slots. The simulation tests a copy of the fish’s brain in five situations, checking whether it seeks cover, dragonflies, prey, plants, seeds or bodies. Up to three entries can share a strategy, and up to three can belong to a closely related brain family. A new strategy from an uncrowded family needs a one-point lead to replace an incumbent; other replacements need four points. A different strategy cannot evict the last representative of another. Each strategy has an equal chance to supply the first parent for an elite arrival, with higher scores favored within that strategy.
+
+When loading a nine-output save, the simulation adds `seekBodies` and keeps the strongest distinct archive entries that fit these limits. Vacant slots fill as fish qualify.
 
 ## Save a tank
 

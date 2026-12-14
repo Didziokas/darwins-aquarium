@@ -1,7 +1,7 @@
 import { DEFAULT_CONFIG } from '../../core/config';
 import type { Fish } from '../../core/types';
 import type { Rng } from '../../core/rng';
-import type { Genome } from '../genome';
+import { IO, type Genome } from '../genome';
 import { createBrain } from '../brain/brain';
 
 export function makeFish(
@@ -38,7 +38,7 @@ export function makeFish(
     lifespan: 600 + genome.traits.lifespan * 1800,
     genome,
     brain: createBrain(genome),
-    out: new Float32Array(9),
+    out: new Float32Array(IO.fish.outputs),
     cooldown: 0,
     reproCooldown: 0,
     autoReproAt: 0,
@@ -55,6 +55,7 @@ export function makeFish(
     distance: 0,
     foodEnergy: 0,
     preyEnergy: 0,
+    scavengedEnergy: 0,
     offspring: 0,
     carriedSeed: null,
     idleTime: 0,
