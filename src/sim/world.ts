@@ -14,10 +14,10 @@ import {
 } from './genetics';
 import {
   DIET_BIN_CENTERS, ELITE_BINS, ELITE_PREPOPULATE,
-  coralEliteScore, dietBin, eliteAdmit, eliteScore, plantEliteScore,
+  admitFishElite, coralEliteScore, dietBin, eliteAdmit, legacyFishScore, plantEliteScore,
 } from './elites';
 import type { EliteEntry } from './elites';
-import { SEED_ELITES } from './seed-elites';
+import { SEED_ELITES, seededFounder } from './seed-elites';
 import { SpeciesRegistry } from './brain/species';
 import { discardPlantMutation } from './brain/mutation';
 import type { SpeciesRosterEntry } from './brain/species';
@@ -444,10 +444,8 @@ export class World {
    * Seed every archive with the offline-evolved designed elites baked into
    * `seed-elites.json` (round 21), then top up any shortfall with the original
    * random instinct-carrying candidates. Baked genomes came out of 100k-tick
-   * observation worlds and are admitted with their evolved scores (designed
-   * founders carry score 0); the runtime never runs that evolution itself.
-   * Every load re-runs this (archives are not saved), so old saves pick up the
-   * baked elites automatically. The random fallback keeps its dedicated
+   * observation worlds. Saved archives replace these initial copies on load,
+   * preserving their looks and ranking. The random fallback keeps its dedicated
    * seed-derived RNG streams and only fills toward ELITE_PREPOPULATE.
    */
   private prepopulateElites(): void {
@@ -460,27 +458,27 @@ export class World {
     // 1. baked designed/evolved elites, matching archive by diet bin/type
     if (bakedOn && this.config.eliteFish) {
       for (let bin = 0; bin < ELITE_BINS; bin++) {
-        for (const entry of SEED_ELITES.fish[bin] ?? []) {
-          const g = cloneGenome(entry.genome);
+        for (const [slot, entry] of SEED_ELITES.fish[bin].entries()) {
+          const g = seededFounder(entry.genome, this.config.seed, bin, slot);
           if (g.type !== 'fish') continue;
           if (dietBin(g.traits.diet) !== bin) continue; // defensive: never mis-bin
           g.speciesId = 0;
           g.traits.toxicity = 0; // fish carry no toxin
-          eliteAdmit(this.elites[bin], g, entry.score);
+          eliteAdmit(this.elites[bin], g, legacyFishScore(entry.score));
         }
       }
     }
     if (bakedOn && this.config.elitePlants) {
-      for (const entry of SEED_ELITES.plants) {
-        const g = cloneGenome(entry.genome);
+      for (const [slot, entry] of SEED_ELITES.plants.entries()) {
+        const g = seededFounder(entry.genome, this.config.seed, ELITE_BINS, slot);
         if (g.type !== 'plant') continue;
         g.speciesId = 0;
         eliteAdmit(this.plantElites, g, entry.score);
       }
     }
     if (bakedOn && this.config.eliteCorals) {
-      for (const entry of SEED_ELITES.corals) {
-        const g = cloneGenome(entry.genome);
+      for (const [slot, entry] of SEED_ELITES.corals.entries()) {
+        const g = seededFounder(entry.genome, this.config.seed, ELITE_BINS + 1, slot);
         if (g.type !== 'coral') continue;
         g.speciesId = 0;
         eliteAdmit(this.coralElites, g, entry.score);
@@ -2271,11 +2269,7 @@ export class World {
 
   /** Death-bed elite evaluation (natural deaths only — never cap removals). */
   private considerElite(f: Fish): void {
-    eliteAdmit(
-      this.elites[dietBin(f.genome.traits.diet)],
-      f.genome,
-      eliteScore(f.foodEnergy, f.offspring, f.distance, f.age),
-    );
+    admitFishElite(this.elites[dietBin(f.genome.traits.diet)], f);
   }
 
   /** Also called after a limits edit, so paused worlds can be saved immediately. */

@@ -21,8 +21,14 @@ Use **Hide UI** or `H` for an unobstructed view. **Show UI** brings the controls
 - **Ecology:** Plants compete for light and ground nutrients. Corals feed from the water. Waste and decay return nutrients to the tank, and fish can disperse seeds. Vent plumes gently lift passing fish without spending their energy. Plants and corals settle clear of vent openings.
 - **Arrivals:** Herbivore immigrants enter in the bottom third of the tank, carnivores in the top third and omnivores at any depth. New plants take 30–60 simulated seconds to mature before releasing spores or seeds. Below the plant minimum, the tank adds up to eight seedlings every 10 simulated seconds.
 - **Nutrient starvation:** A plant that runs out of nutrients stops photosynthesizing, growing and reproducing. It has 10 simulated seconds to rebuild one nutrient unit before it dies. Select a plant to see its reserves and recovery countdown.
-- **Inheritance:** Traits affect diet, size, vision, defense and reproduction. Procedural sprites reflect the genome. An archive of successful genomes can supply future arrivals.
+- **Inheritance:** Traits affect diet, size, vision, defense and reproduction. Each world seed gives the baked fish, plants and corals a new set of heritable colors, patterns and shapes. Restarting the same seed reproduces those looks.
 - **Time:** The simulation advances at 60 ticks per simulated second. Higher speeds are targets; fast-forward skips tank rendering and reports the measured speed. Starting the same seed with the same settings reproduces the initial world.
+
+## What makes a fish an elite?
+
+Select a fish to see its current score. At natural death, a fish qualifies for consideration if it lived at least 10 simulated seconds and either ate a quarter of its energy capacity or both fed and reproduced. The score gives up to 40 points for food relative to capacity, 30 for offspring, 20 for survival and 10 for distance. Each contribution has diminishing returns.
+
+Each diet has up to 20 archive slots. The simulation tests a copy of the fish’s brain in the same five situations, checking whether it seeks cover, dragonflies, prey, plants or seeds. A stronger fish can replace a similar one using the same strategy. A different strategy cannot evict the last representative of another. The archive supplies parents for future arrivals.
 
 ## Save a tank
 

@@ -17,6 +17,7 @@
 import { describe, expect, it } from 'vitest';
 import { PUBLIC_CONFIG, WORLD_H, WORLD_W } from '../src/core/config';
 import { World } from '../src/sim/world';
+import { fishStrategy } from '../src/sim/elites';
 
 const SEEDS = [20261, 424242, 777777, 12345] as const;
 const TICKS = 3000;
@@ -125,10 +126,12 @@ describe('round13 ecology: the tuned public starter sustains 4 seeds x 3000 tick
     'public fish-on 60k equilibrium: plants stay under 200, vent openings remain clear and all diets persist',
     { timeout: 1_200_000 },
     () => {
-      // Staggered maturity and nutrient starvation: 114..115 and 118..119
-      // plants over the last 5,000 ticks in the surface-start fixture.
+      // With strategy-aware selection the measured tails are 128..130 and
+      // 112..113. Check that the stand and distinct strategies both persist.
       for (const seed of [20261, 424242]) {
         const w = new World(seed, { ...PUBLIC_CONFIG });
+        const founders = new Set(w.elites.flat().map(e => e.genome));
+        const initial = w.elites.map(bin => new Set(bin.map(e => fishStrategy(e.genome))));
         for (let i = 0; i < 120; i++) {
           w.spawnFish(w.rng.float(40, WORLD_W - 40), w.rng.float(40, 400));
         }
@@ -139,8 +142,13 @@ describe('round13 ecology: the tuned public starter sustains 4 seeds x 3000 tick
           w.step();
           if (t > 55_000) tail.push(w.plants.length);
         }
+        for (const [i, bin] of w.elites.entries()) {
+          const retained = new Set(bin.map(e => fishStrategy(e.genome)));
+          for (const strategy of initial[i]) expect(retained.has(strategy)).toBe(true);
+          expect(bin.some(e => !founders.has(e.genome)), `seed ${seed} diet ${i} admitted a successor`).toBe(true);
+        }
         expect(Math.min(...tail), `seed ${seed} tail plants`).toBeGreaterThanOrEqual(110);
-        expect(Math.max(...tail), `seed ${seed} tail plants`).toBeLessThanOrEqual(125);
+        expect(Math.max(...tail), `seed ${seed} tail plants`).toBeLessThanOrEqual(135);
         for (const e of [...w.plants, ...w.corals]) expect(w.ventAtAnchor(e.x)).toBe(false);
         expect(w.fish.length, `seed ${seed} fish above the floor`).toBeGreaterThan(30);
         const mix = dietMix(w);

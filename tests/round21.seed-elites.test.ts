@@ -3,9 +3,8 @@
  * offline-evolved/designed genomes (10 per fish diet bin + 10 plants + 10
  * corals) and `World.prepopulateElites()` admits them — through the EXISTING
  * `eliteSpawning` master switch plus the `eliteFish`/`elitePlants`/`eliteCorals`
- * per-type switches — as ordinary archive members carrying their evolved
- * scores (NOT pinned): a full bin (`ELITE_BIN_MAX` 20) still swaps out its
- * lowest-scoring member for a higher-scoring diverse runtime candidate.
+ * per-type switches — as ordinary archive members. These tests cover the
+ * structural gate at setup. Natural deaths use the fish strategy gate.
  *
  * Every baked genome compiles with `createBrain`, sits in its own diet bin,
  * carries speciesId 0, no fish toxicity, and only reserved innovation numbers
@@ -145,8 +144,8 @@ describe('round21 baked elites feed the archives only through the existing optio
 
 describe('round21 baked scores are not pinned: a full bin still replaces its worst member', () => {
   it('a higher-scoring diverse runtime candidate replaces a lower-scoring baked entry once the archive is full at ELITE_BIN_MAX', { timeout: 120_000 }, () => {
-    // Start from the DEFAULT world's bin 0 (10 baked herbivore members, scores
-    // 49713.6 / 26613.45 / eight 0-designed-founders), append scored diverse
+    // Start from the DEFAULT world's bin 0 (two scored herbivores and
+    // eight unscored designed founders), append scored diverse
     // runtime candidates until the archive is full (each is admitted by
     // eliteAdmit's append path), then admit ONE more high-scoring diverse
     // candidate: at the cap eliteAdmit must swap out the lowest-scoring

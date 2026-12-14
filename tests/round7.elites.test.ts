@@ -478,7 +478,7 @@ describe('round7 elites: performance stats accumulate', () => {
 });
 
 describe('round7 elites: natural death enters the archive with the documented score', () => {
-  it('a starving fish is admitted to its diet bin with score 4*food + 60*offspring + 0.01*distance + 0.5*age', () => {
+  it('an adult that fed and reproduced is evaluated in its diet bin at natural death', () => {
     const w = new World(70, { ...QUIET, maxFish: 1, maxPlants: 1, maxCorals: 1 });
     const genome = diverseGenome(w.elites[2], 88_000);
     genome.traits.diet = 0.9; // carnivore bin
@@ -495,10 +495,9 @@ describe('round7 elites: natural death enters the archive with the documented sc
     expect(w.fish.some((x) => x.id === f.id), 'the starved fish is gone').toBe(false);
     expect(w.elites[2].length, 'the death-bed admission grew the bin').toBe(binSize + 1);
     // age advanced by one metabolism tick (stage 5) before the death check
-    const expected = eliteScore(5, 1, 100, 10 + DT); // 86 + 0.5*DT
-    expect(expected).toBeCloseTo(86 + 0.5 * DT, 12);
+    expect(f.age).toBeCloseTo(10 + DT, 12);
     const admitted = w.elites[2][w.elites[2].length - 1];
-    expect(admitted.score).toBeCloseTo(86 + 0.5 * DT, 12);
+    expect(admitted.score).toBeCloseTo(eliteScore(f), 12);
     expect(genomeJson(admitted.genome)).toBe(genomeJson(f.genome));
   });
 });

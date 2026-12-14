@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest';
+import { makeRng } from '../src/core/rng';
+import { makeFish } from '../src/sim/entities/fish';
+import { admitFishElite, eliteScore, ELITE_BIN_MAX, fishStrategy, type EliteEntry } from '../src/sim/elites';
+import { SEED_ELITES } from '../src/sim/seed-elites';
+import { World } from '../src/sim/world';
+import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
+import { makeGenome } from './stage2.helpers';
+
+function contender(output: number) {
+  const genome = makeGenome('fish', {
+    inputs: 25, outputs: 9, biases: { [output]: 3 }, conns: [], traits: { diet: 0.5 },
+  });
+  const fish = makeFish(1, 200, 200, genome, makeRng(1));
+  fish.age = 120;
+  fish.foodEnergy = fish.maxEnergy;
+  return fish;
+}
+
+describe('fish archive competition', () => {
+  it('compares intake relative to capacity and limits the benefit of a single huge meal', () => {
+    const fish = contender(31);
+    const large = { ...fish, maxEnergy: 5 * fish.maxEnergy, foodEnergy: 5 * fish.foodEnergy };
+    expect(eliteScore(large)).toBeCloseTo(eliteScore(fish));
+    const glutton = { ...fish, age: 10, foodEnergy: 1e9 };
+    expect(eliteScore({ ...fish, offspring: 3, distance: 3000 })).toBeGreaterThan(eliteScore(glutton));
+    fish.foodEnergy = 0;
+    fish.offspring = 3;
+    expect(admitFishElite([], fish)).toBe(false);
+  });
+
+  it('allows a stronger relative to take the same slot while retaining a different response with identical wiring', () => {
+    const bin: EliteEntry[] = [];
+    const hunter = contender(32);
+    expect(admitFishElite(bin, hunter)).toBe(true);
+    expect(admitFishElite(bin, contender(32))).toBe(false);
+    const better = contender(32);
+    better.offspring = 3;
+    expect(admitFishElite(bin, better)).toBe(true);
+    expect(bin).toHaveLength(1);
+    expect(bin[0].genome).toBe(better.genome);
+    expect(admitFishElite(bin, contender(31))).toBe(true);
+    expect(bin).toHaveLength(2);
+  });
+
+  it('protects the last specialist in a full bin and ignores appearance when identifying a strategy', () => {
+    const specialist = contender(31);
+    const bin: EliteEntry[] = [{ genome: specialist.genome, score: 0 }];
+    while (bin.length < ELITE_BIN_MAX) bin.push({ genome: contender(32).genome, score: bin.length });
+    const newcomer = contender(33);
+    expect(admitFishElite(bin, newcomer)).toBe(true);
+    expect(bin).toHaveLength(ELITE_BIN_MAX);
+    expect(bin.some(e => e.genome === specialist.genome)).toBe(true);
+    expect(bin.some(e => e.genome === newcomer.genome)).toBe(true);
+    const recolored = contender(31);
+    recolored.genome.appearance.hue = 0.9;
+    expect(fishStrategy(recolored.genome)).toBe(fishStrategy(specialist.genome));
+  });
+});
+
+describe('founder looks and saved rankings', () => {
+  it('varies every baked founder by seed and preserves the source brains, traits and growth genes', () => {
+    const entries = (w: World) => [...w.elites.flat(), ...w.plantElites, ...w.coralElites];
+    const baked = [...SEED_ELITES.fish.flat(), ...SEED_ELITES.plants, ...SEED_ELITES.corals];
+    const original = JSON.stringify(baked);
+    const first = entries(new World(91));
+    const next = entries(new World(92));
+    expect(entries(new World(91))).toEqual(first);
+    expect(first).toHaveLength(50);
+    for (const [i, { genome: g }] of first.entries()) {
+      const source = baked[i].genome;
+      expect(g.appearance).not.toEqual(next[i].genome.appearance);
+      expect(g.nodes).toEqual(source.nodes);
+      expect(g.connections).toEqual(source.connections);
+      expect(g.traits).toEqual(source.traits);
+      for (const key of ['bushiness', 'surface', 'anchor'] as const) {
+        expect(g.appearance[key]).toBe(source.appearance[key]);
+      }
+    }
+    expect(JSON.stringify(baked)).toBe(original);
+  });
+
+  it('rescales old fish scores once, retaining saved looks and flora scores', () => {
+    const doc = JSON.parse(serializeWorld(new World(81)));
+    delete doc.fishScoreVersion;
+    doc.archives[0][0].score = 50000;
+    doc.archives[0][1].score = 10000;
+    doc.archives[0][0].genome.appearance.hue = 0.732;
+    const loaded = deserializeWorld(JSON.stringify(doc));
+    const [a, b] = loaded.elites[0];
+    expect(a.score).toBeGreaterThan(b.score);
+    expect(a.score).toBeLessThan(100);
+    expect(a.genome.appearance.hue).toBe(0.732);
+    expect(loaded.plantElites[0].score).toBe(doc.archives[3][0].score);
+    expect(deserializeWorld(serializeWorld(loaded)).elites).toEqual(loaded.elites);
+  });
+});

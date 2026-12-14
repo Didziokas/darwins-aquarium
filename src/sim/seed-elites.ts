@@ -1,11 +1,37 @@
 import raw from './seed-elites.json';
-import type { Genome } from './genome';
+import { hash32, makeRng } from '../core/rng';
+import { cloneGenome, type Genome } from './genome';
 
 /** One baked elite: the evolved genome and the score it earned in the offline
  *  observation world (0 for a designed founder that never lived). */
 export interface SeedEliteEntry {
   score: number;
   genome: Genome;
+}
+
+/** Give each founder a heritable look without drawing from the world's RNG.
+ * Keep bushiness, surface and anchor intact: these also control plant biology. */
+export function seededFounder(source: Genome, seed: number, bin: number, slot: number): Genome {
+  const genome = cloneGenome(source);
+  const rng = makeRng(hash32(seed, 0x5ca1e, bin, slot));
+  const a = genome.appearance;
+  a.hue = rng.next();
+  a.patternKind = rng.next();
+  a.patternHue = rng.next();
+  if (genome.type === 'fish') {
+    a.bodyDepth = rng.next();
+    a.taper = rng.next();
+    a.tailKind = rng.next();
+    a.tailLen = rng.next();
+    a.dorsal = rng.next();
+    a.finSize = rng.next();
+    a.eyeSize = rng.next();
+  } else if (genome.type === 'plant') {
+    a.plantLeaf = rng.next();
+  } else {
+    a.coralShape = rng.next();
+  }
+  return genome;
 }
 
 /**

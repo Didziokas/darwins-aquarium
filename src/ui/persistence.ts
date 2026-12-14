@@ -24,7 +24,7 @@ import { APPEARANCE_DEFAULTS, APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } 
 import { createBrain } from '../sim/brain/brain';
 import type { Brain } from '../sim/brain/brain';
 import { PANEL_CAP_MAX, SEED_NUTRIENT_ENDOW, World } from '../sim/world';
-import { ELITE_BIN_MAX } from '../sim/elites';
+import { ELITE_BIN_MAX, FISH_SCORE_VERSION, legacyFishScore } from '../sim/elites';
 import { MAX_LIFT_SPEED } from '../sim/vent';
 import { plantMaxHeight, plantMaxNutrient } from '../sim/entities/plant';
 
@@ -151,6 +151,7 @@ export function serializeWorld(world: World): string {
     nextId: (world as unknown as { nextId: number }).nextId,
     // Archive order affects the next immigrant's genome. Older v10 files
     // without archives retain the constructor's starter population of elites.
+    fishScoreVersion: FISH_SCORE_VERSION,
     archives: [...world.elites, world.plantElites, world.coralElites],
     vents: world.vents.map((v) => ({ ...v })),
     ambient: {
@@ -741,6 +742,7 @@ export function deserializeWorld(json: string): World {
   const world = new World(seed, cfg);
   world.tick = tick;
   if (d.archives !== undefined) {
+    if (d.fishScoreVersion !== undefined && d.fishScoreVersion !== FISH_SCORE_VERSION) fail('unsupported fish score version');
     const archives = asArray(d.archives, 'archives');
     const bins = [...world.elites, world.plantElites, world.coralElites];
     if (archives.length !== bins.length) fail('incorrect archive count');
@@ -751,7 +753,11 @@ export function deserializeWorld(json: string): World {
       bin.length = 0;
       for (const raw of entries) {
         const entry = asObject(raw, 'archive entry');
-        bin.push({ genome: validateGenome(entry.genome, 'archive genome', type), score: finiteNum(entry.score, 'archive score') });
+        const score = finiteNum(entry.score, 'archive score');
+        bin.push({
+          genome: validateGenome(entry.genome, 'archive genome', type),
+          score: type === 'fish' && d.fishScoreVersion === undefined ? legacyFishScore(score) : score,
+        });
       }
     });
   }

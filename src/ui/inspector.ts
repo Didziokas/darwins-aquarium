@@ -3,6 +3,7 @@ import { creatureSprite } from '../render/renderer';
 import { TICK_HZ } from '../core/config';
 import { plantAnchorGap, plantMaturityRemaining, PLANT_STARVATION_TICKS } from '../sim/entities/plant';
 import { IO } from '../sim/genome';
+import { eligibleFish, eliteScore } from '../sim/elites';
 import type { World } from '../sim/world';
 import { mountBrainView } from './brain-view';
 
@@ -119,6 +120,7 @@ export function mountInspector(root: HTMLElement, onClear: () => void): Inspecto
       effective.hidden = e.kind !== 'fish';
       if (e.kind === 'fish') {
         lines.push(`Distance ${Math.round(e.distance)} px · Food ${Math.round(e.foodEnergy)} E`,
+          `Elite score ${eliteScore(e).toFixed(1)} / 100 · ${eligibleFish(e) ? 'Eligible' : 'Not yet eligible'}`,
           `Hiding: ${e.hiding ? 'yes' : 'no'} · Carrying seed: ${e.carriedSeed ? 'yes' : 'no'}`,
           `Excreta ${e.excreta.toFixed(2)} E · Wounds ${e.wounds.toFixed(2)}`);
         const out = effectiveFishOutput(e);
