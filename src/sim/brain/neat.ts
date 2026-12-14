@@ -41,6 +41,10 @@ export interface CompiledNet {
    * baseInputs + deltaIndex for a delta input node id.
    */
   inputSource: Int32Array;
+  /** Skip leading input nodes in the compute pass, and trailing non-input
+   * nodes in the sensor pass. Topological ordering can interleave the rest. */
+  firstComputed: number;
+  inputEnd: number;
   /** True when the genome carries at least one delta input node. */
   hasDelta: boolean;
   /** Number of nodes in evaluation order (= order.length). */
@@ -164,11 +168,15 @@ export function compileNet(genome: Genome): CompiledNet {
       inputSource[s] = order[s] - 1;
     }
   }
+  let firstComputed = 0;
+  while (firstComputed < n && inputSource[firstComputed] >= 0) firstComputed++;
+  let inputEnd = n;
+  while (inputEnd > 0 && inputSource[inputEnd - 1] < 0) inputEnd--;
   return {
     order, slotOf, incoming, bias, flatStart, flatFrom, flatWeight, flatBias,
     outSlot, outSlotIo: (gio.inputs << 16) | gio.outputs,
     baseInputs: gio.inputs,
-    inputSource,
+    inputSource, firstComputed, inputEnd,
     hasDelta,
     nodeCount: order.length,
     enabledEdgeCount: flatWeight.length,
@@ -198,7 +206,7 @@ export function evaluateNet(
 ): void {
   out.fill(0);
   const n = net.order.length;
-  for (let s = 0; s < n; s++) {
+  for (let s = 0; s < net.inputEnd; s++) {
     const src = net.inputSource[s];
     if (src < 0) continue;
     if (src < net.baseInputs) {
@@ -209,7 +217,7 @@ export function evaluateNet(
     }
   }
   const fastOut = ((io.inputs << 16) | io.outputs) === net.outSlotIo;
-  for (let s = 0; s < n; s++) {
+  for (let s = net.firstComputed; s < n; s++) {
     if (net.inputSource[s] >= 0) continue; // input source, not a tanh node
     let sum = net.flatBias[s];
     const end = net.flatStart[s + 1];

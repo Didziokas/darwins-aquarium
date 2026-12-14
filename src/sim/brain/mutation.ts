@@ -1,7 +1,7 @@
 import { innovationFor } from '../genome';
 import type { ConnGene, Genome, InnovationTracker, NodeGene } from '../genome';
 import { APPEARANCE_KEYS, DELTA_INPUT_ID_START, IO, TRAIT_KEYS } from '../genome';
-import type { Rng } from '../../core/rng';
+import { RNG_INCREMENT as INC, skipNormal, uniformAt, type Rng } from '../../core/rng';
 
 // Stage-2 mutation rates (contract).
 export const WEIGHT_PERTURB_PROB = 0.8;  // per connection
@@ -21,6 +21,41 @@ const HIDDEN_ID_START = 1000;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** A nutrient-starved plant can try to reproduce on every tick. When it
+ * cannot fund even the smallest possible child, the genome is discarded.
+ * Consume the same random draws without cloning or computing unused weights.
+ * Structural mutations may update the shared innovation tracker: leave the
+ * cursor untouched for those. Keep in sync with mutateGenome below. */
+export function discardPlantMutation(parent: Genome, rng: Rng): boolean {
+  if (!rng.restore || parent.type !== 'plant') return false;
+  const s = Math.min(2, 2 * (parent.traits.mutation ?? 0.5));
+  if (s <= 0) return true;
+  let cursor = rng.state() | 0;
+  for (let i = 0; i < parent.connections.length; i++) {
+    cursor = (cursor + INC) | 0;
+    if (uniformAt(cursor) < WEIGHT_PERTURB_PROB * s) cursor = skipNormal(cursor);
+    cursor = (cursor + INC) | 0; // enable toggle
+  }
+  for (const n of parent.nodes) if (n.type !== 'input') cursor = skipNormal(cursor);
+  if (uniformAt(cursor + INC) < ADD_CONNECTION_PROB * s || uniformAt(cursor + 2 * INC) < ADD_NODE_PROB * s
+    || uniformAt(cursor + 3 * INC) < ADD_DELTA_INPUT_PROB * s) return false;
+  cursor = (cursor + 3 * INC) | 0;
+  // Removals have no side effects on the tracker, but picking a victim
+  // consumes a uniform draw when an eligible connection/node exists.
+  if (uniformAt(cursor = (cursor + INC) | 0) < REMOVE_CONNECTION_PROB * s && parent.connections.length)
+    cursor = (cursor + INC) | 0;
+  if (uniformAt(cursor = (cursor + INC) | 0) < REMOVE_NODE_PROB * s && parent.nodes.some(n => n.type !== 'hidden'))
+    cursor = (cursor + INC) | 0;
+  // Plants skip the fish-only mutation trait.
+  const genes = TRAIT_KEYS.length - 1 + APPEARANCE_KEYS.length;
+  for (let i = 0; i < genes; i++) {
+    cursor = (cursor + INC) | 0;
+    if (uniformAt(cursor) < GENE_MUTATE_PROB * s) cursor = skipNormal(cursor);
+  }
+  rng.restore(cursor);
+  return true;
 }
 
 /** Structural mutation: perturb weights/toggles, add connection, add node, add/remove delta input, remove connection/node, genes.

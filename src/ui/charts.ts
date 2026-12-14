@@ -1,5 +1,5 @@
 /**
- * Bottom-left sparkline charts: population by type and total fish energy.
+ * Sparkline charts: population by type and total fish energy.
  * Samples are taken every 60 ticks into ring buffers (~300 samples) and drawn
  * as small polylines on tiny canvases.
  */
@@ -8,8 +8,8 @@ import type { World } from '../sim/world';
 const SAMPLE_EVERY = 60; // ticks between samples
 const MAX_SAMPLES = 300; // ring buffer length
 
-const CHART_W = 176;
-const CHART_H = 44;
+const CHART_W = 480;
+const CHART_H = 64;
 
 const COLORS = {
   fish: '#2ce8f5',
@@ -51,11 +51,21 @@ export interface ChartHandle {
 export function mountCharts(root: HTMLElement): ChartHandle {
   const panel = document.createElement('div');
   panel.className = 'panel charts';
-  panel.innerHTML
-    = '<div class="panel-title">history</div>'
-    + '<label>population</label><canvas class="sparkline" width="' + CHART_W + '" height="' + CHART_H + '"></canvas>'
-    + '<label>total fish energy</label><canvas class="sparkline" width="' + CHART_W + '" height="' + CHART_H + '"></canvas>';
+  panel.innerHTML = ['Population history', 'Fish energy'].map(title => `
+    <div><div class="panel-title">${title}</div>
+    <canvas class="sparkline" width="${CHART_W}" height="${CHART_H}" aria-label="${title}"></canvas></div>`).join('');
   root.appendChild(panel);
+
+  // Use spare space under the tank on taller desktops. Keep one set of
+  // canvases so rotating a tablet preserves the graphs and their samples.
+  const dock = document.getElementById('history-dock')!;
+  const inline = document.getElementById('history-inline')!;
+  const wide = matchMedia('(min-width: 1025px) and (max-aspect-ratio: 5/3) and (min-height: 740px)');
+  function placeCharts(): void {
+    (wide.matches ? dock : inline).append(root);
+  }
+  wide.addEventListener('change', placeCharts);
+  placeCharts();
 
   const canvases = panel.querySelectorAll<HTMLCanvasElement>('canvas.sparkline');
   const popCtx = requireCtx(canvases[0]);
@@ -78,7 +88,7 @@ export function mountCharts(root: HTMLElement): ChartHandle {
     if (r.len < 2 || max <= 0) return;
     // Span the full width with the samples we actually have (1 px lines).
     g.strokeStyle = color;
-    g.lineWidth = 1;
+    g.lineWidth = 2;
     g.beginPath();
     for (let i = 0; i < r.len; i++) {
       const x = (i / (r.len - 1)) * (CHART_W - 2) + 1;

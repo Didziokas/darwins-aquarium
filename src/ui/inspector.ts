@@ -70,13 +70,13 @@ function showGenes(grid: HTMLElement, e: Creature): void {
 
 export function mountInspector(root: HTMLElement, onClear: () => void): InspectorHandle {
   root.innerHTML = `
-    <p class="hint">Tap a creature to see its genes and brain.</p>
+    <p class="hint">Select a creature to inspect its genes and brain.</p>
     <div class="panel inspector-panel" hidden>
       <div class="panel-title"><span id="ins-kind"></span><button id="clear-selection">Close</button></div>
       <canvas id="sprite-preview" width="240" height="104"></canvas>
       <div id="ins-status"></div>
       <div class="energy-bar"><div id="energy-fill"></div></div>
-      <button id="open-brain">Explore brain ↗<canvas id="brain-canvas" width="260" height="156"></canvas></button>
+      <button id="open-brain">Explore brain<canvas id="brain-canvas" width="260" height="156"></canvas></button>
       <p id="ins-brain-tick"></p><p id="ins-brain-eff"></p>
       <div class="panel-title">Genes</div><div class="stat-grid" id="gene-grid"></div>
     </div>`;

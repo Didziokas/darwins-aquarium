@@ -19,6 +19,7 @@ import {
 import type { EliteEntry } from './elites';
 import { SEED_ELITES } from './seed-elites';
 import { SpeciesRegistry } from './brain/species';
+import { discardPlantMutation } from './brain/mutation';
 import type { SpeciesRosterEntry } from './brain/species';
 import { makeCoral } from './entities/coral';
 import { makeFish } from './entities/fish';
@@ -26,7 +27,7 @@ import { makePlant, plantAnchorGap, plantMaxEnergy, plantMaxHeight, plantMaxNutr
 import { makeDragonfly, makeWorm } from './entities/food';
 import { integrateFish, SpatialHash, StemIndex, wrapAngle } from './physics';
 import {
-  ambientAdd, ambientAt, basalCost, basalMultiplier, groundAdd, groundAt, lightAt, moveCost, plantBasalCost,
+  ambientAdd, ambientAt, basalCost, basalMultiplier, groundAdd, groundAt, lightAt, moveCost,
 } from './energy';
 import { groundY as groundYOf, makeTerrain } from './terrain';
 import type { Terrain } from './terrain';
@@ -352,6 +353,15 @@ export class World {
   private fishHash: SpatialHash;
   private fishLiveHash: SpatialHash;
   private plantHash = new StemIndex(FLORA_CELL, PANEL_CAP_MAX + SCRATCH_MARGIN);
+  // Roots are stationary. Cache just geometry, never heights: the growth
+  // pass must see the latest height of each earlier neighbor in array order.
+  private shadeX = new Float64Array(PANEL_CAP_MAX + SCRATCH_MARGIN);
+  private shadeY = new Float64Array(PANEL_CAP_MAX + SCRATCH_MARGIN);
+  private shadeStart = new Int32Array(PANEL_CAP_MAX + SCRATCH_MARGIN + 1);
+  private shadeNeighbors: number[] = [];
+  private shadeFalloff: number[] = [];
+  private shadeCount = -1;
+  private shadeRadius = -1;
   private coralHash: SpatialHash;
   private foodHash: SpatialHash;
   private seedHash: SpatialHash;
@@ -1323,14 +1333,15 @@ export class World {
           f.mass = s * s * 0.01;
         }
       }
-      const cost = basalCost(f.mass, dt, this.config)
+      const basal = basalCost(f.mass, dt, this.config);
+      const cost = basal
         * basalMultiplier(f.toxicity, f.resistance, this.config)
         + moveCost(f, dt, this.config);
       f.energy -= cost;
       if (f.wounds > 0) f.wounds = Math.max(0, f.wounds - WOUND_HEAL_RATE * dt);
       // fish pay 100% basal; a fraction of it accumulates as excreta and
       // dissolves into the ground grid once the mass-scaled threshold trips
-      f.excreta += this.config.excretionFrac * basalCost(f.mass, dt, this.config);
+      f.excreta += this.config.excretionFrac * basal;
       if (f.excreta >= this.config.excretaPerMass * f.mass) {
         // seed dispersal: a carried seed is planted here (fish are the
         // gardeners); the child banks exactly the carried gut share
@@ -1351,6 +1362,7 @@ export class World {
         f.excreta = 0;
       }
     }
+    this.prepareShade();
     for (let pi = 0; pi < plantArr.length; pi++) {
       const p = plantArr[pi];
       // fused from step 1 (first reads: step 7 repro, step 13 seeding)
@@ -1358,7 +1370,8 @@ export class World {
       if (p.seedCooldown > 0) p.seedCooldown--;
       p.age += dt;
       // plants carry the toxicity upkeep term of the basal multiplier (no immune cost)
-      const cost = plantBasalCost(plantMass(p), dt, this.config)
+      const metabolicMass = Math.pow(plantMass(p), 0.75);
+      const cost = this.config.plantBasal * metabolicMass * dt
         * basalMultiplier(p.toxicity, 0, this.config);
       // plant basal metabolism feeds the water grid at the plant position (10% lost)
       if (cost > 0) ambientAdd(this.ambient, p.x, p.y, cost * 0.9);
@@ -1403,7 +1416,7 @@ export class World {
       // tissue maintenance consumes ground nutrient at a fraction of the energy
       // basal coefficient — this keeps the ground flux FLOWING through the
       // stand instead of sequestering in full pools
-      p.nutrient = Math.max(0, p.nutrient - PLANT_NUTRIENT_UPKEEP * Math.pow(plantMass(p), 0.75) * dt);
+      p.nutrient = Math.max(0, p.nutrient - PLANT_NUTRIENT_UPKEEP * metabolicMass * dt);
       p.energy -= cost;
     }
     for (const c of this.corals) {
@@ -1513,11 +1526,15 @@ export class World {
       f.cooldown = REPRO_COOLDOWN;
       f.offspring += n;
     }
+    const minEndowment = SEED_NUTRIENT_ENDOW * plantMaxNutrient(plantMaxHeight(0));
     for (let i = 0, n = this.plants.length; i < n; i++) {
       const p = this.plants[i];
       if (this.plants.length >= this.config.maxPlants) break;
       if (this.lastOut(p, OUT_PLANT_REPRO) <= 0.5) continue;
       if (p.energy <= reproThreshold(p, this.config) || p.cooldown !== 0) continue;
+      const sparse = clamp(1 - this.plants.length / SPARSE_STAND_REF, 0, 1);
+      if (p.nutrient < minEndowment * (1 - SPARSE_COST_DISCOUNT * sparse)
+        && discardPlantMutation(p.genome, this.rng)) continue;
       const g = offspringGenome(p.genome, null, this.rng, this.innovation);
       // spore provision = plantSporeFraction * child.maxEnergy: spores born at
       // the old cRepro*mass (~0.6% of maxEnergy) starved under the canopy
@@ -1544,7 +1561,6 @@ export class World {
       // stand (whose plants never accumulate a full endowment from the shared
       // flux) could never bootstrap and floor-rode at minPlants (measured:
       // seed 424242 pinned at 18 for a whole 40k fishless soak)
-      const sparse = clamp(1 - this.plants.length / SPARSE_STAND_REF, 0, 1);
       const cost = provision * (1 - SPARSE_COST_DISCOUNT * sparse)
         + this.config.cRepro * plantMass(p);
       const nutrientCost = endow * (1 - SPARSE_COST_DISCOUNT * sparse);
@@ -1794,9 +1810,7 @@ export class World {
     // interior cells (all four neighbors in bounds) run branch-free; edges
     // keep the general branchy form with the same neighbor order (left,
     // right, up, down), so float results match the unsplit loop bit-for-bit.
-    // Decay is applied AFTER the bulk copy: fusing it into the scratch write
-    // would skip the intermediate float32 rounding of the raw diffuse value
-    // and change results.
+    // Keep the intermediate float32 rounding of the raw diffuse value.
     const { cols, rows, values } = this.ambient;
     const diff = this.config.ambientDiffuse;
     const scratch = this.ambientScratch;
@@ -1861,28 +1875,26 @@ export class World {
         }
       }
     }
-    values.set(scratch);
     const decay = this.config.ambientDecay;
-    for (let i = 0; i < values.length; i++) values[i] *= decay;
     // settling: nutrients sink — each cell passes waterSettle of its content to
     // the cell directly below (mass-preserving), but only while that cell is
     // still water: settling stops at the seabed cell of each column, so water
     // pools just above the terrain under every column (bottom-heavy,
     // terrain-following) instead of draining into the cells under the sand
     const settle = this.config.waterSettle;
+    // Fuse decay, copy and settling bottom-up. Round decay before moving
+    // nutrient, exactly as if the decayed grid had been stored separately.
     for (let cx = 0; cx < cols; cx++) {
-      const floorRow = this.ambientFloorRow[cx];
-      for (let cy = floorRow - 1; cy >= 0; cy--) {
-        const i = cy * cols + cx;
-        const v = values[i];
-        if (v === 0) continue; // s would be 0: both updates are exact no-ops
+      const floor = this.ambientFloorRow[cx] * cols + cx;
+      for (let i = floor; i < values.length; i += cols) values[i] = scratch[i] * decay;
+      for (let i = floor - cols; i >= 0; i -= cols) {
+        const v = Math.fround(scratch[i] * decay);
         const s = v * settle;
-        values[i] -= s;
+        values[i] = v - s;
         values[i + cols] += s;
       }
     }
-    // ground grid: horizontal diffusion + decay (single row: left/right only);
-    // decay applied after the bulk copy for the same float32-rounding reason
+    // Ground grid: horizontal diffusion + decay (single row: left/right only).
     const gvals = this.ground.values;
     const gscratch = this.groundScratch;
     const gdiff = this.config.groundDiffuse;
@@ -1905,9 +1917,8 @@ export class World {
         gscratch[i] = Math.max(0, v + gdiff * (sum - n * v));
       }
     }
-    gvals.set(gscratch);
     const gdecay = this.config.groundDecay;
-    for (let i = 0; i < gvals.length; i++) gvals[i] *= gdecay;
+    for (let i = 0; i < gvals.length; i++) gvals[i] = gscratch[i] * gdecay;
     for (const c of this.corals) {
       // filter feeding: uptake scales with surface area proxy (0.5 + size/60 —
       // the denominator doubled with the doubled coral sizes, so the
@@ -2016,6 +2027,8 @@ export class World {
     }
 
     // 13. plant growth, toxin production, foliage + sway updates
+    // New spores and seedlings can contribute shade immediately.
+    if (this.shadeCount !== this.plants.length) this.prepareShade();
     for (let pi = 0; pi < this.plants.length; pi++) {
       const p = this.plants[pi];
       const grow = Math.max(0, this.lastOut(p, OUT_GROW));
@@ -2070,7 +2083,8 @@ export class World {
       // establishment endowment, paid from the parent's nutrient pool.
       const seedCost = Math.min(SEED_COST_MAX, Math.max(SEED_COST_MIN, 0.08 * p.maxEnergy));
       if (this.lastOut(p, OUT_PLANT_SEED) > 0.5 && p.seedCooldown === 0
-        && this.seeds.length < this.config.maxSeeds && p.energy >= seedCost * 3) {
+        && this.seeds.length < this.config.maxSeeds && p.energy >= seedCost * 3
+        && !(p.nutrient < minEndowment && discardPlantMutation(p.genome, this.rng))) {
         const seedGenome = offspringGenome(p.genome, null, this.rng, this.innovation);
         const seedNutrient = SEED_NUTRIENT_ENDOW
           * plantMaxNutrient(plantMaxHeight(seedGenome.appearance.bushiness));
@@ -2249,6 +2263,37 @@ export class World {
   // plants/corals every 20th, staggered by id, so per-tick brain cost is
   // divided accordingly.
 
+  private prepareShade(): void {
+    const plants = this.plants;
+    const r = this.config.plantShadeRadius;
+    if (this.shadeCount === plants.length && this.shadeRadius === r) {
+      let i = 0;
+      while (i < plants.length && this.shadeX[i] === plants[i].x && this.shadeY[i] === plants[i].y) i++;
+      if (i === plants.length) return;
+    }
+    this.shadeCount = plants.length;
+    this.shadeRadius = r;
+    let end = 0;
+    for (let i = 0; i < plants.length; i++) {
+      const p = plants[i];
+      this.shadeX[i] = p.x;
+      this.shadeY[i] = p.y;
+      this.shadeStart[i] = end;
+      const count = this.queryPlantsSorted(p.x, p.y, r);
+      for (let j = 0; j < count; j++) {
+        const idx = this.plantCand[j];
+        if (idx === i) continue;
+        const dx = plants[idx].x - p.x;
+        const dy = plants[idx].y - p.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= r * r) continue;
+        this.shadeNeighbors[end] = idx;
+        this.shadeFalloff[end++] = 1 - Math.sqrt(d2) / r;
+      }
+    }
+    this.shadeStart[plants.length] = end;
+  }
+
   /**
    * Aggregate shade from neighbors inside plantShadeRadius, height-ASYMMETRIC
    * (round 20): each neighbor attenuates light by
@@ -2259,26 +2304,16 @@ export class World {
    * collapsed to all-short stands (short plants shaded each other symmetrically
    * as hard as tall ones, so height never paid). This is the plant-loop density
    * penalty — crowded canopies share light, so dense stands grow and reproduce
-   * slower. Allocation-free: a spatial query plus the exact original predicate
-   * (candidates iterated in ascending array index so the floating sum matches
-   * the old full scan bit for bit, early floor-clamp exit included).
+   * slower. Use the original ascending order for bit-exact floating sums.
    */
   private shadeOf(p: Plant, selfIdx: number, config: WorldConfig): number {
-    const r = config.plantShadeRadius;
-    const r2 = r * r;
     const minShade = config.plantMinShade;
     let shade = 1;
-    const n = this.queryPlantsSorted(p.x, p.y, r);
+    const n = this.shadeStart[selfIdx + 1];
     const plants = this.plants;
-    for (let i = 0; i < n; i++) {
-      const idx = this.plantCand[i];
-      if (idx === selfIdx) continue;
-      const o = plants[idx];
+    for (let i = this.shadeStart[selfIdx]; i < n; i++) {
+      const o = plants[this.shadeNeighbors[i]];
       if (o.height < p.height) continue;
-      const dx = o.x - p.x;
-      const dy = o.y - p.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 >= r2) continue;
       // once shade reaches the floor clamp, further neighbors cannot change the
       // clamped result — stop scanning (dense stands stay O(few) per plant)
       if (shade <= minShade) return minShade;
@@ -2290,7 +2325,7 @@ export class World {
       const vertical = SHADE_EQUAL_HEIGHT + (1 - SHADE_EQUAL_HEIGHT) * rel;
       // height/180: doubled with the doubled plant heights so the relative
       // crown-height term is unchanged
-      shade -= (o.height / 180) * (1 - Math.sqrt(d2) / r) * config.plantShadeStrength * vertical;
+      shade -= (o.height / 180) * this.shadeFalloff[i] * config.plantShadeStrength * vertical;
     }
     return Math.max(minShade, Math.min(1, shade));
   }

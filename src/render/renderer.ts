@@ -5,6 +5,7 @@
  */
 import { WORLD_H, WORLD_W } from '../core/config';
 import type { World } from '../sim/world';
+import type { Genome } from '../sim/genome';
 import type { Fish, Plant, Coral } from '../core/types';
 import { coralFrame, fishFrame, plantFrame } from './animation';
 import {
@@ -127,6 +128,9 @@ function background(seed: number, groundAt: (x: number) => number): HTMLCanvasEl
 // ---- sprite cache ---------------------------------------------------------
 
 const cache = new Map<string, HTMLCanvasElement>();
+// Living genomes are immutable. Reuse their frame keys until growth moves
+// them to another bucket, without retaining any additional sprite canvases.
+const frameKeys = new WeakMap<Genome, { bucket: number; keys: string[] }>();
 
 // Cache bound: long sessions mutate genomes, so the genome x frame key space
 // grows without limit; at the cap the oldest cached canvases (insertion order)
@@ -172,7 +176,12 @@ export function creatureSprite(e: Fish | Plant | Coral, t: number): HTMLCanvasEl
   const frame = e.kind === 'plant' ? plantFrame(t, e.swayPhase)
     : e.kind === 'coral' ? coralFrame(t, e.pulsePhase)
     : fishFrame(t, e.id * 0.75 + Math.hypot(e.vx, e.vy) * 3);
-  const key = spriteKey(e.kind, e.genome, frame, bucket);
+  let frames = frameKeys.get(e.genome);
+  if (!frames || frames.bucket !== bucket) {
+    frames = { bucket, keys: [] };
+    frameKeys.set(e.genome, frames);
+  }
+  const key = frames.keys[frame] ??= spriteKey(e.kind, e.genome, frame, bucket);
   const make = e.kind === 'plant' ? plantSprite : e.kind === 'coral' ? coralSprite : fishSprite;
   return spriteCanvas(key, () => make(e.genome, frame, bucket));
 }

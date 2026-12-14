@@ -143,6 +143,8 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
 
   const stats = ['tick', 'fish', 'plants', 'corals', 'foods', 'corpses', 'births', 'deaths', 'energy']
     .map(name => byId('stat-' + name));
+  const diets = ['herbivores', 'omnivores', 'carnivores'].map(name => byId('stat-' + name));
+  const bars = root.querySelectorAll<HTMLElement>('.diet-bar i');
   const overview = byId('overview');
   const roster = byId('roster-rows');
   let rosterKey = '';
@@ -165,6 +167,11 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
       const values = [`Tick ${s.tick}`, s.fish, s.plants, s.corals, s.foods, s.corpses, s.births, s.deaths, s.totalFishEnergy.toFixed(0)];
       stats.forEach((el, i) => {
         if (el.textContent !== String(values[i])) el.textContent = String(values[i]);
+      });
+      [s.fishHerbivore, s.fishOmnivore, s.fishCarnivore].forEach((n, i) => {
+        if (diets[i].textContent === String(n)) return;
+        diets[i].textContent = String(n);
+        bars[i].style.flexGrow = String(n);
       });
       const rows = world.speciesRoster().sort((a, b) => b.count - a.count).slice(0, 8);
       const key = rows.map(r => `${r.type}:${r.id}:${r.count}:${r.avgHue.toFixed(3)}`).join(',');

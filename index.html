@@ -3,22 +3,25 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#081520" />
+    <meta name="theme-color" content="#151729" />
     <meta name="description" content="Watch fish evolve in a living pixel-art aquarium. Inspect neural networks, shape the habitat and save your ecosystem." />
-    <link rel="icon" href="/src/fish.svg" />
+    <link rel="icon" href="data:," />
+    <link rel="license" title="Silkscreen font license" href="/node_modules/@fontsource/silkscreen/LICENSE?inline" />
     <title>Darwin's Aquarium</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <main id="ui">
       <header>
-        <h1><img src="/src/fish.svg" alt="" />Darwin’s Aquarium</h1>
+        <h1>Darwin’s <span>Aquarium</span></h1>
+        <span class="waterline" aria-hidden="true"></span>
         <span id="live-state"></span>
         <button id="hide-ui-btn" title="Hide controls (H)">Hide UI</button>
       </header>
       <div id="viewport">
         <canvas id="tank" aria-label="Aquarium. Select a creature to inspect it or choose a tool to place one."></canvas>
       </div>
+      <div id="history-dock"></div>
       <div class="playback">
         <div id="speed-buttons" role="group" aria-label="Simulation speed"></div>
         <div class="view-actions">
@@ -47,6 +50,12 @@
               <span>Plants<strong id="stat-plants"></strong></span>
               <span>Corals<strong id="stat-corals"></strong></span>
             </div>
+            <div class="diet-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="diets">
+              <span>Herbivores <b id="stat-herbivores"></b></span>
+              <span>Omnivores <b id="stat-omnivores"></b></span>
+              <span>Carnivores <b id="stat-carnivores"></b></span>
+            </div>
             <div class="stat-grid">
               <span>Food</span><span id="stat-foods"></span>
               <span>Corpses</span><span id="stat-corpses"></span>
@@ -55,7 +64,7 @@
               <span>Fish energy</span><span id="stat-energy"></span>
             </div>
           </div>
-          <div id="history"></div>
+          <div id="history-inline"><div id="history"></div></div>
           <div class="panel roster-panel"><div class="panel-title">Top species</div><div id="roster-rows"></div></div>
         </section>
         <section id="tools" aria-label="Tools" hidden></section>

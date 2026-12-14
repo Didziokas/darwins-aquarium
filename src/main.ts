@@ -44,13 +44,14 @@ const INITIAL_CORALS = 24;
 
 const canvas = document.querySelector<HTMLCanvasElement>('#tank');
 if (!canvas) throw new Error('missing #tank canvas');
-canvas.width = WORLD_W;
-canvas.height = WORLD_H;
+canvas.width = WORLD_W / 2;
+canvas.height = WORLD_H / 2;
 const ctx = canvas.getContext('2d', { alpha: false });
 if (!ctx) throw new Error('2d context unavailable');
 // Narrowed alias: hoisted function declarations below do not retain the
 // null-guard narrowing above.
 const g: CanvasRenderingContext2D = ctx;
+ctx.scale(0.5, 0.5);
 ctx.imageSmoothingEnabled = false;
 
 const uiRoot = document.querySelector<HTMLElement>('#ui');
@@ -299,6 +300,19 @@ function invalidate(): void {
   lastPaintedTick = -1;
   nextInspectorAt = nextPanelsAt = nextChartsAt = 0;
 }
+// Match the backing store to the display, with a half-resolution floor for
+// small sprites. Zooming in restores detail; the world stays in sim pixels.
+new ResizeObserver(([entry]) => {
+  const pixels = entry.contentRect.width * window.devicePixelRatio;
+  const width = Math.min(WORLD_W, Math.max(WORLD_W / 2, Math.ceil(pixels / 16) * 16));
+  if (canvas.width === width) return;
+  canvas.width = width;
+  canvas.height = width * WORLD_H / WORLD_W;
+  g.setTransform(width / WORLD_W, 0, 0, width / WORLD_W, 0, 0);
+  g.imageSmoothingEnabled = false;
+  // Resize clears the canvas. Paint before the browser composites this frame.
+  if (ffSpeed === null) render(world, g, world.tick / TICK_HZ, selectionId, showNutrients);
+}).observe(canvas);
 uiRoot.addEventListener('input', invalidate);
 uiRoot.addEventListener('click', invalidate);
 document.querySelector('.ui-restore')!.addEventListener('click', invalidate);

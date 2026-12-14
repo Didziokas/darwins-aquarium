@@ -59,4 +59,4 @@ Open the URL Vite prints in the terminal, usually `http://localhost:5173`. To te
 | [`src/ui/`](src/ui/) | Controls, inspector, brain view, charts and persistence |
 | [`tests/`](tests/) | Simulation, save compatibility, sprite and performance tests |
 
-The [GitHub Pages workflow](.github/workflows/deploy.yml) builds and deploys `dist/` on pushes to `main`.
+The [GitHub Pages workflow](.github/workflows/deploy.yml) builds and deploys `dist/` on pushes to `main`. The pixel lettering uses [Silkscreen](https://github.com/googlefonts/silkscreen), bundled locally under the SIL Open Font License 1.1.
