@@ -612,21 +612,19 @@ describe('round6: foliage feeding bypasses FOV and wins over nearer non-fish tar
     const plant = w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 })); // height 144
     // attacker (id 4, even -> thinks on tick 0): omnivore (eats plants AND
     // fish), big (adult size 40, bite range 36), bite pinned high and movement
-    // pinned off, positioned inside the foliage ring but 8 px off the stem:
-    // stem distance 8 < bite range, foliage center (320, groundY-144) is
-    // 8*sqrt(2) ~ 11.3 px away -> inside the foliage
-    const attacker = w.spawnFish(328, w.groundY(320) - 136, fishGenome(
+    // pinned off, positioned inside the foliage but 28 px off the stem.
+    const attacker = w.spawnFish(348, w.groundY(320) - 136, fishGenome(
       { diet: 0.5, size: 1 }, [[1, 28, 5]], { 26: -100, 27: -100, 28: 5 },
     ));
     attacker.energy = 0.9 * attacker.maxEnergy;
-    // prey (id 5): 6 px to the RIGHT of the attacker -> d2 = 36 < 64 = stem
-    // d2; pinned still so the distances stay exact through the movement stage
-    const prey = w.spawnFish(334, w.groundY(320) - 136, fishGenome(
+    // 6 px to the right of the attacker, outside effective hiding cover.
+    const prey = w.spawnFish(354, w.groundY(320) - 136, fishGenome(
       { size: 0 }, [], { 26: -100, 27: -100, 28: -10 },
     ));
     prey.energy = 0.5 * prey.maxEnergy;
     const plantBefore = plant.energy;
     w.step();
+    expect(prey.hiding).toBe(false);
     expect(prey.wounds, 'the closer fish prey was bitten').toBeGreaterThan(0);
     expect(plant.energy, 'the overlapping plant was left alone').toBeCloseTo(
       plantBefore + (photosynthesisOf(plant) - plantBurnCost(plant)),

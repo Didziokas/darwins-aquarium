@@ -67,10 +67,8 @@ const canEatSeed = (diet: number): boolean => diet < DIET_PLANT_MAX;
 // Non-fish food. Hunting has its own assimilation rate in feeding.ts.
 const dietGainScale = (diet: number): number =>
   diet > DIET_PREY_MIN && diet <= DIET_PLANT_MAX ? 0.5 : 1;
-// Plant collateral fraction of a regular plant-bite transfer when a fish
-// auto-bites prey standing in a plant's foliage (carnivore/omnivore/herbivore).
-const plantCollateralFactor = (diet: number): number =>
-  diet > DIET_PLANT_MAX ? 0 : diet > DIET_PREY_MIN ? 0.25 : 0.5;
+// Omnivores grazing during a successful strike on exposed prey in thin foliage.
+const PLANT_COLLATERAL = 0.25;
 // Herbivore bite drain on plants, as a fraction of the standard transfer: a
 // grazed plant must still be able to bank the spore provision
 // (plantSporeFraction * childMaxEnergy) or recruitment stops and the stand can
@@ -1030,11 +1028,7 @@ export class World {
    * the parent stays at its maxEnergy, having paid nothing in that case.
    * Called from every eating gain site (bite transfer, passive seed share,
    * dragonfly swallow, predation kill reward, plant collateral); NOT from the
-   * defensive counter-bite (that is a wound refund, not food). The plant
-   * collateral site is wired for symmetry but cannot overflow by
-   * construction: its amount is capped at 0.5x the regular transfer (=
-   * plantCollateralFactor max) while the fish has just paid that same bite
-   * cost, so energy + amount <= the pre-bite energy <= maxEnergy.
+   * defensive counter-bite (that is a wound refund, not food).
    */
   private gainEnergy(f: Fish, gain: number): void {
     if (gain <= 0) return;
@@ -1212,8 +1206,7 @@ export class World {
     // 2. perception: rebuild the spatial indexes (entity ARRAY indices —
     //    stable until the end-of-step death splices, which run after every
     //    query; plants inserted along their stem so crown and root queries
-    //    both find them); hiding from a flora query, staggered
-    //    like the fish brains
+    //    both find them). Cover must be current even on a skipped brain tick.
     this.fishHash.clear();
     const fishArr = this.fish;
     for (let i = 0; i < fishArr.length; i++) {
@@ -1227,12 +1220,18 @@ export class World {
     }
     this.plantHash.clear();
     const plantArr = this.plants;
-    for (let i = 0; i < plantArr.length; i++) this.insertPlantStem(i, plantArr[i]);
+    let coverTop = WORLD_H;
+    for (let i = 0; i < plantArr.length; i++) {
+      const p = plantArr[i];
+      this.insertPlantStem(i, p);
+      coverTop = Math.min(coverTop, p.y - p.height - p.foliageRadius);
+    }
     this.coralHash.clear();
     const coralArr = this.corals;
     for (let i = 0; i < coralArr.length; i++) {
       const c = coralArr[i];
       this.coralHash.insert(i, c.x, c.y);
+      coverTop = Math.min(coverTop, c.y - 2 * c.size);
     }
     this.foodHash.clear();
     const foodArr = this.foods;
@@ -1254,7 +1253,7 @@ export class World {
       this.foodEpoch = 1;
     }
     for (const f of fishArr) {
-      if (f.id % FISH_THINK_EVERY === tick) f.hiding = this.computeHiding(f);
+      f.hiding = f.y >= coverTop && this.computeHiding(f);
     }
 
     // 3. brains think on staggered schedules (outputs persist between thinks)
@@ -1338,6 +1337,9 @@ export class World {
       // Apply the current after recording powered movement. Its velocity is
       // kept separate so neither this tick nor later ticks bill for drift.
       applyVentLift(f, this.vents, time, dt);
+      // Fish may cross into cover between the chase and direct bite passes.
+      // Refresh here so later hunters and the renderer see the new position.
+      f.hiding = f.y >= coverTop && this.computeHiding(f);
       // idle watch: a non-hiding fish below the speed threshold accumulates
       // idle time and dies at idleDeathSeconds (step 14); movement or hiding
       // resets the timer
@@ -1501,6 +1503,9 @@ export class World {
       // happens and nothing is paid — only a real bite attempt pays the full
       // attempt cost and sets the cooldown (strong bites cost more)
       const target = this.findEdible(f, largestFish);
+      // A hunter with both seek and bite active can tear through a nearby
+      // shelter. This decision never queries the presence of a hidden fish.
+      if (!target && f.out[OUT_FISH_PREY] > 0.5 && canEatFish(f.genome.traits.diet)) this.breakCover(f);
       if (!target || target.energy <= 0) continue;
       if (target.kind === 'fish') {
         this.applyFishBite(f, target);
@@ -2380,6 +2385,29 @@ export class World {
     return cover >= 0.6 + f.size / 20;
   }
 
+  private breakCover(f: Fish): void {
+    const reach = f.size * 0.8 + 4;
+    let nearest: Plant | Coral | undefined;
+    let best = reach * reach;
+    const pn = this.queryPlantsSorted(f.x, f.y, reach);
+    for (let i = 0; i < pn; i++) {
+      const p = this.plants[this.plantCand[i]];
+      const d2 = (p.x - f.x) ** 2 + (p.y - p.height - f.y) ** 2;
+      if (p.energy > 0 && d2 <= best) { nearest = p; best = d2; }
+    }
+    const cn = this.coralHash.queryCount(f.x, f.y, reach, this.coralQ);
+    for (let i = 0; i < cn; i++) {
+      const c = this.corals[this.coralQ[i]];
+      const d2 = (c.x - f.x) ** 2 + (c.y - f.y) ** 2;
+      if (c.energy > 0 && d2 <= best) { nearest = c; best = d2; }
+    }
+    if (!nearest) return;
+    const cost = this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce);
+    f.energy -= cost;
+    f.cooldown = feedingTicks(f, f.size);
+    nearest.energy = Math.max(0, nearest.energy - 2 * cost);
+  }
+
   private findEdible(f: Fish, largestFish: number): Fish | Plant | Coral | Food | undefined {
     const range = f.size * 0.8 + 4;
     const range2 = range * range;
@@ -2441,7 +2469,7 @@ export class World {
     // Fish-eaters can bite any size, even if the target is also a threat.
     for (let i = 0; i < qn; i++) {
       const e = fish[this.fishQ[i]];
-      if (e === f || e.hiding || e.energy <= 0 || e.wounds >= healthThreshold(e)) continue;
+      if (e === f || e.hiding || e.age === 0 || e.energy <= 0 || e.wounds >= healthThreshold(e)) continue;
       // a parent never bites its own child (kills the replicate-then-eat loop)
       if (e.parentId === f.id) continue;
       const dx = e.x - f.x;
@@ -3007,18 +3035,9 @@ export class World {
   }
 
   /**
-   * seekPrey: when the output fires (any diet), the fish locks onto the
-   * nearest valid fish prey (any size, not its own child; hiding prey is
-   * still attacked) with the same strong steering as seekDragonfly. Fish-eaters
-   * AUTO-BITE any valid target inside the normal bite range with an
-   * off-cooldown bite; herbivores auto-bite only HIDDEN prey (open-water prey
-   * stays a chase): full bite cost, normal fish-bite wounds and lastBiter
-   * bookkeeping (death resolves in step 14). Prey standing in a plant's
-   * foliage takes plant collateral damage
-   * energy: carnivore 0%, omnivore 25%, herbivore 50% of the regular
-   * plant-bite transfer (herbivores gain no fish energy otherwise — they
-   * wound but never eat fish). Allocation-free; the collateral scan is a
-   * bounded linear pass over plants, run at most once per bite cooldown.
+   * Reacquire the nearest exposed prey on every movement step. Filtering
+   * before ranking prevents a hidden neighbor from steering a hunter or
+   * blocking pursuit of a farther visible target. Only fish eaters auto-bite.
    */
   private applySeekPrey(f: Fish, dt: number, preyCn: number): boolean {
     if (this.lastOut(f, OUT_FISH_PREY) <= 0.5) return false;
@@ -3038,7 +3057,7 @@ export class World {
     for (let i = 0; i < preyCn; i++) {
       const idx = this.fishQ[i];
       const e = fish[idx];
-      if (e === f || e.energy <= 0 || e.wounds >= healthThreshold(e)) continue;
+      if (e === f || e.hiding || e.energy <= 0 || e.wounds >= healthThreshold(e)) continue;
       if (e.parentId === f.id) continue;
       const dx = e.x - f.x;
       const dy = e.y - f.y;
@@ -3059,50 +3078,29 @@ export class World {
     );
     f.out[0] = 1; // full thrust while chasing
     f.out[1] = 0;
-    // auto-bite: the normal bite path (cost, wounds, bookkeeping) without the
-    // bite output. Fish-eaters (diet > 0.33, omnivores included) auto-bite any
-    // valid target; herbivores only auto-bite a HIDDEN target (open-water prey
-    // stays a lock/steer chase with no bite — the hidden case keeps the 50%
-    // plant-collateral retaliation possible). Like the manual bite path, a
-    // <=0-energy target is refused BEFORE cost/cooldown: such a fish is already
-    // dying this tick and must not be credited as a fresh kill.
-    const biteForce = f.genome.traits.biteForce;
     const biteRange = fishReach(f.size, best.size);
-    if ((canEatFish(diet) || best.hiding) && best.energy > 0
-      && bestD2 <= biteRange * biteRange && f.cooldown === 0 && f.energy > 0 && f.wounds < healthThreshold(f)) {
-      // the target is alive (energy > 0): damage and collateral resolve normally
-      {
-        this.applyFishBite(f, best);
-        // plant collateral: the nearest plant whose foliage contains the prey's
-        // position pays a diet-scaled share of the regular plant-bite transfer
-        const factor = plantCollateralFactor(diet);
-        if (factor > 0) {
-          const plants = this.plants;
-          let plant: Plant | undefined;
-          let plantD2 = Infinity;
-          for (let p = 0; p < plants.length; p++) {
-            const t = plants[p];
-            const cdx = best.x - t.x;
-            const cdy = best.y - (t.y - t.height); // crown center
-            const d2 = cdx * cdx + cdy * cdy;
-            if (d2 > t.foliageRadius * t.foliageRadius) continue;
-            if (d2 < plantD2) {
-              plantD2 = d2;
-              plant = t;
-            }
-          }
-          if (plant && plant.energy > 0) {
-            const base = this.config.cBite * f.mass * (1 + 2 * biteForce) * 2;
-            const amount = Math.min(ediblePlantEnergy(plant), base * factor);
-            plant.energy -= amount;
-            this.gainEnergy(f, amount);
-            f.foodEnergy += amount;
-            if (plant.toxicity > 0) {
-              f.energy -= plant.toxicity * (1 - f.resistance) * amount;
-            }
-          }
-        }
+    if (!canEatFish(diet) || bestD2 > biteRange * biteRange || f.cooldown > 0
+      || f.energy <= 0 || f.wounds >= healthThreshold(f)) return true;
+    this.applyFishBite(f, best);
+    // A visible fish may still be inside sparse foliage. An omnivore can
+    // graze some of it in the same strike, with the usual toxicity cost.
+    if (diet > DIET_PLANT_MAX) return true;
+    let plant: Plant | undefined;
+    let plantD2 = Infinity;
+    for (const p of this.plants) {
+      const d2 = (best.x - p.x) ** 2 + (best.y - (p.y - p.height)) ** 2;
+      if (d2 <= p.foliageRadius ** 2 && d2 < plantD2) {
+        plantD2 = d2;
+        plant = p;
       }
+    }
+    if (plant && plant.energy > 0) {
+      const base = this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce) * 2;
+      const amount = Math.min(ediblePlantEnergy(plant), base * PLANT_COLLATERAL);
+      plant.energy -= amount;
+      this.gainEnergy(f, amount);
+      f.foodEnergy += amount;
+      f.energy -= plant.toxicity * (1 - f.resistance) * amount;
     }
     return true;
   }

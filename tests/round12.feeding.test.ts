@@ -13,10 +13,9 @@
  *   targetless attempt (no edible target in range) pays NOTHING and sets NO
  *   cooldown — there is no whiff cost anymore.
  * - seekPrey AUTO-BITES inside the normal bite range with no bite output:
- *   full bite cost, size-dependent recovery, contract damage, hidden prey included.
- * - Prey standing in a plant's foliage takes plant collateral energy:
- *   carnivore 0%, omnivore 25%, herbivore 50% of the regular plant-bite
- *   transfer — with NO extra omnivore penalty on the collateral itself.
+ *   full bite cost, size-dependent recovery, contract damage, hidden prey excluded.
+ * - An omnivore biting exposed prey in thin foliage also gets 25% of the
+ *   regular plant-bite transfer.
  * - Kill rewards (step 14): carnivores take half the carcass value at full
  *   rate, omnivores at 65%; a herbivore kill pays NOTHING and the carcass
  *   takes the normal corpse path.
@@ -314,7 +313,7 @@ describe('round12: seekPrey auto-bite — cost, cooldown, damage, no bite output
   });
 });
 
-describe('round12: hidden prey — the bite path refuses it, seekPrey auto-bite does not', () => {
+describe('round12: hidden prey are excluded from both bite paths', () => {
   // bushiness 1 -> height 144, foliage radius 40: a size-12 fish at the foliage
   // center is hidden (cover 4.8 >= 0.6 + 1.2). Fish spawn before the plant so
   // the prey (id 4, even) computes hiding on tick 0, BEFORE any bite resolves.
@@ -346,16 +345,18 @@ describe('round12: hidden prey — the bite path refuses it, seekPrey auto-bite 
     expect(predator.cooldown, 'no cooldown without a bite').toBe(0);
   });
 
-  it('seekPrey auto-bites the same hidden prey in range: wounded, cooldown engaged', () => {
+  it('seekPrey ignores the same hidden fish even inside bite range', () => {
     const { predator, prey } = hiddenWorld(SEEK_PREY_BIAS, SEEK_PREY_OUT);
     expect(prey.hiding, 'the prey really is hidden').toBe(true);
-    expect(prey.wounds, 'the hidden prey IS auto-bitten').toBeGreaterThan(0);
-    expect(predator.cooldown).toBe(2);
+    expect(prey.wounds).toBe(0);
+    expect(predator.cooldown).toBe(0);
+    expect(predator.preyEnergy).toBe(0);
+    expect(predator.distance).toBe(0);
     expect(predator.out[2], 'still no bite output').toBeLessThan(0.5);
   });
 });
 
-describe('round12: plant collateral from the seekPrey auto-bite (0% / 25% / 50%, no extra omni penalty)', () => {
+describe('round12: collateral from biting exposed prey in thin foliage', () => {
   const seed = 3050;
   function setup(diet: number): { plant: ReturnType<World['spawnPlant']>; seeker: ReturnType<World['spawnFish']>; prey: ReturnType<World['spawnFish']> } {
     const w = new World(seed, { ...QUIET, maxFish: 2, maxPlants: 2 });
@@ -365,9 +366,8 @@ describe('round12: plant collateral from the seekPrey auto-bite (0% / 25% / 50%,
       { diet, size: 1 }, [], SEEK_PREY_BIAS,
     ));
     seeker.out[SEEK_PREY_OUT] = 1;
-    const prey = w.spawnFish(320, crownY, fishGenome({ size: 0 }, [], INERT_OUTPUTS));
-    // two steps: the prey (id 5) computes hiding on tick 1; the seeker's bite
-    // cooldown spans both ticks, so exactly ONE auto-bite + collateral event
+    // Inside the 40 px radius but 34 px from the crown: insufficient to hide.
+    const prey = w.spawnFish(286, crownY, fishGenome({ size: 0 }, [], INERT_OUTPUTS));
     w.step();
     w.step();
     return { plant, seeker, prey };
@@ -380,15 +380,15 @@ describe('round12: plant collateral from the seekPrey auto-bite (0% / 25% / 50%,
     return plant.energy;
   }
 
-  it('carnivore 0%, omnivore 25%, herbivore 50% of the plant-bite transfer — the omnivore share is NOT halved again', () => {
+  it('only omnivores also graze when they attack a visible fish', () => {
     const bare = plantOnly();
     // seeker size gene 1 (biteForce 0) -> adult size 40, mass = 40^2 * 0.01
     // (scale-match tuning: the fish mass scale halved) -> base 12.8
     const base = DEFAULT_CONFIG.cBite * (40 * 40 * 0.01) * (1 + 2 * 0) * 2; // 12.8
-    for (const [diet, factor] of [[0.9, 0], [0.5, 0.25], [0.2, 0.5]] as const) {
+    for (const [diet, factor] of [[0.9, 0], [0.5, 0.25], [0.2, 0]] as const) {
       const { plant, seeker, prey } = setup(diet);
-      expect(prey.hiding, `diet ${diet}: the prey stands hidden in the foliage`).toBe(true);
-      expect(prey.wounds, `diet ${diet}: the hidden prey is auto-bitten`).toBeGreaterThan(0);
+      expect(prey.hiding).toBe(false);
+      expect(prey.wounds > 0).toBe(diet > 0.33);
       const loss = bare - plant.energy;
       expect(loss, `diet ${diet}: collateral = ${factor} of the regular plant-bite transfer`)
         .toBeCloseTo(base * factor, 9);
@@ -401,34 +401,21 @@ describe('round12: plant collateral from the seekPrey auto-bite (0% / 25% / 50%,
 describe('round12: kill rewards — carnivore full, omnivore 65%, herbivore nothing (corpse path)', () => {
   /**
    * Chase a stationary prey with seekPrey auto-bite until it dies; return the
-    * killer, earlier meals and remaining energy after independent counters.
-   * Round-13 auto-bite gating: a herbivore only auto-bites HIDDEN prey, so the
-   * herbivore run stands its prey inside a large coral's cover (corals are not
-   * plants — no plant collateral can pay the killer either).
+   * killer, earlier meals and remaining energy after independent counters.
    */
-  function killRun(seed: number, diet: number, hidden = false): {
+  function killRun(seed: number, diet: number): {
     killer: ReturnType<World['spawnFish']>;
     preyMaxEnergy: number;
     meals: number;
     carcassEnergy: number;
     corpsesAfter: number;
   } {
-    const w = new World(seed, { ...QUIET, maxFish: 2, maxCorals: hidden ? 2 : 0 });
+    const w = new World(seed, { ...QUIET, maxFish: 2, maxCorals: 0 });
     const killer = w.spawnFish(300, 100, fishGenome(
       { diet, size: 1 }, [], SEEK_PREY_BIAS,
     ));
     killer.out[SEEK_PREY_OUT] = 1;
     const prey = w.spawnFish(330, 100, fishGenome({ size: 0 }, [], INERT_OUTPUTS));
-    if (hidden) {
-      // a size-gene-1 coral (size 30) covers the prey: cover 25 px above the
-      // coral center is 2.5 * (1 - 25/60) ≈ 1.46 >= 0.6 + 12/20 — the prey is
-      // hidden mid-water (no floor-clamp geometry to fight, and the killer
-      // starts a fixed 30 px away, inside its 36 px bite range)
-      w.spawnCoral(330, WORLD_H, coralGenome({ size: 1 }));
-      prey.y = w.groundY(330) - 25;
-      killer.x = 300;
-      killer.y = prey.y;
-    }
     let meals = 0;
     for (let t = 0; t < 900; t++) {
       if (!w.fish.includes(prey)) break;
@@ -445,13 +432,16 @@ describe('round12: kill rewards — carnivore full, omnivore 65%, herbivore noth
     };
   }
 
-  it('a herbivore kills a HIDDEN prey via auto-bite and gains NOTHING — the carcass takes the normal corpse path', () => {
-    // round-13 gating: herbivores auto-bite only hidden prey, so the prey
-    // stands in a coral's cover (no plant collateral can pay the killer)
-    const { killer, carcassEnergy, corpsesAfter } = killRun(3060, 0.2, true);
-    expect(killer.foodEnergy, 'no fish energy for a herbivore kill, ever').toBe(0);
-    expect(corpsesAfter, 'the carcass becomes a normal corpse').toBeGreaterThanOrEqual(1);
-    expect(carcassEnergy, 'the carcass still carries energy (sanity)').toBeGreaterThan(0);
+  it.each([0.2, 0.5, 0.9])('coral cover stops sustained pursuit by diet %s', diet => {
+    const w = new World(3060, { ...QUIET, maxFish: 2, maxCorals: 2 });
+    const coral = w.spawnCoral(330, WORLD_H, coralGenome({ size: 1 }));
+    const hunter = w.spawnFish(coral.x - 30, coral.y - 25, fishGenome({ diet, size: 1 }, [], SEEK_PREY_BIAS));
+    const prey = w.spawnFish(coral.x, coral.y - 25, fishGenome({}, [], INERT_OUTPUTS));
+    for (let t = 0; t < 300; t++) w.step();
+    expect(prey.hiding).toBe(true);
+    expect(w.fish).toContain(prey);
+    expect(prey.wounds).toBe(0);
+    expect(hunter.preyEnergy).toBe(0);
   });
 
   it('a carnivore kill rewards the full carcass formula: half maxEnergy + half remaining, no corpse', () => {

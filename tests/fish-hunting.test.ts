@@ -23,7 +23,9 @@ it('sustains tank-born hunters and omnivores without dragonflies', () => {
   const omnivores = new Set<number>();
   for (let tick = 1; tick <= 60_000; tick++) {
     w.step();
-    if (tick <= 30_000 || tick % 600 !== 0) continue;
+    // Sample every simulated second so brief hunts between immigration
+    // intervals count, still requiring distinct, locally born fish.
+    if (tick <= 30_000 || tick % 60 !== 0) continue;
     for (const f of w.fish) {
       if (f.parentId < 0 || f.preyEnergy <= 0) continue;
       if (f.genome.traits.diet <= 0.67) omnivores.add(f.id);

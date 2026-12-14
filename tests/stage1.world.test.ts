@@ -209,10 +209,6 @@ describe('stage1 world: hiding (aggregate cover)', () => {
     const w = new World(11, { maxFish: 1 }); // keep the fish floor out of the cover assertions
     w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 1 }));
     const small = w.spawnFish(320, w.groundY(320) - 144, fishGenome({ size: 0 })); // size 12, threshold 1.2
-    // hiding is computed in the staggered perception pass (id % 2 === tick
-    // parity); the two default vents take ids 1 and 2, so this fish (id 3)
-    // first gets its hiding value on the second step.
-    w.step();
     w.step();
     expect(small.hiding).toBe(true);
   });
@@ -225,7 +221,6 @@ describe('stage1 world: hiding (aggregate cover)', () => {
     w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0.25 }));
     const large = w.spawnFish(320, w.groundY(320) - 60, fishGenome({ size: 0.6 })); // size 28.8, threshold 2.04
     w.step();
-    w.step(); // second step: id-3 fish gets its staggered hiding computation
     expect(large.hiding).toBe(false);
   });
 
@@ -242,7 +237,6 @@ describe('stage1 world: hiding (aggregate cover)', () => {
     w.spawnCoral(1852, WORLD_H - 36, coralGenome({ size: 0.25 }));
     const mid = w.spawnFish(1852, w.groundY(1852) - 32, fishGenome({ size: 0.3 }));
     w.step();
-    w.step(); // second step: id-3 fish gets its staggered hiding computation
     expect(mid.hiding).toBe(true);
   });
 
@@ -250,7 +244,6 @@ describe('stage1 world: hiding (aggregate cover)', () => {
     const w = new World(11, { maxFish: 1 });
     const small = w.spawnFish(100, 100, fishGenome({ size: 0 }));
     w.step();
-    w.step(); // second step: id-3 fish gets its staggered hiding computation
     expect(small.hiding).toBe(false);
   });
 });

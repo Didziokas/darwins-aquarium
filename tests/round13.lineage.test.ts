@@ -8,20 +8,16 @@
  * - relatedWithin(a, b, maxGen = 10): related iff some shared id sits at
  *   depth i in a's lineage and j in b's with i + j <= maxGen (direct
  *   parent/child = 1, siblings = 2, first cousins = 4).
- * - Step-14 kin rule: when a fish dies of wounds, the last biter is credited
- *   as the killer only within 300 ticks. A fish-EATER killer (diet > 0.33:
+ * - Step-14 kin rule: surviving contributors share credit for damage from
+ *   the last 300 ticks. A fish-EATER killer (diet > 0.33:
  *   carnivore AND omnivore) that is RELATED to the victim within 10
  *   generations gets NO reward and NO foodEnergy — the carcass takes the
  *   normal corpse path (cannibalizing kin stays energetically negative).
  *   Unrelated fish-eater kills keep the full reward: carnivores half the
  *   carcass value (0.5*maxEnergy + 0.5*remaining energy), omnivores the same
- *   formula scaled by 0.5; the other half of the remaining energy dissolves
- *   into the bottom water cell. A herbivore killer never gains, related or
- *   not (its kills only happen via the seekPrey auto-bite on HIDDEN prey,
- *   which still pays the plant collateral — pinned below so the zero reward
- *   is exact).
- * - Targeting is NOT kin-gated (only parent->own-child is): a related
- *   fish-eater still bites and kills its kin — it just gains nothing.
+ *   formula scaled by 0.65; the other half of the remaining energy dissolves
+ *   into the bottom water cell. Herbivores cannot feed on fish.
+ * - Direct bites can hit kin other than the biter's own offspring.
  * - Persistence round-trips lineage arrays; a v10 save written before the
  *   field loads every fish as a founder ([own id]).
  */
@@ -289,9 +285,7 @@ describe('round13 kin rule: related fish-eater kills', () => {
 });
 
 describe('round13 kin rule: herbivore kills never reward', () => {
-  it('a herbivore killing a hidden unrelated fish via the auto-bite gains only the plant collateral — never a kill reward — and leaves a corpse', () => {
-    // bushiness 1 -> height 144, foliage radius 40: a size-12 fish at the
-    // foliage center is hidden, which is the ONLY way a herbivore auto-bites
+  it('a herbivore cannot auto-bite a hidden fish to harvest plant collateral', () => {
     const w = new World(3430, { ...QUIET, minFish: 0, maxFish: 2, maxPlants: 1, maxCorals: 0 });
     noVents(w);
     const killer = w.spawnFish(306, 0, fishGenome({ diet: 0.1, size: 1, biteForce: 1, defense: 0 }, SEEK_PREY_BIAS));
@@ -305,23 +299,19 @@ describe('round13 kin rule: herbivore kills never reward', () => {
     victim.energy = 0.5 * victim.maxEnergy;
     w.step();
     expect(victim.hiding, 'rig sanity: the prey stood hidden').toBe(true);
-    expect(w.fish.includes(victim), 'the herbivore kill happened').toBe(false);
-    expect(w.corpses, 'the carcass took the normal corpse path').toHaveLength(1);
-    expect(w.corpses[0].energy).toBeCloseTo(victimEnergyAtDeath(victim), 9);
-    // the herbivore's only gain is the plant collateral for the prey's
-    // position (herbivore factor 0.5 of the regular plant-bite transfer)
-    const collateral = 0.5 * DEFAULT_CONFIG.cBite * killer.mass * (1 + 2 * killer.genome.traits.biteForce) * 2;
-    expect(killer.foodEnergy, 'exactly the collateral, no kill reward on top').toBeCloseTo(collateral, 9);
+    expect(w.fish).toContain(victim);
+    expect(w.corpses).toHaveLength(0);
+    expect(victim.wounds).toBe(0);
+    expect(killer.foodEnergy).toBe(0);
+    expect(killer.cooldown).toBe(0);
     expect(killer.energy)
       .toBeCloseTo(
         0.5 * killer.maxEnergy
-        - attemptCost(killer)
         - basalCost(killer.mass, DT, DEFAULT_CONFIG)
-        - moveCost(killer, DT, DEFAULT_CONFIG)
-        + collateral,
+        - moveCost(killer, DT, DEFAULT_CONFIG),
         9,
       );
-    expect(plant.energy, 'the plant paid exactly the collateral').toBeGreaterThan(0);
+    expect(plant.energy).toBeGreaterThan(0);
   });
 });
 

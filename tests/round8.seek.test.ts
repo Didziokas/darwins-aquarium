@@ -21,11 +21,10 @@
  *   removed only when ground down to 0).
  * - seekPrey ACTIVE (every diet since round 12): strong steering + chase
  *   surge toward the nearest valid prey (any size, not own child;
- *   HIDING prey is still attacked) and AUTO-BITES inside the normal bite
+ *   hidden prey excluded) and AUTO-BITES inside the normal bite
  *   range: full bite cost, normal wounds and lastBiter bookkeeping, no bite
  *   output needed. Round-13 gating: FISH-EATERS (diet > 0.33, omnivores
- *   included) auto-bite ANY valid target; a HERBIVORE auto-bites only a
- *   HIDDEN target — open-water prey stays a pure chase. The diet semantics
+ *   included) auto-bite visible targets; herbivores only chase. Diet semantics
  *   apply at the reward: a herbivore kill pays nothing (corpse path), an
  *   omnivore kill pays 65% (pinned in round12.feeding).
  * - seekPlant (diet < 0.67): steers at the nearest plant FOLIAGE CENTER,
@@ -290,7 +289,7 @@ describe('round12: seekPrey — chase, auto-bite, kill (no bite output)', () => 
     expect(w.corpses.length, 'no kill, no corpse').toBe(0);
   });
 
-  it('a prey standing hidden in a plant is auto-bitten anyway and the plant pays diet-scaled collateral (carnivore 0, omni 25%, herbivore 50%)', () => {
+  it('hidden fish cannot trigger a chase, bite or foliage collateral on either think parity', () => {
     // bushiness 1 -> height 144, foliage radius 40: a size-12 fish at the
     // foliage center is hidden (cover 4.8 >= 0.6 + 1.2); the seeker rests
     // 30 px away at the same height, inside its 36 px bite range
@@ -309,9 +308,7 @@ describe('round12: seekPrey — chase, auto-bite, kill (no bite output)', () => 
         [],
         { 26: 0, 27: 0, 28: 0, 29: 0, 30: 0, 31: 0, 32: 0, 33: 0, 34: 0 },
       ));
-      // two steps: the prey (id 5, odd) only computes hiding on tick 1; the
-      // seeker's bite cooldown spans both ticks, so exactly ONE
-      // auto-bite + collateral event happens across the pair
+      // Include the first tick, before the prey has even thought.
       w.step();
       w.step();
       return { w, plant, seeker, prey };
@@ -325,17 +322,13 @@ describe('round12: seekPrey — chase, auto-bite, kill (no bite output)', () => 
       return plant.energy;
     };
     const bare = plantOnly();
-    // seeker size gene 1 (biteForce 0) -> adult size 40, mass = 40^2 * 0.01
-    // (scale-match tuning halved the fish mass scale) -> base 12.8
-    const base = DEFAULT_CONFIG.cBite * (40 * 40 * 0.01) * (1 + 2 * 0) * 2; // 12.8
-    for (const [diet, factor] of [[0.9, 0], [0.5, 0.25], [0.2, 0.5]] as const) {
+    for (const diet of [0.9, 0.5, 0.2]) {
       const { plant, seeker, prey } = setup(diet);
       expect(prey.hiding, `diet ${diet}: the prey really is hidden`).toBe(true);
-      expect(prey.wounds, `diet ${diet}: the hidden prey is auto-bitten anyway`).toBeGreaterThan(0);
-      const loss = bare - plant.energy;
-      expect(loss, `diet ${diet}: collateral = ${factor} of the plant-bite transfer`).toBeCloseTo(base * factor, 9);
-      const meal = 0.045 * 0.5 * prey.maxEnergy * (diet > 0.67 ? 1 : diet > 0.33 ? 0.65 : 0);
-      expect(seeker.foodEnergy, `diet ${diet}: bite meal and collateral`).toBeCloseTo(base * factor + meal, 9);
+      expect(prey.wounds).toBe(0);
+      expect(seeker.distance).toBe(0);
+      expect(plant.energy).toBeCloseTo(bare, 9);
+      expect(seeker.foodEnergy).toBe(0);
     }
   });
 });

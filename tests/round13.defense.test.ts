@@ -510,25 +510,26 @@ describe('round13 defense: gates', () => {
 });
 
 describe('round13 defense: hidden defenders and fish-only targets', () => {
-  it('a HIDDEN herbivore still counter-bites the seekPrey auto-bite', () => {
+  it('a hidden hunter that initiates an attack can still be counter-bitten', () => {
     // bushiness 1 -> height 144, foliage radius 40: a size-12 fish at the
     // foliage center is hidden (cover 4.8 >= 0.6 + 1.2). Predator spawned
     // first (id 3, pre-seeded seek output), prey id 4 (even) computes hiding
     // on tick 0, BEFORE the step-4 bite.
     const w = new World(3160, { ...QUIET, maxFish: 2, maxPlants: 2 });
-    const predator = w.spawnFish(306, 0, fishGenome({ diet: 0.9, size: 1 }, SEEK_PREY_BIAS));
-    const prey = w.spawnFish(320, 0, fishGenome({ diet: 0.1 }, INERT_OUTPUTS));
+    const predator = w.spawnFish(320, 0, fishGenome({ diet: 0.9, size: 1 }, SEEK_PREY_BIAS));
+    const prey = w.spawnFish(354, 0, fishGenome({ diet: 0.1 }, INERT_OUTPUTS));
     w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
     const crownY = w.groundY(320) - 144;
     predator.y = crownY;
     prey.y = crownY;
     predator.out[SEEK_PREY_OUT] = 1;
     w.step();
-    expect(prey.hiding, 'the defender really is hidden').toBe(true);
-    expect(prey.wounds, 'the hidden defender was auto-bitten (one heal tick)')
+    expect(predator.hiding).toBe(true);
+    expect(prey.hiding).toBe(false);
+    expect(prey.wounds, 'the exposed defender was bitten')
       .toBeCloseTo(biteDamage(predator) - HEAL_PER_TICK, 9);
-    expect(prey.cooldown, 'the hidden defender defended').toBe(13);
-    expect(prey.energy, 'hidden defender paid the half defense cost')
+    expect(prey.cooldown).toBe(13);
+    expect(prey.energy, 'defender paid the half defense cost')
       .toBeCloseTo(
         0.5 * prey.maxEnergy
         - basalCost(prey.mass, DT, DEFAULT_CONFIG)
@@ -537,7 +538,7 @@ describe('round13 defense: hidden defenders and fish-only targets', () => {
         9,
       );
     expect(prey.foodEnergy).toBe(0);
-    expect(predator.wounds, 'the hidden defender wounded its attacker (one heal tick)')
+    expect(predator.wounds, 'the hidden attacker took counter damage')
       .toBeCloseTo(biteDamage(prey) - HEAL_PER_TICK, 9);
     expect(predator.energy, 'carnivore attacker: no collateral, fish meal only')
       .toBeCloseTo(
@@ -556,10 +557,8 @@ describe('round13 defense: hidden defenders and fish-only targets', () => {
       const plant = w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
       const crownY = w.groundY(320) - 144;
       const seeker = w.spawnFish(290, crownY, fishGenome({ diet: 0.5, size: 1 }, SEEK_PREY_BIAS));
-      const prey = w.spawnFish(320, crownY, fishGenome({ diet: 0.1 }, INERT_OUTPUTS));
-      // two steps: the prey (id 5) computes hiding on tick 1; the seeker's
-      // bite cooldown spans both ticks, so exactly ONE auto-bite + collateral
-      // + defense event
+      const prey = w.spawnFish(286, crownY, fishGenome({ diet: 0.1 }, INERT_OUTPUTS));
+      // One bite and counter in thin cover, followed by recovery.
       w.step();
       w.step();
       return { plant, seeker, prey };
@@ -573,7 +572,7 @@ describe('round13 defense: hidden defenders and fish-only targets', () => {
     }
     const bare = plantOnly();
     const { plant, seeker, prey } = setup();
-    expect(prey.hiding, 'the defender stands hidden in the foliage').toBe(true);
+    expect(prey.hiding, 'thin foliage leaves the defender exposed').toBe(false);
     // the attacker's own collateral: omnivore factor 0.25 of its transfer base
     const collateral = 0.25 * DEFAULT_CONFIG.cBite * seeker.mass * (1 + 2 * seeker.genome.traits.biteForce) * 2;
     expect(bare - plant.energy, 'the plant lost exactly the attacker share — the defensive counter took nothing')
