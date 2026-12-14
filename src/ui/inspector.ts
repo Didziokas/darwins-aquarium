@@ -570,11 +570,18 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
   const PANEL_TOP_NARROW = 130;
   const PANEL_NARROW_MAX = 900;
   const PANEL_RESERVE = 140;
-  // Floor keeps the 150px brain graph and legend legible; past it the sprite
-  // preview is clamped further (never below 64px) before overflow:hidden
-  // crops as the true last resort.
+  // Preferred floor keeps the 150px brain graph and legend legible; past it
+  // the sprite preview is clamped further (never below 64px), and only when
+  // the preview is at its floor and content STILL does not fit may the zoom
+  // go down to the hard floor — a smaller-but-complete panel beats a clipped
+  // one (hiding the legend or a note line is never acceptable).
   const PANEL_MIN_ZOOM = 0.55;
+  const PANEL_HARD_MIN_ZOOM = 0.4;
   const PREVIEW_MIN_PX = 64;
+  // Chrome/Edge are the target for the zoom-to-fit; Firefox <126 has no CSS
+  // zoom, so there the panel keeps overflow-y: auto and skips the fit path
+  // (content stays reachable by scrolling instead of being clipped).
+  const supportsZoom = 'zoom' in document.body.style;
   let panelShown = false;
   let lastFitId = -1;
   let updatesSinceFit = 0;
@@ -586,15 +593,20 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
    * available/needed, clamped to [0.55, 1].
    */
   function fitPanel(): void {
+    if (!supportsZoom) {
+      panel.style.overflowY = 'auto';
+      return;
+    }
     panel.style.zoom = '';
     panel.style.maxHeight = '';
     panel.style.top = '';
+    panel.style.overflowY = '';
     previewEl.style.maxHeight = '';
     const top = window.innerWidth <= PANEL_NARROW_MAX ? PANEL_TOP_NARROW : PANEL_TOP;
-    const available = Math.min(
-      window.innerHeight - PANEL_TOP - PANEL_RESERVE, // the CSS max-height anchor
-      window.innerHeight - top - PANEL_RESERVE,
-    );
+    // Both panel tops (170px, or 130px under the <=900px media query) sit
+    // inside the same 310px CSS anchor (top + 140px reserve), so the anchor
+    // always binds and `top` only matters for the zoom compensation below.
+    const available = window.innerHeight - PANEL_TOP - PANEL_RESERVE;
     let needed = panel.scrollHeight + 2; // + top/bottom border
     let zoom = Math.max(PANEL_MIN_ZOOM, Math.min(1, available / needed));
     if (zoom >= 1) return;
@@ -602,13 +614,19 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
     // so restate both inline in unzoomed px: top/zoom keeps the panel anchored
     // where the CSS puts it, and maxHeight = available/zoom keeps the visual
     // height budget at `available`.
-    for (let pass = 0; pass < 2; pass++) {
-      panel.style.zoom = zoom.toFixed(3);
-      // +10 px grace absorbs zoomed-text reflow rounding and the animated
+    const applyZoomStyles = (z: number): void => {
+      panel.style.zoom = z.toFixed(3);
+      // +16 px grace absorbs zoomed-text reflow rounding and the animated
       // preview's frame-to-frame height variation (a few px each), so the box
-      // never clips content; it stays far inside the toolbar reserve.
-      panel.style.maxHeight = Math.ceil(available / zoom) + 10 + 'px';
-      panel.style.top = (top / zoom).toFixed(2) + 'px';
+      // rarely binds and content is never clipped by a rounding hair; it
+      // stays far inside the toolbar reserve.
+      panel.style.maxHeight = Math.ceil(available / z) + 16 + 'px';
+      panel.style.top = (top / z).toFixed(2) + 'px';
+    };
+    let appliedZoom = -1;
+    for (let pass = 0; pass < 2; pass++) {
+      applyZoomStyles(zoom);
+      appliedZoom = zoom;
       // Zoomed text reflows slightly differently; re-measure once so the
       // final zoom is computed from the height the panel actually has.
       needed = panel.scrollHeight + 2;
@@ -616,16 +634,44 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       if (zoom2 >= zoom) break;
       zoom = zoom2;
     }
-    // Floor bound: per the user requirement the sprite preview yields first —
-    // clamp it further (never below 64px) so the brain graph stays visible.
-    const budget = Math.floor(available / zoom); // content budget, unzoomed px
-    for (let pass = 0; pass < 3; pass++) {
-      const overflow = panel.scrollHeight + 2 - budget;
+    // The loop can exit with `zoom` newer than the styles on the panel (the
+    // re-measure fired after the last apply); restate them so the styles and
+    // the budget below are both computed from the final zoom.
+    if (appliedZoom !== zoom) applyZoomStyles(zoom);
+    // Stage A — the sprite preview yields first: clamp it further (never
+    // below 64px) so the brain graph and legend stay visible.
+    const shrinkPreview = (budget: number): void => {
+      for (let pass = 0; pass < 3; pass++) {
+        const overflow = panel.scrollHeight + 2 - budget;
+        if (overflow <= 0) break;
+        const previewH = previewEl.offsetHeight;
+        // Shrink partially: take what the floor allows this pass and let the
+        // next pass take more if content still does not fit.
+        const next = Math.max(PREVIEW_MIN_PX, previewH - overflow);
+        if (next >= previewH) break;
+        previewEl.style.maxHeight = next + 'px';
+      }
+    };
+    shrinkPreview(Math.floor(available / zoom));
+    // Stage B — the preview is at its floor and content still overflows at
+    // the 0.55 floor: zoom deeper (hard floor 0.4) instead of hiding any of
+    // the brain graph, note lines or legend.
+    for (let pass = 0; pass < 2; pass++) {
+      const overflow = panel.scrollHeight + 2 - Math.floor(available / zoom);
       if (overflow <= 0) break;
-      const previewH = previewEl.offsetHeight;
-      const next = previewH - overflow;
-      if (next < PREVIEW_MIN_PX || next >= previewH) break;
-      previewEl.style.maxHeight = next + 'px';
+      needed = panel.scrollHeight + 2;
+      const deeper = Math.max(PANEL_HARD_MIN_ZOOM, Math.min(PANEL_MIN_ZOOM, available / needed));
+      if (deeper >= PANEL_MIN_ZOOM) break; // fits at 0.55 after all
+      zoom = deeper;
+      applyZoomStyles(zoom);
+      appliedZoom = zoom;
+      shrinkPreview(Math.floor(available / zoom));
+    }
+    // True last resort (never reached at the supported viewports): content
+    // exceeds even the hard floor's budget — let the panel scroll rather
+    // than hide anything.
+    if (panel.scrollHeight + 2 > Math.ceil(available / zoom) + 16) {
+      panel.style.overflowY = 'auto';
     }
   }
 
