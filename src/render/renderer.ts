@@ -10,13 +10,14 @@ import type { Fish, Plant, Coral } from '../core/types';
 import { coralFrame, fishFrame, plantFrame } from './animation';
 import {
   CORPSE_TONES, DRAGONFLY_BODY, DRAGONFLY_WING, LARVA_TONE, SAND_SPECKLE_DARK,
-  SAND_SPECKLE_LIGHT, SAND_TONES, SELECTION_COLOR, VENT_GLOW_CORE, VENT_GLOW_MID,
+  SAND_SPECKLE_LIGHT, SAND_TONES, SELECTION_COLOR,
   WATER_BANDS, WATER_SHAFT, hexToRgba,
 } from './palette';
 import type { Rgba } from './palette';
 import { coralSprite, fishSprite, plantSprite, spriteKey } from './sprite-gen';
 import type { Sprite } from './sprite-gen';
 import { hash32 } from '../core/rng';
+import { drawChimney, drawPlume } from './vent';
 
 const PLANT_BUCKET = 6; // px per plant-height / coral-size sprite bucket
 const FISH_BUCKET = 2;  // px per fish-size sprite bucket (growth is gradual)
@@ -186,129 +187,12 @@ export function creatureSprite(e: Fish | Plant | Coral, t: number): HTMLCanvasEl
   return spriteCanvas(key, () => make(e.genome, frame, bucket));
 }
 
-// ---- vents ----------------------------------------------------------------
-
-const glowCache = new Map<number, HTMLCanvasElement>();
-
-// Plume frames: PLUME_FRAMES precomputed canvases per vent id/height, cycled
-// by time — nothing is allocated per frame. Height is quantized so mutating
-// strength cannot grow the key space; entries are evicted oldest-first.
-const PLUME_FRAMES = 6;
-const PLUME_CACHE_CAP = 32;
-const plumeCache = new Map<string, HTMLCanvasElement[]>();
-// Plume tones are deliberately CYAN/BLUE (never green): the rising water
-// stream must not be mistakable for the green nutrient overlay. Core keeps
-// the bright aqua, the soft edge and the rising specks go blue/white-cyan.
-const PLUME_MID = hexToRgba('73bed3');
-const PLUME_SPECK = hexToRgba('cffaff');
-
 // Seeds: pale green/yellow drifting pellets with a soft olive outline —
 // deliberately NOT the overlay's saturated green, and distinct from the tan
 // worms and gray corpses. Strings are precomputed (no per-frame allocation).
 const SEED_OUTLINE_STYLE = 'rgba(96,116,66,0.6)';
 const SEED_BODY_STYLE = css(hexToRgba('b9cf7d'));
 const SEED_HIGHLIGHT_STYLE = css(hexToRgba('eef3c0'));
-
-// Dim neutral-gray glow tones for nutrient-overlay mode: the plume is hidden
-// there so nothing but the green field can read as nutrient data.
-const VENT_DIM_CORE = hexToRgba('9ea2a6');
-const VENT_DIM_MID = hexToRgba('6c7076');
-const dimGlowCache = new Map<number, HTMLCanvasElement>();
-
-function ventGlow(
-  radius: number,
-  core: Rgba = VENT_GLOW_CORE,
-  mid: Rgba = VENT_GLOW_MID,
-  cache: Map<number, HTMLCanvasElement> = glowCache,
-): HTMLCanvasElement {
-  let c = cache.get(radius);
-  if (c) return c;
-  const r = Math.max(4, Math.round(radius));
-  const size = r * 2 + 2;
-  c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const g = c.getContext('2d');
-  if (!g) throw new Error('2d context unavailable');
-  const cx = size / 2;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dist = Math.hypot(x - cx, y - cx);
-      if (dist > r) continue;
-      const strength = 1 - dist / r;
-      const checker = (x + y) % 2 === 0;
-      let color: Rgba | null = null;
-      if (strength > 0.6 && checker) color = core;
-      else if (strength > 0.35 && checker) color = mid;
-      else if (strength > 0.15 && (x * 3 + y * 5) % 7 === 0) color = mid;
-      if (!color) continue;
-      g.fillStyle = `rgb(${color[0]},${color[1]},${color[2]})`;
-      g.fillRect(x, y, 1, 1);
-    }
-  }
-  cache.set(radius, c);
-  return c;
-}
-
-/**
- * One plume frame: a 4-6 px light aqua column rising h px from the base row,
- * swaying with a deterministic sine wave that widens toward the top, dithered
- * out as it fades, plus ten 1 px particles cycling upward. Frame f advances
- * the wave phase and the particle heights so cycling frames reads as flow.
- */
-function plumeFrame(h: number, f: number): HTMLCanvasElement {
-  const W = 17;
-  const cx = 8;
-  const H = h + 2;
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const g = c.getContext('2d');
-  if (!g) throw new Error('2d context unavailable');
-  const phase = (f / PLUME_FRAMES) * Math.PI * 2;
-  for (let up = 0; up < h; up++) {
-    const y = H - 1 - up; // base row at the bottom edge of the canvas
-    const bx = cx + Math.round(Math.sin(up * 0.12 + phase) * (0.5 + (up / h) * 2.5));
-    const width = up < 8 ? 6 : up < Math.round(h * 0.6) ? 5 : 4;
-    const fade = 1 - up / h;
-    for (let dx = 0; dx < width; dx++) {
-      const x = bx + dx - 3;
-      const edge = dx === 0 || dx === width - 1;
-      // Inner core columns read as a solid bright strip through the lower
-      // two-thirds (a 50% hash dither made the old plume invisible); edges
-      // and the fading top dither away.
-      const on = edge
-        ? hash32(x, y, f) % 3 === 0
-        : fade > 0.35 || hash32(x, y, f + 9) % 3 !== 0;
-      if (!on) continue;
-      g.fillStyle = css(edge ? PLUME_MID : VENT_GLOW_CORE);
-      g.fillRect(x, y, 1, 1);
-    }
-  }
-  for (let i = 0; i < 10; i++) {
-    const rise = (f * (h / PLUME_FRAMES) + i * (h / 10)) % h;
-    const y = H - 1 - Math.round(rise);
-    const x = cx + Math.round(Math.sin(rise * 0.12 + i * 1.7) * 3);
-    g.fillStyle = css(PLUME_SPECK);
-    g.fillRect(x, y, 1, 1);
-  }
-  return c;
-}
-
-function plumeFrames(id: number, h: number): HTMLCanvasElement[] {
-  const key = `${id}:${h}`;
-  const hit = plumeCache.get(key);
-  if (hit) return hit;
-  const frames: HTMLCanvasElement[] = [];
-  for (let f = 0; f < PLUME_FRAMES; f++) frames.push(plumeFrame(h, f));
-  while (plumeCache.size >= PLUME_CACHE_CAP) {
-    const oldest = plumeCache.keys().next().value;
-    if (oldest === undefined) break;
-    plumeCache.delete(oldest);
-  }
-  plumeCache.set(key, frames);
-  return frames;
-}
 
 // ---- nutrient density overlay ----------------------------------------------
 
@@ -526,26 +410,6 @@ export function render(
 
   if (showNutrients) drawNutrientOverlay(world, ctx);
 
-  // Vents: a small dithered ground glow plus an animated water plume rising
-  // from the terrain curve (drawn here so plants and fish pass in front).
-  // In nutrient-overlay mode the plume is hidden and only a dim neutral-gray
-  // glow marks the vent, so nothing but the green field reads as nutrients.
-  for (const v of world.vents) {
-    const gy = Math.round(world.groundY(v.x));
-    if (showNutrients) {
-      const glow = ventGlow(14 + 10 * v.strength, VENT_DIM_CORE, VENT_DIM_MID, dimGlowCache);
-      ctx.drawImage(glow, Math.round(v.x - glow.width / 2), gy - glow.height + 2);
-      continue;
-    }
-    const glow = ventGlow(14 + 10 * v.strength); // radius 14..24
-    ctx.drawImage(glow, Math.round(v.x - glow.width / 2), gy - glow.height + 2);
-    const h = 90 + Math.round((v.strength * 60) / 10) * 10; // 90..150 px, quantized
-    const frames = plumeFrames(v.id, h);
-    const frame = Math.floor(t * 8 + v.id) % PLUME_FRAMES;
-    const c = frames[frame];
-    ctx.drawImage(c, Math.round(v.x) - ((c.width - 1) >> 1), gy - (c.height - 1));
-  }
-
   // Corpses: small gray shapes.
   for (const c of world.corpses) {
     const x = Math.round(c.x) - 1;
@@ -566,6 +430,14 @@ export function render(
   for (const cc of world.corals) {
     const c = creatureSprite(cc, t);
     ctx.drawImage(c, Math.round(cc.x - c.width / 2), Math.round(cc.y - c.height) + 1);
+  }
+
+  // Keep the mouth visible among plants, with passing fish in front.
+  for (const v of world.vents) {
+    const x = Math.round(v.x);
+    const y = Math.round(world.groundY(v.x));
+    drawChimney(ctx, x, y);
+    if (!showNutrients) drawPlume(ctx, x, y, v.strength, t, v.id);
   }
 
   // Foods: worms (tan squiggles), dragonflies (body + 1 px wings), larvae (dots).

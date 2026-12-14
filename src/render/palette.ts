@@ -153,10 +153,6 @@ export const SAND_TONES: readonly Rgba[] = [
 export const SAND_SPECKLE_DARK: Rgba = hexToRgba('733e39');
 export const SAND_SPECKLE_LIGHT: Rgba = hexToRgba('e4a672');
 
-/** Vent glow tones, bright core outward. */
-export const VENT_GLOW_CORE: Rgba = hexToRgba('2ce8f5');
-export const VENT_GLOW_MID: Rgba = hexToRgba('0099db');
-
 /** Food / corpse tones. */
 export const WORM_TONES: readonly Rgba[] = [hexToRgba('e8b796'), hexToRgba('c28569')];
 export const DRAGONFLY_BODY: Rgba = hexToRgba('feae34');
