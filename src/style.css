@@ -240,7 +240,11 @@ label {
   bottom: 8px;
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(60vw, 420px);
+  /* 388 instead of 420: at 1280 wide the right-anchored toolbar's left edge
+     sits at ~838px, so a 420px centered panel (right edge 850) covered the
+     left sliver of the pause button. 388 keeps the same button wrapping
+     (first row needs ~360px) while ending at x=834. */
+  max-width: min(60vw, 388px);
 }
 
 .roster-panel {
@@ -286,9 +290,10 @@ label {
   /* Reserve room for the ~100 px bottom toolbar so they never overlap
      (verified at 1280x760). */
   max-height: calc(100vh - 310px);
-  overflow-y: auto;
-  /* Never scroll horizontally: clamp any wide child instead. */
-  overflow-x: hidden;
+  /* The panel must always fit the viewport with no internal scrolling: the
+     sprite preview is clamped and inspector.ts zooms the panel to fit, so
+     cropping here is a last resort only. */
+  overflow: hidden;
 }
 
 #sprite-preview {
@@ -298,6 +303,11 @@ label {
   background: #10141f;
   outline: 1px solid var(--panel-border);
   max-width: 100%;
+  /* First-order height clamp: the tallest previews reach ~1456 css px
+     (sprite height clamp 22..360 x4), far over the panel budget. */
+  max-height: 40vh;
+  width: auto;
+  height: auto;
 }
 
 .ins-kind {
@@ -559,5 +569,13 @@ label {
 
   .charts {
     display: none;
+  }
+
+  /* Stack the command panel above the bottom-right toolbar: centered at
+     these widths it otherwise covers pause/1x/2x and half the light slider
+     (toolbar occupies the bottom 105px: 8px offset + ~97px measured at
+     900x600, so 113px leaves an 8px gap). */
+  .tools-panel {
+    bottom: 113px;
   }
 }

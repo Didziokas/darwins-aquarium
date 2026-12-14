@@ -294,16 +294,16 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       make = () => coralSprite(e.genome, frame, bucket);
     }
     const c = spriteToCanvas(key, make);
-    const scale = 4; // integer upscale only; CSS size must match exactly
+    const scale = 4; // integer upscale only; CSS clamps the display size
     const w = c.width * scale;
     const h = c.height * scale;
+    // Only the backing store is sized here. The displayed size comes from the
+    // canvas's intrinsic size plus the #sprite-preview max-width/max-height
+    // clamp (pixelated nearest-neighbor keeps the downscale crisp), so tall
+    // previews shrink instead of scrolling the panel.
     if (previewEl.width !== w || previewEl.height !== h) {
       previewEl.width = w;
       previewEl.height = h;
-      // CSS pixels must equal the backing-store size or the browser
-      // re-scales the bitmap and blurs it.
-      previewEl.style.width = w + 'px';
-      previewEl.style.height = h + 'px';
     }
     // Resizing a canvas resets its context state, so re-assert nearest-neighbor
     // scaling every frame; w/h are exact integer multiples of the sprite.
@@ -561,6 +561,78 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
     if (ev.key === 'Escape' && modalOpen) closeBrainModal();
   });
 
+  // ---- panel fit (no internal scrolling) ------------------------------------
+
+  // Mirrors the .inspector-panel CSS budget: 170px top (130px under the
+  // <=900px media query) + ~140px reserve for the ~100px bottom toolbar plus
+  // gap/margin — the same arithmetic as max-height: calc(100vh - 310px).
+  const PANEL_TOP = 170;
+  const PANEL_TOP_NARROW = 130;
+  const PANEL_NARROW_MAX = 900;
+  const PANEL_RESERVE = 140;
+  // Floor keeps the 150px brain graph and legend legible; past it the sprite
+  // preview is clamped further (never below 64px) before overflow:hidden
+  // crops as the true last resort.
+  const PANEL_MIN_ZOOM = 0.55;
+  const PREVIEW_MIN_PX = 64;
+  let panelShown = false;
+  let lastFitId = -1;
+  let updatesSinceFit = 0;
+
+  /**
+   * Scale the panel down so its content fits the available viewport height
+   * with no internal scrolling. Measures the natural content height at zoom 1
+   * (resetting zoom first avoids measurement feedback loops) and zooms by
+   * available/needed, clamped to [0.55, 1].
+   */
+  function fitPanel(): void {
+    panel.style.zoom = '';
+    panel.style.maxHeight = '';
+    panel.style.top = '';
+    previewEl.style.maxHeight = '';
+    const top = window.innerWidth <= PANEL_NARROW_MAX ? PANEL_TOP_NARROW : PANEL_TOP;
+    const available = Math.min(
+      window.innerHeight - PANEL_TOP - PANEL_RESERVE, // the CSS max-height anchor
+      window.innerHeight - top - PANEL_RESERVE,
+    );
+    let needed = panel.scrollHeight + 2; // + top/bottom border
+    let zoom = Math.max(PANEL_MIN_ZOOM, Math.min(1, available / needed));
+    if (zoom >= 1) return;
+    // Chrome's zoom scales the panel's own `top` but not its CSS max-height,
+    // so restate both inline in unzoomed px: top/zoom keeps the panel anchored
+    // where the CSS puts it, and maxHeight = available/zoom keeps the visual
+    // height budget at `available`.
+    for (let pass = 0; pass < 2; pass++) {
+      panel.style.zoom = zoom.toFixed(3);
+      // +10 px grace absorbs zoomed-text reflow rounding and the animated
+      // preview's frame-to-frame height variation (a few px each), so the box
+      // never clips content; it stays far inside the toolbar reserve.
+      panel.style.maxHeight = Math.ceil(available / zoom) + 10 + 'px';
+      panel.style.top = (top / zoom).toFixed(2) + 'px';
+      // Zoomed text reflows slightly differently; re-measure once so the
+      // final zoom is computed from the height the panel actually has.
+      needed = panel.scrollHeight + 2;
+      const zoom2 = Math.max(PANEL_MIN_ZOOM, Math.min(1, available / needed));
+      if (zoom2 >= zoom) break;
+      zoom = zoom2;
+    }
+    // Floor bound: per the user requirement the sprite preview yields first —
+    // clamp it further (never below 64px) so the brain graph stays visible.
+    const budget = Math.floor(available / zoom); // content budget, unzoomed px
+    for (let pass = 0; pass < 3; pass++) {
+      const overflow = panel.scrollHeight + 2 - budget;
+      if (overflow <= 0) break;
+      const previewH = previewEl.offsetHeight;
+      const next = previewH - overflow;
+      if (next < PREVIEW_MIN_PX || next >= previewH) break;
+      previewEl.style.maxHeight = next + 'px';
+    }
+  }
+
+  window.addEventListener('resize', () => {
+    if (panelShown) fitPanel();
+  });
+
   // ---- per-frame update -----------------------------------------------------
 
   return {
@@ -569,9 +641,12 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       if (modalOpen && (!e || e.id !== modalCreatureId)) closeBrainModal();
       lastCreature = e;
       if (!e) {
+        panelShown = false;
         panel.style.display = 'none';
         return;
       }
+      const becameVisible = !panelShown;
+      panelShown = true;
       panel.style.display = '';
       drawPreview(e, timeSeconds);
       kindEl.textContent = e.kind + ' \u00b7 sp ' + e.genome.speciesId
@@ -630,6 +705,16 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       drawGenes(e.genome, e.kind === 'fish', e.kind === 'plant');
       drawBrain(e.genome, e);
       if (modalOpen) drawModalBrain(e);
+      updatesSinceFit++;
+      // Fit after the content is drawn: on the hidden->visible transition for
+      // a new selection, whenever the selected creature changes (the preview
+      // size and visible gene rows change with it), and periodically (a
+      // growing creature reshapes its preview under an ongoing selection).
+      if (becameVisible || e.id !== lastFitId || updatesSinceFit >= 30) {
+        updatesSinceFit = 0;
+        lastFitId = e.id;
+        fitPanel();
+      }
     },
   };
 }
