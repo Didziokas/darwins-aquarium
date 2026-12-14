@@ -77,7 +77,13 @@ Production build: `npm run build` then `npm run preview`.
   button restores it. The simulation keeps running.
 - **Brain popout**: click the inspector's brain graph to open a large 900×520 live view with labeled
   inputs (e.g. `visFood`, `bearFood`, `visSimilar`, `edgeProximity`, `plantDx`, `coralDx`,
-  `depth`), hidden nodes (`h<id>`), and named outputs.
+  `depth`, and the plant's `fishProximity`/`fishDensity`/`coralProximity`), hidden nodes
+  (`h<id>`), and named outputs. A legend under the graph pins the color code (cyan link =
+  excitatory weight, red = inhibitory, faint gray = disabled; cyan/red node fill = positive/
+  negative activation, intensity = magnitude), a subtitle shows how old the displayed
+  activations are (fish think every 2 ticks, flora every 20), and fish get an
+  `effective thrust/turn` row that flags `seek override` when a seek behavior rewrote the
+  thrust/turn outputs after the last think.
 - **Tools**: select, spawn fish/plant/coral/worm/dragonfly/vent, delete vent. Spawns use random
   (bootstrap) genomes or a clone of the selected creature.
 - **Click** a creature to open the inspector: live sprite, genes, energy/age, hiding/excreta,
@@ -208,10 +214,18 @@ Production build: `npm run build` then `npm run preview`.
   fish-dependent strategy; spore reproduction still works in a fishless world.
 - **Elite archives (open-ended evolution)**: a diverse hall of fame holds up to 20 genomes per fish
   diet (herbivore/omnivore/carnivore) and 20 each of plants and corals, prepopulated with 10
-  candidates each. Fish spawns are children of two elites from the same diet bin (crossover, fitter
-  first, then mutation), never single-parent clones; plant/coral spawns do the same within their
-  type. Fitness rewards food consumed and offspring first, distance and survival second (plants:
-  survival/offspring/height/seeds; corals: survival/offspring/size), and only significantly
+  candidates each. Round 21 ships a **baked startup hall of fame** (`seed-elites.json`, 50 genomes:
+  10 per fish diet bin plus 10 plants and 10 corals) produced by offline designed-archetype worlds
+  run for 100k ticks — herbivore grazers/hiders/gobblers/seed-catchers, omnivore mixes, carnivore
+  hunters (including a viable dragonfly-catcher), tall/short/toxic/seeding plants and reef coral
+  strains. Baked genomes enter through the existing elite switches only (master + per-type), carry
+  their offline scores, are never pinned, and better elites that evolve during a run overwrite the
+  weakest archive members through the normal admission gate; with the switches off the historical
+  random prepopulation runs instead. Genome-less fish spawns draw from one diet bin: half the time
+  a single-parent clone+mutate child of one elite (designed nets reproduce true to type), half the
+  time a two-parent crossover (fitter first, then mutation); plant/coral spawns do the same within
+  their type. Fitness rewards food consumed and offspring first, distance and survival second
+  (plants: survival/offspring/height/seeds; corals: survival/offspring/size), and only significantly
   different genomes are admitted. Reproduction/seed planting stops at the population cap instead of
   replacing an existing creature.
 - **Two nutrient cycles**: WATER nutrients feed corals; GROUND nutrients feed plant roots. Fish

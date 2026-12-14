@@ -392,13 +392,16 @@ describe('stage1 world: ambient grid', () => {
     // and the round-20 P1/P2 economy retune (plantUptake 0.25 / excretionFrac
     // 0.35 change the fish/plant metabolism feeding the grid — the third
     // checkpoint moved again by ~1.5e-28 absolute, ~2.7e-7 relative; the first
-    // two checkpoints are unchanged).
+    // two checkpoints are unchanged), and the round-21 50/50 clone/crossover
+    // genome-less elite spawn (the draw re-rolls the floor fish and their grid
+    // feeding again — the third checkpoint moved by ~1e-27 absolute, ~1.8e-7
+    // relative; the first two checkpoints are unchanged).
     // The 4x-linear-larger world dilutes the pulse across 16x the cells, so
     // the absolute values are far smaller than the round-3 pins — they are
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    expect(seen[2]).toBe(5.541918758004115e-22);
+    expect(seen[2]).toBe(5.541919767746074e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

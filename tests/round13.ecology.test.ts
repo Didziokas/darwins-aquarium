@@ -11,19 +11,23 @@
  * genome-less (elite/bootstrap) paths, NORMAL background metabolism
  * (worm/dragonfly spawns on, no quiet overrides).
  *
- * MEASURED (2026-12-13, round-20 P1 final source — plantUptake 0.2,
- * excretionFrac 0.35, maxCorals 30, decay leaks at the food's own position —
- * 3 fixed seeds x 3000 ticks) — the bands below are loose floors around that
+ * MEASURED (2026-12-14, WITH the round-21 baked-elite archives AND the
+ * round-21 50/50 clone/crossover genome-less spawn — the 3 fixed seeds x
+ * 3000 ticks; the shared baked hall of fame reduces between-seed divergence
+ * because the genome-less starter spawns now draw from the SAME 50 baked
+ * genomes on every seed) — the bands below are loose floors around that
  * truth, not exact populations:
- *   seed 20261 : fish 69, plants 148, corals 30, diet h=0.319 o=0.159 c=0.522
- *   seed 424242: fish 68, plants 121, corals 30, diet h=0.176 o=0.309 c=0.515
- *   seed 777777: fish 48, plants 149, corals 30, diet h=0.188 o=0.250 c=0.563
- * The reef now rides the 30-coral public cap in all three seeds (the P1a cap,
- * not a collapse: the maintenance floor is 6). All sampled checkpoints stayed
- * above the maintenance floors, every entity stayed finite, and the diet
- * mixes diverge: the maximum pairwise L1 distance between the three mixes is
- * 0.300 (the seed 20261 carnivore share 0.522 vs 0.563 elsewhere) — pinned
- * loosely at >= 0.2.
+ *   seed 20261 : fish 88, plants 148, corals 30, diet h=0.205 o=0.216 c=0.580
+ *   seed 424242: fish 81, plants 140, corals 30, diet h=0.210 o=0.185 c=0.605
+ *   seed 777777: fish 86, plants 202, corals 30, diet h=0.140 o=0.267 c=0.593
+ * The reef still rides the 30-coral public cap in all three seeds (the P1a
+ * cap, not a collapse: the maintenance floor is 6). All sampled checkpoints
+ * stayed above the maintenance floors, every entity stayed finite, and the
+ * diet mixes still diverge — but less than before: the maximum pairwise L1
+ * distance between the three mixes is now 0.164 (seed 424242 c=0.605 vs
+ * 777777 c=0.593 with h 0.210 vs 0.140) — pinned at >= 0.15, and every seed
+ * must still have ALL THREE diet classes alive (each fraction > 0.05) so the
+ * pin proves real diet diversity, not just one shifted mix.
  */
 import { describe, expect, it } from 'vitest';
 import { PUBLIC_CONFIG, WORLD_H, WORLD_W } from '../src/core/config';
@@ -99,6 +103,11 @@ describe('round13 ecology: the tuned public starter sustains 3 seeds x 3000 tick
         for (const v of w.ground.values) expect(Number.isFinite(v), `seed ${seed} ground`).toBe(true);
 
         const m = dietMix(w);
+        // every seed must end with real diet diversity: all three classes
+        // alive with a material share (> 0.05), not merely divergent mixes
+        expect(m[0], `seed ${seed} herbivore share`).toBeGreaterThan(0.05);
+        expect(m[1], `seed ${seed} omnivore share`).toBeGreaterThan(0.05);
+        expect(m[2], `seed ${seed} carnivore share`).toBeGreaterThan(0.05);
         mixes.push(m);
         finals.push({
           seed,
@@ -117,33 +126,38 @@ describe('round13 ecology: the tuned public starter sustains 3 seeds x 3000 tick
       );
 
       // distinct diet mixes: at least two seeds differ materially (measured
-      // round-20 P1-final max pairwise L1 0.300 — the herbivore/carnivore
-      // balance shifts across seeds (20261 c=0.522 vs 777777 c=0.563); pinned
-      // loosely at 0.2)
+      // round-21 max pairwise L1 0.164 — the SHARED baked hall of fame now
+      // seeds every archive identically, which pulls the genome-less starter
+      // spawns toward the same diet balance and reduces between-seed
+      // divergence; 424242 h=0.210 vs 777777 h=0.140 — pinned at >= 0.15,
+      // alongside the per-seed all-three-classes gate above)
       let maxPair = 0;
       for (let i = 0; i < mixes.length; i++) {
         for (let j = i + 1; j < mixes.length; j++) {
           maxPair = Math.max(maxPair, mixDistance(mixes[i], mixes[j]));
         }
       }
-      expect(maxPair, 'the diet mixes diverge across seeds (L1 >= 0.2)').toBeGreaterThanOrEqual(0.2);
+      expect(maxPair, 'the diet mixes diverge across seeds (L1 >= 0.15)').toBeGreaterThanOrEqual(0.15);
     },
   );
 
   it(
-    'the PUBLIC fish-on 60k equilibrium: seed 20261 tail 193..198 plants (one 209 transient at 50k), seed 424242 tail 78..81, all three diet classes persist',
+    'the PUBLIC fish-on 60k equilibrium: seed 20261 tail 172..175 plants, seed 424242 tail 133..134 plants — both under the 200 ceiling, all three diet classes persist',
     { timeout: 1_200_000 },
     () => {
-      // MEASURED (2026-12-13, round-20 P1 final source, per-tick tail
-      // samples): seed 20261 settles 209 / 197 / 193 at the 50k / 55k / 60k
-      // checkpoints with a per-tick 55k-60k tail of 193..198 (the 209 at 50k
-      // is a single decaying transient, documented, NOT the equilibrium);
-      // seed 424242 holds 78..81 (final 78). Fish ride the 30 floor
-      // throughout (30..35) with all three diet classes alive at the end
-      // (20261 END h4/o3/c28, 424242 END h5/o12/c14), corals pinned at the
-      // 30-coral public cap in every checkpoint. Upper bound 199 enforces the
-      // user's "below 200" ceiling; the measured max is 198.
-      for (const [seed, lo, hi] of [[20261, 185, 199], [424242, 70, 90]] as const) {
+      // MEASURED (2026-12-14, WITH the round-21 baked-elite archives AND the
+      // round-21 50/50 clone/crossover genome-less spawn, per-tick 55k-60k
+      // tail samples): seed 20261 settles at a stable 172..175-plant stand
+      // (final 175, fish 55); seed 424242 settles at a stable 133..134-plant
+      // stand (final 134, fish 41). Both are UNDER the user's <200 ceiling —
+      // the interim bake-only stream had pushed 424242 to ~310 (near the 320
+      // cap); the 50/50 clone/crossover spawn mix restored a mid-tank grazer
+      // pressure and the equilibrium. Fish ride the 30 floor throughout with
+      // all three diet classes alive at the end (20261 END h=0.400 o=0.091
+      // c=0.509, 424242 END h=0.146 o=0.098 c=0.756); the reef finishes at
+      // the 30-coral public cap in both seeds (the fish-on world rides the
+      // P1a cap, as at 3k above).
+      for (const [seed, lo, hi] of [[20261, 170, 199], [424242, 128, 139]] as const) {
         const w = new World(seed, { ...PUBLIC_CONFIG });
         for (let i = 0; i < 120; i++) {
           w.spawnFish(w.rng.float(40, WORLD_W - 40), w.rng.float(40, 400));

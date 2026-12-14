@@ -8,7 +8,9 @@
  *   20-per-bin cap (full bins swap out their lowest score only for a higher,
  *   still-diverse newcomer).
  * - A genome-less spawn (manual clicks, immigrants, maintenance floors) is a
- *   crossover+mutate child of TWO archive members, not a single-parent clone.
+ *   mutated elite-derived child: round-21 makes it EITHER a single-parent
+ *   clone+mutate of one archive elite OR a two-parent crossover+mutate child
+ *   (50/50), never a fresh bootstrap and never an unmutated clone.
  * - Cap-safe reproduction: at maxFish/maxPlants/maxCorals the brain-gated
  *   birth paths are skipped entirely — nobody is born, nobody is removed, no
  *   cost is paid, and enforceCap never performs birth-time replacement (even
@@ -180,13 +182,16 @@ describe('round7 elites: admission gate and cap', () => {
   });
 });
 
-describe('round7 elites: genome-less spawns are crossover-derived children', () => {
-  it('a genome-less fish spawn mixes two archive members and lands its diet near a bin center', () => {
+describe('round7 elites: genome-less spawns are elite-derived children (round-21: clone OR crossover)', () => {
+  it('a genome-less fish spawn derives from an archive member and lands its diet near a bin center', () => {
     const w = new World(57);
     const memberJsons = w.elites.flat().map((e) => genomeJson(e.genome));
     for (let i = 0; i < 8; i++) {
       const f = w.spawnFish(100 + i * 30, 100);
-      // not a clone of any single archive member (crossover + mutate)
+      // round-21 contract: the spawn is EITHER a single-parent clone+mutate
+      // child of one archive elite OR a two-parent crossover child, always
+      // followed by mutation — never byte-identical to a member (mutation
+      // always jitters the non-input node biases), and never a fresh bootstrap
       for (const mj of memberJsons) {
         expect(genomeJson(f.genome), `spawn ${i} vs an archive member`).not.toBe(mj);
       }
@@ -196,6 +201,80 @@ describe('round7 elites: genome-less spawns are crossover-derived children', () 
       // the registry re-clustered the child (speciesId no longer 0)
       expect(f.genome.speciesId).not.toBe(0);
     }
+  });
+
+  it('a genome-less spawn batch contains BOTH single-parent clone children and two-parent crossover children (round-21 50/50)', { timeout: 60_000 }, () => {
+    // Deterministic discriminator: two archive elites share 10 connection
+    // innovations with opposite-sign weights (A edges at -4, B edges at +4;
+    // the +-4 clamp plus the 0.3 perturb SD keeps the sign stable through
+    // mutation). crossoverGenomes iterates the FITTER parent's edges and, for
+    // each shared innovation, takes either parent's weight (50/50 per edge),
+    // so a crossover child carries BOTH signs among its shared-innovation
+    // edges — an edge traceable to the second parent — while a single-parent
+    // clone+mutate child carries exactly one sign throughout.
+    const w = new World(57);
+    const SHARED = 200_000;
+    const parent = (sign: number): Genome => {
+      const nodes = [];
+      for (let i = 1; i <= IO.fish.inputs; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+      for (let i = IO.fish.inputs + 1; i <= IO.fish.inputs + IO.fish.outputs; i++) {
+        nodes.push({ id: i, type: 'output' as const, bias: 0 });
+      }
+      const connections = [];
+      for (let k = 0; k < 10; k++) {
+        connections.push({
+          innovation: SHARED + k,
+          from: 1 + (k % 8), to: IO.fish.inputs + 1 + (k % IO.fish.outputs),
+          weight: 4 * sign, enabled: true,
+        });
+      }
+      return {
+        type: 'fish', nodes, connections,
+        traits: {
+          size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0,
+          diet: 0.15, biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1, mutation: 0.5,
+        },
+        appearance: {
+          hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
+          patternKind: 0, patternHue: 0, eyeSize: 0, plantLeaf: 0, bushiness: 0, coralShape: 0,
+          surface: 0,
+        },
+        speciesId: 0,
+      };
+    };
+    // a seeded two-elite archive (bin 0 only, so every genome-less draw lands
+    // there): scores 1000/500 keep A the fitter parent deterministically
+    w.elites[0] = [
+      { genome: parent(-1), score: 1000 }, // A: shared edges at -4
+      { genome: parent(+1), score: 500 },  // B: shared edges at +4
+    ];
+    w.elites[1] = [];
+    w.elites[2] = [];
+
+    const sharedEdges = (g: Genome): number[] =>
+      g.connections.filter((c) => c.innovation >= 100_000).map((c) => c.innovation);
+    let clones = 0;
+    let crossovers = 0;
+    const N = 24;
+    for (let i = 0; i < N; i++) {
+      const f = w.spawnFish(100 + i * 20, 100);
+      const signs = new Set(f.genome.connections
+        .filter((c) => c.innovation >= SHARED)
+        .map((c) => Math.sign(c.weight)));
+      // every parent-traceable edge is a shared innovation (never a bootstrap)
+      for (const inn of sharedEdges(f.genome)) {
+        expect(inn, `spawn ${i} edge innovation`).toBeGreaterThanOrEqual(SHARED);
+      }
+      if (signs.size === 1) clones++;        // single-parent clone+mutate child
+      else if (signs.size === 2) crossovers++; // carries both parents' edges
+      else throw new Error(`spawn ${i}: no shared-innovation edges survived`);
+      // mutation always fired: never byte-identical to a parent
+      expect(genomeJson(f.genome), `spawn ${i} mutated`).not.toBe(genomeJson(w.elites[0][0].genome));
+      expect(genomeJson(f.genome), `spawn ${i} mutated`).not.toBe(genomeJson(w.elites[0][1].genome));
+    }
+    // fixed seed + 24 draws at the documented 50/50: both kinds observed
+    expect(clones, 'at least one single-parent clone+mutate child').toBeGreaterThan(0);
+    expect(crossovers, 'at least one two-parent crossover child (second-parent edge present)').toBeGreaterThan(0);
   });
 
   it('genome-less plant and coral spawns derive from the flora archives, not fresh bootstraps', () => {

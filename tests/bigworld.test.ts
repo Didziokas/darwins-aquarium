@@ -188,7 +188,28 @@ describe('bigworld: immigrant floor fish', () => {
       if (dLeft <= 9) expect(f.vx, `immigrant ${f.id} swims right`).toBeGreaterThan(0);
       if (dRight <= 9) expect(f.vx, `immigrant ${f.id} swims left`).toBeLessThan(0);
       if (dTop <= 9) expect(f.vy, `immigrant ${f.id} swims down`).toBeGreaterThan(0);
-      if (dFloor <= 9 && dTop > 9) expect(f.vy, `immigrant ${f.id} swims up`).toBeLessThan(0);
+      if (dFloor <= 9 && dTop > 9) {
+        // The spawn aims a seabed entrant at a random interior target with
+        // ty in [40, deepestGroundY - 40]; that target is only guaranteed
+        // ABOVE the entry point when the entrant sits deeper than every
+        // possible target (entry y > deepest groundY - 40). Where the
+        // geometry guarantees it, pin "swims up"; where a deeper valley
+        // exists elsewhere, a downward heading toward that valley is legal
+        // by the source contract (measured on seed 202, round-21 spawn
+        // stream: terrain groundY 1192.8..1375.2, so an entrant shallower
+        // than ~1335 px has no guaranteed-up heading — the old unconditional
+        // pin was an rng-draw artifact, not a source guarantee).
+        let deepest = 0;
+        for (let x = 0; x <= WORLD_W; x += 4) deepest = Math.max(deepest, groundY(w.terrain, x));
+        if (f.y > deepest - 40) {
+          expect(f.vy, `immigrant ${f.id} swims up`).toBeLessThan(0);
+        } else {
+          // direction not provable from the geometry: pin the invariants
+          // that always hold — finite velocity and no out-of-world spawn
+          expect(Number.isFinite(f.vy), `immigrant ${f.id} finite vy`).toBe(true);
+          expect(f.y, `immigrant ${f.id} stays inside the world`).toBeLessThanOrEqual(WORLD_H);
+        }
+      }
     }
   });
 

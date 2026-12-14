@@ -73,7 +73,14 @@ function fishGenome(
   };
 }
 
-const QUIET = { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000, maxFish: 0 };
+// minFish: 0 keeps the round-21 baked-elite floor fill out of these fixtures:
+// with the seed archive now admitting genome-less baked-elite fish at the
+// default minFish=30 floor, the controlled-seek trajectories would be
+// contaminated by immigrant fish. Floor-filling is disabled here on purpose.
+const QUIET = {
+  wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000,
+  maxFish: 0, minFish: 0,
+};
 
 /** lightAt at a crown y (the photosynthesis light factor). */
 function lightAtCrown(crownY: number, light: number): number {
@@ -326,9 +333,14 @@ describe('round20 plantSeekRange 900: plant locks reach past the shared seekRang
   // window (60 ticks: the cruise cannot carry the fish into lock range) with
   // the same seed, the same spawn and the same genome except the seek bias.
   // With no lock the bias is provably inert -> the trajectories are bit-equal.
+  // Round-21 isolation: minFish 0 (in QUIET) and minPlants 0 keep the baked
+  // elite floor immigrants/top-ups out — genome-less floor spawns are now
+  // baked-elite recombinants whose evolved growers/hunters contaminate the
+  // controlled trajectories (measured hover 198.7 px with floor plants vs
+  // 24.3 px without).
   const finalPos = (bias33: number, diet: number, gap: number, plantX = 900, ticks = 60):
     { x: number; y: number } => {
-    const w = new World(97, { ...QUIET, maxFish: 5, basal: 0, moveCostK: 0 });
+    const w = new World(97, { ...QUIET, maxFish: 5, minPlants: 0, basal: 0, moveCostK: 0 });
     const p = w.spawnPlant(plantX, WORLD_H, plantGenome({}, []));
     const fx = p.x - gap;
     const fy = p.y - p.height; // foliage center: the seek target
@@ -343,7 +355,7 @@ describe('round20 plantSeekRange 900: plant locks reach past the shared seekRang
   it('a herbivore with seekPlant active approaches a plant 600 px away (beyond the 400 seekRange)', { timeout: 120_000 }, () => {
     const f = finalPos(5, 0, 600, 900, 1200);
     // rebuild the identical fixture to re-derive the foliage the fish chased
-    const w = new World(97, { ...QUIET, maxFish: 5, basal: 0, moveCostK: 0 });
+    const w = new World(97, { ...QUIET, maxFish: 5, minPlants: 0, basal: 0, moveCostK: 0 });
     const plant = w.spawnPlant(900, WORLD_H, plantGenome({}, []));
     const d = Math.hypot(f.x - plant.x, f.y - (plant.y - plant.height));
     expect(d, 'the 600 px gap closed to a hover at the foliage').toBeLessThan(150);
@@ -367,8 +379,8 @@ describe('round20 plantSeekRange 900: plant locks reach past the shared seekRang
   });
 
   it('seekPrey keeps its 400 px gate: closing at 350 px, bit-identical trajectory at 600 px', { timeout: 120_000 }, () => {
-    const run = (bias32: number, gap: number): { x: number; y: number; preyX: number; preyY: number } => {
-      const w = new World(101, { ...QUIET, maxFish: 5, basal: 0, moveCostK: 0 });
+    const run = (bias32: number, gap: number, ticks = 900): { x: number; y: number; preyX: number; preyY: number } => {
+      const w = new World(101, { ...QUIET, maxFish: 5, minPlants: 0, basal: 0, moveCostK: 0 });
       const hunter = w.spawnFish(600, 200, fishGenome(
         { diet: 0.9, size: 2, biteForce: 1 },
         [],
@@ -376,7 +388,7 @@ describe('round20 plantSeekRange 900: plant locks reach past the shared seekRang
       ));
       if (bias32 !== 0) hunter.out[6] = 1; // seekPrey (out index 6 = node 32)
       const prey = w.spawnFish(600 + gap, 200, fishGenome({ diet: 0, size: 0.5 }, [], {}));
-      for (let t = 0; t < 900; t++) w.step();
+      for (let t = 0; t < ticks; t++) w.step();
       return { x: hunter.x, y: hunter.y, preyX: prey.x, preyY: prey.y };
     };
     // inside the unchanged 400 gate: the hunter closes on the prey
@@ -384,9 +396,14 @@ describe('round20 plantSeekRange 900: plant locks reach past the shared seekRang
     const dA = Math.hypot(a.x - a.preyX, a.y - a.preyY);
     expect(dA, 'the hunter closed on the 350 px prey').toBeLessThan(100);
     // beyond it: no lock -> the biased hunter swims the exact same line as an
-    // unbiased control (same seed, same cruise)
-    const withSeek = run(5, 600);
-    const without = run(0, 600);
+    // unbiased control (same seed, same cruise). The no-lock window is 360
+    // ticks: even a worst-case ~1 px/tick opposing cruise cannot close a
+    // 600 px gap into the 400 px gate within it, and the first immigration-
+    // stream arrival (tick 600, an elite-derived genome since round 21) falls
+    // OUTSIDE the window — so the control never has a second lockable target
+    // and stays bit-identical regardless of the spawn RNG stream.
+    const withSeek = run(5, 600, 360);
+    const without = run(0, 600, 360);
     expect(withSeek.x, 'no prey lock: identical trajectory').toBe(without.x);
     expect(withSeek.y, 'no prey lock: identical trajectory').toBe(without.y);
   });

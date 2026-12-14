@@ -110,10 +110,43 @@ describe('round3 visSimilar input', () => {
   it('stays within [0, 1] for every fish across a mixed-population run', () => {
     const w = new World(804, { ...QUIET, maxFish: 11 }); // dummy + 10 swimmers
     spawnParityDummy(w);
-    for (let i = 0; i < 10; i++) w.spawnFish(40 + i * 50, 80 + (i % 2) * 120);
+    // Explicit full-IO genomes: the mixed run must exercise the input math on
+    // every fish, and round-21 baked-elite archives mean a genome-less spawn
+    // can carry a pruned brain whose node 17 was never grown (nodeIds[16] is
+    // then not 17) — a positional assumption the assertion is not about.
+    for (let i = 0; i < 10; i++) {
+      w.spawnFish(40 + i * 50, 80 + (i % 2) * 120, fishGenome({}, {
+        hue: (i * 0.09) % 1, bodyDepth: (i * 0.13) % 1, taper: (i * 0.17) % 1,
+        tailKind: i % 2, tailLen: (i * 0.23) % 1, patternKind: i % 3 / 2,
+        patternHue: (i * 0.31) % 1,
+      }));
+    }
     for (let t = 0; t < 100; t++) w.step();
     for (const f of w.fish) {
       const v = visSimilarOf(f);
+      expect(v, `fish ${f.id}`).toBeGreaterThanOrEqual(0);
+      expect(v, `fish ${f.id}`).toBeLessThanOrEqual(1);
+      expect(Number.isFinite(v), `fish ${f.id} finite`).toBe(true);
+    }
+  });
+
+  it('keeps node 17 activations bounded even in brains that pruned it (baked elite check)', () => {
+    // A pruned baked-elite genome has no input node 17 at all: its brain never
+    // produces a visSimilar slot. Whatever the archive holds, every spawned
+    // fish's visSimilar-equivalent activation (0 when the input is absent)
+    // must stay within [0, 1] — the input math cannot leak outside the band
+    // through an evolutionary pruned input either.
+    const w = new World(805, { ...QUIET, maxFish: 11 });
+    spawnParityDummy(w);
+    // one baked-elite-derived spawn (genome-less) plus explicit full-IO fish
+    w.spawnFish(300, 200);
+    for (let i = 0; i < 9; i++) {
+      w.spawnFish(340 + i * 40, 80 + (i % 2) * 120, fishGenome({}, { hue: (i * 0.11) % 1 }));
+    }
+    for (let t = 0; t < 100; t++) w.step();
+    for (const f of w.fish) {
+      const map = f.brain.activationMap();
+      const v = map.has(17) ? f.brain.activationArray[f.brain.nodeIds.indexOf(17)] : 0;
       expect(v, `fish ${f.id}`).toBeGreaterThanOrEqual(0);
       expect(v, `fish ${f.id}`).toBeLessThanOrEqual(1);
       expect(Number.isFinite(v), `fish ${f.id} finite`).toBe(true);

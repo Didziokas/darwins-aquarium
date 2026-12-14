@@ -723,12 +723,14 @@ export class World {
   // ---- spawning ----
 
   /**
-   * Genome for genome-less fish spawns: a sexual recombination of two elites
-   * from one diet bin (rank-biased toward higher archive scores), then a
-   * standard mutation — so spawned fish are recombinants, not clones of one
-   * elite. Bin chosen by random draw over all entries, so bins are represented
-   * roughly in proportion to their archive size; bootstrap fallback only while
-   * every bin is empty. Single-member bins fall back to clone + mutate.
+   * Genome for genome-less fish spawns: 50% single-parent offspring (one drawn
+   * elite cloned and mutated — designed elite genomes should sometimes
+   * reproduce true to type, not always be blended), 50% a sexual recombination
+   * of two elites from one diet bin (rank-biased toward higher archive scores)
+   * then a standard mutation. Bin chosen by random draw over all entries, so
+   * bins are represented roughly in proportion to their archive size;
+   * bootstrap fallback only while every bin is empty. Single-member bins only
+   * have the clone + mutate path.
    */
   private eliteSpawnGenome(): Genome {
     if (!this.config.eliteSpawning || !this.config.eliteFish) {
@@ -753,12 +755,14 @@ export class World {
   }
 
   /**
-   * Genome for genome-less plant/coral spawns: two rank-biased elites from the
-   * type's archive recombined and mutated (clone+mutate fallback for
-   * single-member archives); bootstrap fallback while the archive is empty.
-   * Plants draw both parents from the archive's lower-toxicity half when there
-   * is one (toxicity stays opt-in for the ecosystem; mutation still explores
-   * the trait afterwards).
+   * Genome for genome-less plant/coral spawns: 50% single-parent offspring
+   * (one drawn elite cloned and mutated — designed elite genomes should
+   * sometimes reproduce true to type, not always be blended), 50% two
+   * rank-biased elites from the type's archive recombined and mutated;
+   * single-member archives only have the clone+mutate path. Bootstrap fallback
+   * while the archive is empty. Plants draw both parents from the archive's
+   * lower-toxicity half when there is one (toxicity stays opt-in for the
+   * ecosystem; mutation still explores the trait afterwards).
    */
   private eliteFloraGenome(type: 'plant' | 'coral'): Genome {
     const typeOn = type === 'plant' ? this.config.elitePlants : this.config.eliteCorals;
@@ -778,11 +782,15 @@ export class World {
     return this.recombineElitePair(pool, first);
   }
 
-  /** Two distinct (rank-biased) archive members -> crossover (fitter first)
-   *  -> mutate; speciesId 0 so the registry re-clusters the child. */
+  /** 50%: single-parent offspring — the drawn elite is cloned and mutated, so
+   *  designed elite genomes also reproduce true to type (the two-parent
+   *  crossover always blended hand-designed instincts away). The other 50%
+   *  keeps the two rank-biased archive members -> crossover (fitter first) ->
+   *  mutate path. Single-member bins only have the clone -> mutate path.
+   *  speciesId 0 so the registry re-clusters the child either way. */
   private recombineElitePair(bin: EliteEntry[], first: number): Genome {
     let child: Genome;
-    if (bin.length >= 2) {
+    if (bin.length >= 2 && this.rng.float(0, 1) < 0.5) {
       const second = this.pickRankBiased(bin, first);
       // crossoverGenomes treats its first argument as the fitter parent
       const [fitter, other] = bin[first].score >= bin[second].score
