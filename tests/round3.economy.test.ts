@@ -305,7 +305,7 @@ describe('round3 predation: damage-only bites, costs and health', () => {
       const start = 0.5 * f.maxEnergy;
       f.energy = start;
       w.step();
-      return { delta: start - f.energy, cooldown: f.cooldown };
+      return { delta: start - f.energy - f.tissueEnergy, cooldown: f.cooldown };
     };
     // bf 0: adult size 12, mass = 12^2 * 0.01 = 1.44 -> cost 0.576;
     // bf 1: size 20, mass = 20^2 * 0.01 = 4 -> cost 4.8 (fish mass scale is
@@ -418,7 +418,7 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     expect(f.wounds).toBeCloseTo(1 - 0.2 * DT * 30, 12);
   });
 
-  it('a kill inside the 300-tick window pays the killer 0.5*max + 0.5*energy, dumps 0.5*energy to WATER, leaves no corpse', () => {
+  it('a credited kill pays funded tissue plus half the stores, dumps the other half to water and leaves no corpse', () => {
     const w = new World(607, { ...ISOLATED, maxFish: 3 }); // dummy + killer + victim
     noVents(w);
     spawnParityDummy(w); // killer id 4 -> thinks on step 1
@@ -428,6 +428,7 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     ));
     const victim = w.spawnFish(327, 180, genomeWith('fish', { size: 0 }));
     victim.energy = 0.5 * victim.maxEnergy; // threshold 10.625 < 17.5: lethal bite
+    victim.tissueEnergy = 5;
     const killerStart = 0.5 * killer.maxEnergy;
     killer.energy = killerStart;
     w.step();
@@ -442,8 +443,8 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     const victimEnergyAtDeath = 0.5 * victim.maxEnergy
       - basalCost(victim.mass, DT, DEFAULT_CONFIG)
       - victimDefenseCost;
-    const gain = 0.5 * victim.maxEnergy + 0.5 * victimEnergyAtDeath;
-    expect(killer.energy).toBeCloseTo(
+    const gain = 5 + 0.5 * victimEnergyAtDeath;
+    expect(killer.energy + killer.tissueEnergy).toBeCloseTo(
       killerStart
       - basalCost(killer.mass, DT, DEFAULT_CONFIG)
       - DEFAULT_CONFIG.cBite * killer.mass * (1 + 2 * 1)

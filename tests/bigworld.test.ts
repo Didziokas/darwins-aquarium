@@ -298,7 +298,7 @@ describe('bigworld: food energies and the doubled bite transfer', () => {
   });
 
   it('a successful plant bite transfers 1.2x the attempt cost (the 0.6 graze scale)', () => {
-    const run = (withPlant: boolean): { energy: number; mass: number; maxEnergy: number; cooldown: number } => {
+    const run = (withPlant: boolean) => {
       const w = new World(208, { ...QUIET, maxFish: 2 }); // dummy + biter [+ plant]
       w.spawnFish(20, 20, fishGenome({})); // parity dummy: the biter (id 4) thinks on step 1
       const biter = w.spawnFish(320, w.groundY(320) - 12, fishGenome(
@@ -311,7 +311,7 @@ describe('bigworld: food energies and the doubled bite transfer', () => {
       biter.energy = 0.5 * biter.maxEnergy;
       if (withPlant) w.spawnPlant(320, WORLD_H, plantGenome({}, { bushiness: 0 }));
       w.step();
-      return { energy: biter.energy, mass: biter.mass, maxEnergy: biter.maxEnergy, cooldown: biter.cooldown };
+      return biter;
     };
     const fed = run(true);
     const control = run(false);
@@ -324,7 +324,7 @@ describe('bigworld: food energies and the doubled bite transfer', () => {
     expect(control.cooldown, 'no whiff cooldown').toBe(0);
     // the connected plant bite pays the attempt cost and adds back 2x it
     // scaled by the round-14 plant-graze factor 0.6 (net -0.2x the attempt)
-    expect(fed.energy, 'the connected bite adds 1.2x the attempt cost')
+    expect(fed.energy + fed.tissueEnergy, 'the connected bite adds 1.2x the attempt cost')
       .toBeCloseTo(control.energy - biteCost + 2 * 0.6 * biteCost, 9);
   });
 

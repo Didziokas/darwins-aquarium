@@ -193,7 +193,8 @@ describe('round12: omnivore intake matches the amount removed from each target',
     expect(biter.foodEnergy).toBeCloseTo(expected, 9);
     expect(biter.foodEnergy).toBe(herbivore.biter.foodEnergy);
     expect(target!.energy).toBe(herbivore.target!.energy);
-    expect(herbivore.biter.energy - biter.energy).toBeCloseTo(0.1 * attemptCost(biter), 9);
+    expect(herbivore.biter.energy + herbivore.biter.tissueEnergy - biter.energy - biter.tissueEnergy)
+      .toBeCloseTo(0.1 * attemptCost(biter), 9);
     // plant-only control: the plant's own one-tick economy, subtracted out
     const bare = new World(seed, { ...QUIET, maxFish: 0, maxPlants: 2 });
     const barePlant = bare.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 0.5 }));
@@ -406,7 +407,7 @@ describe('round12: kill rewards — carnivore full, omnivore 65%, herbivore noth
    */
   function killRun(seed: number, diet: number): {
     killer: ReturnType<World['spawnFish']>;
-    preyMaxEnergy: number;
+    tissue: number;
     meals: number;
     carcassEnergy: number;
     corpsesAfter: number;
@@ -417,6 +418,7 @@ describe('round12: kill rewards — carnivore full, omnivore 65%, herbivore noth
     ));
     killer.out[SEEK_PREY_OUT] = 1;
     const prey = w.spawnFish(330, 100, fishGenome({ size: 0 }, [], INERT_OUTPUTS));
+    prey.tissueEnergy = 4;
     let meals = 0;
     for (let t = 0; t < 900; t++) {
       if (!w.fish.includes(prey)) break;
@@ -427,7 +429,7 @@ describe('round12: kill rewards — carnivore full, omnivore 65%, herbivore noth
     return {
       killer,
       meals,
-      preyMaxEnergy: prey.maxEnergy,
+      tissue: prey.tissueEnergy,
       carcassEnergy: Math.max(0, prey.energy),
       corpsesAfter: w.corpses.length,
     };
@@ -445,16 +447,16 @@ describe('round12: kill rewards — carnivore full, omnivore 65%, herbivore noth
     expect(hunter.preyEnergy).toBe(0);
   });
 
-  it('a carnivore kill rewards the full carcass formula: half maxEnergy + half remaining, no corpse', () => {
-    const { killer, meals, preyMaxEnergy, carcassEnergy, corpsesAfter } = killRun(3061, 0.9);
-    const expected = meals + (0.5 * preyMaxEnergy + 0.5 * carcassEnergy);
+  it('a carnivore kill pays tissue and half the remaining energy, no corpse', () => {
+    const { killer, meals, tissue, carcassEnergy, corpsesAfter } = killRun(3061, 0.9);
+    const expected = meals + tissue + 0.5 * carcassEnergy;
     expect(killer.foodEnergy).toBeCloseTo(expected, 9);
     expect(corpsesAfter, 'a predation kill dissolves (no corpse)').toBe(0);
   });
 
   it('an omnivore assimilates 65% of the carnivore formula, no corpse', () => {
-    const { killer, meals, preyMaxEnergy, carcassEnergy, corpsesAfter } = killRun(3062, 0.5);
-    const expected = meals + (0.5 * preyMaxEnergy + 0.5 * carcassEnergy) * 0.65;
+    const { killer, meals, tissue, carcassEnergy, corpsesAfter } = killRun(3062, 0.5);
+    const expected = meals + (tissue + 0.5 * carcassEnergy) * 0.65;
     expect(killer.foodEnergy).toBeCloseTo(expected, 9);
     expect(corpsesAfter).toBe(0);
   });

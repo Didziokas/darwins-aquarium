@@ -4,6 +4,18 @@ import { relatedWithin } from './genetics';
 
 export const CREDIT_TICKS = 5 * TICK_HZ;
 export const OMNIVORE_FISH_EFFICIENCY = 0.65;
+export const TISSUE_CAP = 0.25;
+const TISSUE_SHARE = 0.2;
+
+/** Only positive, non-scavenged meal proceeds can build tissue. Costs have
+ * already been charged; return the part of the transfer still spendable. */
+export function fundTissue(f: Fish, transfer: number, paidCost: number): number {
+  const room = TISSUE_CAP * f.maxEnergy - f.tissueEnergy;
+  if (room <= 0 || transfer <= paidCost) return transfer;
+  const deposit = Math.min(room, TISSUE_SHARE * (transfer - paidCost));
+  f.tissueEnergy += deposit;
+  return transfer - deposit;
+}
 
 /** Omnivores pay 10% more than herbivores for the same plant mouthful. */
 export function grazingCost(f: Fish, attempt: number): number {
@@ -55,10 +67,10 @@ export function biteMeal(attacker: Fish, prey: Fish, cost: number): number {
   return Math.min(prey.energy * 0.045, cost * 1.35) * efficiency;
 }
 
-/** One carcass, shared by recent living non-kin fish eaters. Juveniles pay
- * only stored energy. The remaining half of stored energy goes to the water. */
+/** Share funded tissue and half the remaining stores among recent living
+ * non-kin fish eaters. The other half of the stores goes to the water. */
 export function shareKill(
-  prey: Fish, tick: number, living: ReadonlyMap<number, Fish>, storagePerMass: number,
+  prey: Fish, tick: number, living: ReadonlyMap<number, Fish>,
   award: (f: Fish, amount: number) => void,
 ): boolean {
   if (!prey.bites?.length) return false;
@@ -72,8 +84,7 @@ export function shareKill(
     total += hit.damage;
   }
   if (!total) return false;
-  const body = prey.size < prey.adultSize - 1e-9 ? 0 : Math.min(prey.maxEnergy, storagePerMass * prey.mass);
-  const pool = (body + Math.max(0, prey.energy)) * (prey.genome.traits.diet > 0.67 ? 0.25 : 0.5);
+  const pool = (prey.tissueEnergy + 0.5 * Math.max(0, prey.energy)) * (prey.genome.traits.diet > 0.67 ? 0.5 : 1);
   for (const [f, damage] of credits) {
     const efficiency = f.genome.traits.diet <= 0.67 ? OMNIVORE_FISH_EFFICIENCY : 1;
     award(f, pool * (damage / total) * efficiency);

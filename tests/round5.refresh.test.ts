@@ -584,7 +584,7 @@ describe('round6: foliage feeding bypasses FOV and wins over nearer non-fish tar
     expect(fed.plant.energy, 'the plant was bitten').toBeCloseTo(barePlant.energy - transfer, 9);
     expect(fed.coral.energy, 'the nearer coral was NOT bitten').toBeCloseTo(bareCoral.energy, 9);
     // the fish gains the transfer net of basal + attempt cost
-    expect(fed.grazer.energy).toBeCloseTo(
+    expect(fed.grazer.energy + fed.grazer.tissueEnergy).toBeCloseTo(
       0.5 * fed.grazer.maxEnergy
       - basalCost(fed.grazer.mass, DT, DEFAULT_CONFIG)
       - DEFAULT_CONFIG.cBite * fed.grazer.mass

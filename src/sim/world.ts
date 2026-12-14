@@ -30,7 +30,7 @@ import {
 } from './entities/plant';
 import { DRAGONFLY_DECAY, DRAGONFLY_DEPLETED, makeDragonfly, makeWorm } from './entities/food';
 import { integrateFish, SpatialHash, StemIndex, wrapAngle } from './physics';
-import { biteMeal, CREDIT_TICKS, feedingTicks, fishReach, grazingCost, healthThreshold, shareKill, wound } from './feeding';
+import { biteMeal, CREDIT_TICKS, feedingTicks, fishReach, fundTissue, grazingCost, healthThreshold, shareKill, wound } from './feeding';
 import { applyVentLift, VENT_HALF_WIDTH } from './vent';
 import {
   ambientAdd, ambientAt, basalCost, basalMultiplier, groundAdd, groundAt, lightAt, moveCost,
@@ -1054,6 +1054,13 @@ export class World {
     f.autoReproAt = this.tick + AUTO_REPRO_COOLDOWN;
   }
 
+  /** Lifetime statistics count the whole meal, but only the spendable
+   * portion can fill the stomach or fund an overflow birth. */
+  private feed(f: Fish, transfer: number, paidCost = 0): void {
+    f.foodEnergy += transfer;
+    this.gainEnergy(f, fundTissue(f, transfer, paidCost));
+  }
+
   addVent(x: number): Vent {
     // vent strength 7.0 (was 2.5): the doubled coral bodies burn ~2.8x more
     // (basal ~ mass^0.75, mass = size^2*0.02 with sizes doubled), so the
@@ -1120,7 +1127,7 @@ export class World {
     for (const f of this.fish) {
       mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.ventLift); mix(f.heading); mix(f.energy);
       mix(f.autoReproAt); // round-20: overflow-repro cooldown state is sim state
-      mix(f.cooldown); mix(f.reproCooldown); mix(f.wounds); mix(f.preyEnergy);
+      mix(f.cooldown); mix(f.reproCooldown); mix(f.wounds); mix(f.preyEnergy); mix(f.tissueEnergy);
       if (f.bites) for (const hit of f.bites) { mix(hit.id); mix(hit.tick); mix(hit.damage); }
     }
     for (const p of this.plants) {
@@ -1493,7 +1500,7 @@ export class World {
         this.scavenge(f, target);
       } else {
         const attempt = this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce);
-        f.energy -= target.kind === 'plant' ? grazingCost(f, attempt) : attempt;
+        const cost = target.kind === 'plant' ? grazingCost(f, attempt) : attempt;
         const portion = target.kind === 'food' ? (target.foodKind === 'dragonfly' ? 14 : 10) : f.size;
         f.cooldown = feedingTicks(f, portion);
         // The plant loses exactly the mouthful consumed, with toxin exposure
@@ -1504,12 +1511,9 @@ export class World {
           attempt * 2 * scale,
         );
         target.energy -= transfer;
-        // round-20: eating gains may fund an overflow child at maxEnergy
-        this.gainEnergy(f, transfer);
-        f.foodEnergy += transfer;
-        if ((target.kind === 'plant' || target.kind === 'coral') && target.toxicity > 0) {
-          f.energy -= target.toxicity * (1 - f.resistance) * transfer;
-        }
+        const toxin = target.kind === 'food' ? 0 : target.toxicity * (1 - f.resistance) * transfer;
+        f.energy -= cost + toxin;
+        this.feed(f, transfer, cost + toxin);
       }
     }
     for (let i = 0, n = this.corals.length; i < n; i++) {
@@ -1777,8 +1781,7 @@ export class World {
         // transfer, mirroring the old half/half omnivore penalty)
         const eatenShare = s.energy * SEED_EATEN_SHARE * dietGainScale(f.genome.traits.diet);
         f.cooldown = feedingTicks(f, 5);
-        this.gainEnergy(f, eatenShare);
-        f.foodEnergy += eatenShare;
+        this.feed(f, eatenShare);
         if (!f.carriedSeed) {
           f.carriedSeed = {
             genome: s.genome,
@@ -2145,7 +2148,7 @@ export class World {
       // natural deaths (starvation, age, wounds) evaluate for the elite
       // archive; cap removals and floor churn never enter it
       this.considerElite(f);
-      if (f.wounds >= healthThreshold(f) && shareKill(f, this.tick, this.fishById, this.config.storagePerMass, this.creditPrey)) {
+      if (f.wounds >= healthThreshold(f) && shareKill(f, this.tick, this.fishById, this.creditPrey)) {
         // the remainder dissolves into the bottom water cell under the death
         // x — mid-water dumps showed up as vertical green columns unrelated
         // to the vents
@@ -2154,11 +2157,12 @@ export class World {
         // Idle removals and uncredited wound kills retain the debris path:
         // a kin kill must not become a second way to collect a kill reward.
         const natural = f.energy <= 0 || f.age > f.lifespan;
-        const energy = Math.max(0, f.energy) + (natural ? 0.25 * f.maxEnergy : 0);
+        const energy = Math.max(0, f.energy) + f.tissueEnergy;
+        const edible = natural && energy > 0;
         this.corpses.push({
           id: this.nextId++, kind: 'corpse', x: f.x, y: f.y, energy, age: 0,
-          ttl: natural ? BODY_TTL : CORPSE_TTL,
-          body: natural ? {
+          ttl: edible ? BODY_TTL : CORPSE_TTL,
+          body: edible ? {
             size: f.size, left: Math.cos(f.heading) < 0, initialEnergy: energy,
             genome: { ...f.genome, speciesId: 0, nodes: [], connections: [] },
           } : undefined,
@@ -2595,6 +2599,7 @@ export class World {
     if (meal <= 0) return;
     c.energy -= meal;
     f.cooldown = feedingTicks(f, f.size);
+    // Scavenged energy goes directly to stores; it cannot rebuild tissue.
     this.gainEnergy(f, meal);
     f.foodEnergy += meal;
     f.scavengedEnergy += meal;
@@ -2615,9 +2620,8 @@ export class World {
     return true;
   }
 
-  private readonly creditPrey = (hunter: Fish, gain: number): void => {
-    this.gainEnergy(hunter, gain);
-    hunter.foodEnergy += gain;
+  private readonly creditPrey = (hunter: Fish, gain: number, paidCost = 0): void => {
+    this.feed(hunter, gain, paidCost);
     hunter.preyEnergy += gain;
   };
 
@@ -2637,7 +2641,7 @@ export class World {
     const meal = biteMeal(attacker, prey, attempt);
     if (meal > 0) {
       prey.energy -= meal;
-      this.creditPrey(attacker, meal);
+      this.creditPrey(attacker, meal, attempt);
     }
     // fish carry no toxin, so biting a fish never poisons the attacker
     // automatic defense: herbivores and omnivores counter-bite on the spot
@@ -3139,8 +3143,7 @@ export class World {
       const fd = foods[bestIdx];
       f.cooldown = feedingTicks(f, 14);
       const gained = fd.energy * dietGainScale(f.genome.traits.diet);
-      this.gainEnergy(f, gained);
-      f.foodEnergy += gained;
+      this.feed(f, gained);
       // no splice here: later fish this tick query the food index by array
       // slot. Zero the energy and stamp the slot; step 8 removes it like any
       // energy<=0 food (before the step-12 spawn cap checks, so counts match)
@@ -3216,9 +3219,9 @@ export class World {
       const base = this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce) * 2;
       const amount = Math.min(ediblePlantEnergy(plant), base * PLANT_COLLATERAL);
       plant.energy -= amount;
-      this.gainEnergy(f, amount);
-      f.foodEnergy += amount;
-      f.energy -= plant.toxicity * (1 - f.resistance) * amount;
+      const toxin = plant.toxicity * (1 - f.resistance) * amount;
+      f.energy -= toxin;
+      this.feed(f, amount, toxin);
     }
     return true;
   }

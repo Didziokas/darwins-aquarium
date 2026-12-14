@@ -58,6 +58,8 @@ export interface Fish {
   preyEnergy: number;
   /** Subset of foodEnergy obtained from dead fish. */
   scavengedEnergy: number;
+  /** Funded body tissue, unavailable for metabolism or reproduction. */
+  tissueEnergy: number;
   /** Number of children this fish spawned. */
   offspring: number;
   /** Seed currently carried in the gut (eaten whole, planted on excretion). */

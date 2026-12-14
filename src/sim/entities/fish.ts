@@ -56,6 +56,7 @@ export function makeFish(
     foodEnergy: 0,
     preyEnergy: 0,
     scavengedEnergy: 0,
+    tissueEnergy: 0,
     offspring: 0,
     carriedSeed: null,
     idleTime: 0,

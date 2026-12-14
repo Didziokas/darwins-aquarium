@@ -394,8 +394,8 @@ describe('stage1 world: ambient grid', () => {
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    // The tenth output and new elite draws shift the late nutrient returns.
-    expect(seen[2]).toBe(5.541924311584888e-22);
+    // Funded body tissue changes the late nutrient returns.
+    expect(seen[2]).toBe(5.541919262875094e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

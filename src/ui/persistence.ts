@@ -19,6 +19,7 @@ import type { CarriedSeed, Coral, Corpse, Entity, Fish, Food, Plant, Seed, Vent 
 import type { Rng } from '../core/rng';
 import { makeRng } from '../core/rng';
 import { addBodyOutput, makeInnovationTracker } from '../sim/genome';
+import { TISSUE_CAP } from '../sim/feeding';
 import type { Genome, InnovationTracker, NodeGene } from '../sim/genome';
 import { APPEARANCE_DEFAULTS, APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } from '../sim/genome';
 import { createBrain } from '../sim/brain/brain';
@@ -179,6 +180,7 @@ export function serializeWorld(world: World): string {
       parentId: f.parentId,
       lineage: [...f.lineage],
       distance: f.distance, foodEnergy: f.foodEnergy, preyEnergy: f.preyEnergy, scavengedEnergy: f.scavengedEnergy,
+      tissueEnergy: f.tissueEnergy,
       offspring: f.offspring,
       carriedSeed: f.carriedSeed === null ? null : {
         genome: serializeGenome(f.carriedSeed.genome),
@@ -538,6 +540,10 @@ function validateFish(raw: unknown, i: number, legacy: boolean): Fish {
       .map((v, j) => intNum(v, 'fish[' + i + '].lineage[' + j + ']'));
   }
   const size = nonNegNum(o.size, 'fish[' + i + '].size');
+  const maxEnergy = posNum(o.maxEnergy, `fish[${i}].maxEnergy`);
+  // Past meals have already been spent or credited. Never backfill tissue.
+  const tissueEnergy = o.tissueEnergy === undefined ? 0 : nonNegNum(o.tissueEnergy, `fish[${i}].tissueEnergy`);
+  if (tissueEnergy > TISSUE_CAP * maxEnergy) fail(`fish[${i}].tissueEnergy exceeds capacity`);
   const cooldown = nonNegInt(o.cooldown, `fish[${i}].cooldown`);
   // Old saves had a single timer: values over 20 could only be litter recovery.
   const oldLitter = o.reproCooldown === undefined && cooldown > 20;
@@ -570,7 +576,7 @@ function validateFish(raw: unknown, i: number, legacy: boolean): Fish {
     adultSize: o.adultSize === undefined ? size : nonNegNum(o.adultSize, 'fish[' + i + '].adultSize'),
     mass: nonNegNum(o.mass, 'fish[' + i + '].mass'),
     energy: nonNegNum(o.energy, 'fish[' + i + '].energy'),
-    maxEnergy: posNum(o.maxEnergy, 'fish[' + i + '].maxEnergy'),
+    maxEnergy, tissueEnergy,
     age: nonNegNum(o.age, 'fish[' + i + '].age'),
     lifespan: posNum(o.lifespan, 'fish[' + i + '].lifespan'),
     genome,

@@ -96,10 +96,11 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
     // mutation 0 -> exact clone: the child carries the ADULT capacity even at
     // half birth size, so the whole overflow fits its pool
     expect(child.maxEnergy).toBe(f.maxEnergy);
-    expect(child.energy).toBe(gain);
+    expect(child.tissueEnergy).toBe(0);
+    expect(f.tissueEnergy).toBeCloseTo(gain * 0.2, 9);
+    expect(child.energy).toBeCloseTo(gain * 0.8, 9);
     expect(f.energy).toBe(before);
-    // exact conservation: parentAfter + childE === before + gain
-    expect(f.energy + child.energy).toBe(before + gain);
+    expect(f.energy + f.tissueEnergy + child.energy).toBeCloseTo(before + gain, 9);
     expect(f.offspring).toBe(1);
     // both parent and child carry the standard cooldown from the birth tick
     expect(f.autoReproAt).toBe(child.autoReproAt);
@@ -120,7 +121,7 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
     const child = w.fish.find((x) => x !== f)!;
     expect(child.energy).toBeCloseTo(0.15 * child.maxEnergy, 9);
     // the parent pays the top-up out of its own pool: exact conservation
-    expect(f.energy + child.energy).toBeCloseTo(before + 0.1, 9);
+    expect(f.energy + f.tissueEnergy + child.energy).toBeCloseTo(before + 0.1, 9);
     expect(f.energy).toBeLessThan(before);
   });
 

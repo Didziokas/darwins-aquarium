@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DT } from '../src/core/config';
 import { World } from '../src/sim/world';
+import { fundTissue } from '../src/sim/feeding';
 import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
 import { makeGenome } from './stage2.helpers';
 
@@ -19,6 +20,7 @@ function tank() {
 function withBody() {
   const w = tank();
   const f = w.spawnFish(400, 300, fish(0));
+  f.tissueEnergy = 0.25 * f.maxEnergy;
   f.energy = -1;
   w.step();
   expect(w.corpses[0].energy).toBe(0.25 * f.maxEnergy);
@@ -26,14 +28,58 @@ function withBody() {
 }
 
 describe('fish bodies', () => {
+  it('a four-child litter cannot turn unfed offspring into food, even after growth', () => {
+    const w = tank();
+    const g = fish(0.5, { 29: 3, 35: 3 });
+    g.traits.young = 1;
+    g.traits.reproEnergy = 0;
+    const parent = w.spawnFish(400, 300, g);
+    parent.energy = parent.maxEnergy;
+    parent.tissueEnergy = 6;
+    parent.out[3] = 1;
+    w.step();
+    const children = w.fish.slice(1);
+    expect(children).toHaveLength(4);
+    for (const [i, child] of children.entries()) {
+      expect(child.tissueEnergy).toBe(0);
+      if (i > 1) child.age = 10;
+      child.energy = 0;
+    }
+    w.step(); w.step();
+    expect(w.fish).toEqual([parent]);
+    expect(w.corpses.some(c => c.body || c.energy > 0)).toBe(false);
+    expect(parent.scavengedEnergy).toBe(0);
+    expect(parent.tissueEnergy).toBe(6);
+  });
+
+  it('banks only actual surplus, stops at capacity and pays the saved tissue once', () => {
+    const w = tank();
+    const f = w.spawnFish(400, 300, fish(0.5));
+    expect(fundTissue(f, 2, 3)).toBe(2);
+    expect(f.tissueEnergy).toBe(0);
+    expect(fundTissue(f, 12, 11)).toBeCloseTo(11.8);
+    expect(f.tissueEnergy).toBeCloseTo(0.2);
+    const loaded = deserializeWorld(serializeWorld(w));
+    expect(loaded.fish[0].tissueEnergy).toBe(f.tissueEnergy);
+    loaded.fish[0].energy = 0;
+    loaded.step();
+    expect(loaded.corpses[0].energy).toBeCloseTo(0.2);
+    const before = f.tissueEnergy;
+    const available = fundTissue(f, 200, 0);
+    expect(f.tissueEnergy).toBe(0.25 * f.maxEnergy);
+    expect(available + f.tissueEnergy).toBeCloseTo(200 + before, 9);
+    expect(fundTissue(f, 5, 0)).toBe(5);
+  });
+
   it('keeps remaining stores at old age and leaches only into water during descent and after landing', () => {
     const w = tank();
     const f = w.spawnFish(400, w.groundY(400) - 25, fish(0.9));
     f.age = f.lifespan + 1;
+    f.tissueEnergy = 3;
     f.energy = 20;
     w.step();
     const c = w.corpses[0];
-    expect(c.energy).toBe(0.25 * f.maxEnergy + f.energy);
+    expect(c.energy).toBe(3 + f.energy);
     expect(c.body!.genome.appearance).toEqual(f.genome.appearance);
     const start = c.energy;
     const y = c.y;
@@ -80,6 +126,10 @@ describe('fish bodies', () => {
     expect(copy.stateHash()).toBe(w.stateHash());
     expect(w.corpses).toHaveLength(0);
     expect(f.scavengedEnergy).toBeLessThan(before);
+    expect(f.tissueEnergy).toBe(0);
+    f.energy = 0;
+    w.step();
+    expect(w.corpses.some(c => c.body || c.energy > 0)).toBe(false);
   });
 
   it('uses seekBodies alone to pursue and eat, excluding herbivores and debris', () => {
@@ -122,12 +172,15 @@ describe('fish bodies', () => {
     delete doc.fishOutputs;
     doc.fish[0].out.pop();
     delete doc.fish[0].scavengedEnergy;
+    delete doc.fish[0].tissueEnergy;
+    doc.fish[0].foodEnergy = 1000;
     doc.archives[1] = [5, 21, 12, 4].map(score => ({ score, genome: g }));
     const loaded = deserializeWorld(JSON.stringify(doc));
     expect(loaded.elites[1].map(e => e.score)).toEqual([21]);
     expect(loaded.elites[1][0].genome.nodes.some(n => n.id === 35)).toBe(true);
     expect(loaded.fish[0].out).toHaveLength(10);
     expect(loaded.fish[0].scavengedEnergy).toBe(0);
+    expect(loaded.fish[0].tissueEnergy).toBe(0);
     loaded.step(); loaded.step();
     expect(loaded.fish[0].out[9]).toBeGreaterThan(0.5);
     const modern = deserializeWorld(serializeWorld(w));

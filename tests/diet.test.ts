@@ -172,14 +172,15 @@ function runCase(spec: CaseSpec): void {
     const omniGraze = spec.target === 'plant' && biter.genome.traits.diet > 0.33;
     expect(biter.foodEnergy, `gross intake ${label}`).toBeCloseTo(transfer, 9);
     if (omniGraze) expect(biter.energy).toBeGreaterThan(start);
-    expect(biter.energy, `bite transfer ${label}`)
-      .toBeCloseTo(start - burn - biteCost * (omniGraze ? 1.1 : 1) + transfer, 9);
+    const net = transfer - biteCost * (omniGraze ? 1.1 : 1);
+    expect(biter.tissueEnergy).toBeCloseTo(0.2 * Math.max(0, net), 9);
+    expect(biter.energy + biter.tissueEnergy, `bite transfer ${label}`).toBeCloseTo(start - burn + net, 9);
   } else if (spec.expected === 'damage') {
     const victim = fed.victim!;
     const before = 0.5 * victim.maxEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG);
     const meal = Math.min(before * 0.045, biteCost * 1.35) * (biter.genome.traits.diet <= 0.67 ? 0.65 : 1);
     expect(biter.foodEnergy, `partial feeding ${label}`).toBeCloseTo(meal, 9);
-    expect(biter.energy, `fish bite ${label}`).toBeCloseTo(start - burn - biteCost + meal, 9);
+    expect(biter.energy + biter.tissueEnergy, `fish bite ${label}`).toBeCloseTo(start - burn - biteCost + meal, 9);
     const damage = (2 + 8 * biter.genome.traits.biteForce) * (1 + biter.size / 32);
     expect(fed.victim!.wounds, `victim wounds ${label}`).toBeCloseTo(damage, 9);
     // round 13: the victim AUTOMATICALLY counter-bites (every victim here is a

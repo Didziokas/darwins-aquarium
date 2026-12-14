@@ -193,7 +193,8 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     const eaten = 2.5; // 10 * SEED_EATEN_SHARE 0.25
     const carried = 7.5; // 10 * SEED_CARRIED_SHARE 0.75
     // basal only — no bite attempt cost was charged (bite output is 0)
-    expect(f.energy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + eaten, 9);
+    expect(f.tissueEnergy).toBeCloseTo(0.5, 9);
+    expect(f.energy + f.tissueEnergy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + eaten, 9);
     expect(f.cooldown).toBe(2);
     expect(f.out[2], 'the fish never bit').toBe(0);
     expect(f.foodEnergy).toBeCloseTo(eaten, 9);
@@ -219,11 +220,11 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     w.step();
     expect(f.foodEnergy).toBe(foodAfterFirst);
     expect(w.seeds).toHaveLength(1);
-    const e1 = f.energy;
+    const e1 = f.energy + f.tissueEnergy;
     w.step();
     expect(w.seeds).toHaveLength(0);
     expect(f.foodEnergy).toBeCloseTo(foodAfterFirst + 7.5, 9); // 25% of 30
-    expect(f.energy).toBeCloseTo(e1 - basalCost(f.mass, DT, DEFAULT_CONFIG) + 7.5, 9);
+    expect(f.energy + f.tissueEnergy).toBeCloseTo(e1 - basalCost(f.mass, DT, DEFAULT_CONFIG) + 7.5, 9);
     // the gut still holds the FIRST seed
     expect(f.carriedSeed!.energy).toBe(carried.energy);
     expect(f.carriedSeed!.parentId).toBe(parent.id);
@@ -402,7 +403,7 @@ describe('round12 seeds: diet gating on seed eating', () => {
     // 75% share (7.5) regardless of diet (the seed itself is intact)
     const eaten = 1.25;
     const carried = 7.5;
-    expect(f.energy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + eaten, 9);
+    expect(f.energy + f.tissueEnergy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + eaten, 9);
     expect(f.foodEnergy).toBeCloseTo(eaten, 9);
     expect(f.carriedSeed, 'the gut carries the full carried share').not.toBeNull();
     expect(f.carriedSeed!.energy).toBeCloseTo(carried, 9);
@@ -420,7 +421,7 @@ describe('round12 seeds: diet gating on seed eating', () => {
     w.step();
     expect(w.seeds).toHaveLength(0);
     const eaten = 2.5; // 10 * 0.25 * 1 (herbivores pay no foraging penalty)
-    expect(f.energy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + eaten, 9);
+    expect(f.energy + f.tissueEnergy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + eaten, 9);
     expect(f.foodEnergy).toBeCloseTo(eaten, 9);
     expect(f.carriedSeed!.energy).toBeCloseTo(7.5, 9);
   });

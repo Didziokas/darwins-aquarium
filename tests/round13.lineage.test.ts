@@ -208,13 +208,13 @@ describe('round13 kin rule: related fish-eater kills', () => {
       .toBeCloseTo(0, 9);
   });
 
-  it('an UNRELATED carnivore kill pays the full reward: half carcass + half remaining energy, no corpse', () => {
+  it('an unrelated unfed adult pays only half its remaining energy, no corpse', () => {
     const { w, killer, victim } = killRig(3421, { diet: 0.9 }, false);
     expect(relatedWithin(killer, victim), 'rig sanity: unrelated').toBe(false);
     expect(w.fish.includes(victim)).toBe(false);
-    const gain = 0.5 * victim.maxEnergy + 0.5 * victimEnergyAtDeath(victim);
+    const gain = 0.5 * victimEnergyAtDeath(victim);
     expect(killer.foodEnergy, 'the full carnivore kill reward').toBeCloseTo(gain, 9);
-    expect(killer.energy)
+    expect(killer.energy + killer.tissueEnergy)
       .toBeCloseTo(
         0.5 * killer.maxEnergy - basalCost(killer.mass, DT, DEFAULT_CONFIG) - attemptCost(killer) + gain,
         9,
@@ -228,9 +228,8 @@ describe('round13 kin rule: related fish-eater kills', () => {
     // Regression for the carnivore runaway: a newborn is born at half the
     // parent's size but keeps the ADULT maxEnergy. Paying a body half for it
     // handed unrelated killers 4-5x the energy actually in the newborn and
-    // more than the parent's reproduction cost in a litter. Pre-adults have
-    // not built a body, so only their stored energy is food; adults keep the
-    // full body reward.
+    // more than the parent's reproduction cost in a litter. Unfed fish have
+    // no tissue regardless of age.
     const w = new World(3424, { ...QUIET, minFish: 0, maxFish: 4, maxPlants: 0, maxCorals: 0 });
     noVents(w);
     const parent = w.spawnFish(20, 20, fishGenome({ size: 0.5, biteForce: 0.5, defense: 0 }));
@@ -260,9 +259,9 @@ describe('round13 kin rule: related fish-eater kills', () => {
     const { w, killer, victim } = killRig(3422, { diet: 0.5 }, false);
     expect(relatedWithin(killer, victim), 'rig sanity: unrelated').toBe(false);
     expect(w.fish.includes(victim)).toBe(false);
-    const gain = (0.5 * victim.maxEnergy + 0.5 * victimEnergyAtDeath(victim)) * 0.65;
+    const gain = 0.5 * victimEnergyAtDeath(victim) * 0.65;
     expect(killer.foodEnergy).toBeCloseTo(gain, 9);
-    expect(killer.energy)
+    expect(killer.energy + killer.tissueEnergy)
       .toBeCloseTo(
         0.5 * killer.maxEnergy - basalCost(killer.mass, DT, DEFAULT_CONFIG) - attemptCost(killer) + gain,
         9,

@@ -103,7 +103,7 @@ describe('predation and recovery', () => {
     a.autoReproAt = b.autoReproAt = 999;
     w.step();
     const meal = a.preyEnergy;
-    const pool = (prey.maxEnergy + prey.energy) / 2;
+    const pool = prey.tissueEnergy + prey.energy / 2;
     expect(meal).toBeGreaterThan(0);
     const restored = deserializeWorld(serializeWorld(w));
     w.step();
@@ -128,9 +128,10 @@ describe('predation and recovery', () => {
       { id: a.id, damage: 1, tick: 4 }, { id: b.id, damage: 1, tick: 5 },
     ];
     const living = new Map(w.fish.map(f => [f.id, f]));
-    shareKill(prey, CREDIT_TICKS + 1, living, w.config.storagePerMass, (f, gain) => { f.foodEnergy += gain; });
+    prey.tissueEnergy = 7;
+    shareKill(prey, CREDIT_TICKS + 1, living, (f, gain) => { f.foodEnergy += gain; });
     expect(a.foodEnergy).toBeCloseTo(3 * b.foodEnergy);
-    expect(a.foodEnergy + b.foodEnergy).toBeCloseTo((prey.maxEnergy + prey.energy) / 2);
+    expect(a.foodEnergy + b.foodEnergy).toBeCloseTo(7 + prey.energy / 2);
     expect(kin.foodEnergy).toBe(0);
   });
 

@@ -3,6 +3,7 @@ import { creatureSprite } from '../render/renderer';
 import { TICK_HZ } from '../core/config';
 import { plantAnchorGap, plantMaturityRemaining, PLANT_STARVATION_TICKS } from '../sim/entities/plant';
 import { IO } from '../sim/genome';
+import { TISSUE_CAP } from '../sim/feeding';
 import { eligibleFish, eliteScore } from '../sim/elites';
 import type { World } from '../sim/world';
 import { mountBrainView } from './brain-view';
@@ -122,6 +123,7 @@ export function mountInspector(root: HTMLElement, onClear: () => void): Inspecto
         lines.push(`Length ${e.size.toFixed(1)} px · ${e.cooldown ? `Feeding in ${(e.cooldown / TICK_HZ).toFixed(2)} s` : 'Ready to feed'}`,
           `Distance ${Math.round(e.distance)} px · Food ${Math.round(e.foodEnergy)} E`,
           `From fish prey: ${e.preyEnergy.toFixed(1)} E · Scavenged: ${e.scavengedEnergy.toFixed(1)} E`,
+          `Body tissue: ${e.tissueEnergy.toFixed(2)} / ${(TISSUE_CAP * e.maxEnergy).toFixed(2)} E`,
           `Elite score ${eliteScore(e).toFixed(1)} / 100 · ${eligibleFish(e) ? 'Eligible' : 'Not yet eligible'}`,
           `Hiding: ${e.hiding ? 'yes' : 'no'} · Carrying seed: ${e.carriedSeed ? 'yes' : 'no'}`,
           `Excreta ${e.excreta.toFixed(2)} E · Wounds ${e.wounds.toFixed(2)}`);
