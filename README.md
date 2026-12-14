@@ -319,7 +319,7 @@ tmp/            research, briefs, visual-eval galleries/screenshots, QA harness
 
 ```bash
 npm run typecheck
-npm test           # 520 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, two-child clone litters, evolvable mutation rate, overflow-eating offspring, lineage cannibalism, plant floor/seedling subsidy, 1-per-10s immigration, doubled flora sizes/sprites, two-resource plants (energy+nutrient), evolvable 4–13 px anchors, seed-vs-spore, dragonfly toggle/decay, fast-forward history/diet stats, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks
+npm test           # 544 tests: determinism, two-grid nutrients, predation/health/kinship/seek, elites/seeds, delta inputs/brain-size efficiency, diet gates/auto-bite/defense, reproduction/growth, two-child clone litters, evolvable mutation rate, overflow-eating offspring, lineage cannibalism, plant floor/seedling subsidy, 1-per-10s immigration, doubled flora sizes/sprites, two-resource plants (energy+nutrient), evolvable 4–13 px anchors, seed-vs-spore, dragonfly toggle/decay, fast-forward history/diet stats, NEAT/diet/terrain, persistence, sprites, perf, multi-seed ecology soaks, baked seed-elite hall of fame (gates/diversity/overwrite), 50/50 single-parent vs crossover elite spawns, brain-graph color/label/override pins
 npm run build
 ```
 
