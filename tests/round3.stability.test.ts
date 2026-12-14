@@ -8,7 +8,7 @@
  * round-20 P1a coral cap).
  *
  * With canopy-assisted uptake, both fishless stands settle above the
- * 18-plant maintenance floor at 37..42 plants. Check the
+ * 18-plant maintenance floor at 39..53 plants with dragonfly turnover. Check the
  * population bands, variability and continued survival of each height class.
  */
 import { describe, expect, it } from 'vitest';
@@ -90,16 +90,17 @@ describe('round5/14 no-fish stability (empty world, public caps)', () => {
     { timeout: 600_000 },
     () => {
       const r = soak(424242, 60_000);
-      expect(Math.min(...r.plantTail), 'equilibrium plants').toBeGreaterThanOrEqual(35);
+      // Uneaten dragonflies now cycle regularly, returning their remaining
+      // energy to surface water. Measured tail: 50..53 plants, 22..23 corals.
+      expect(Math.min(...r.plantTail), 'equilibrium plants').toBeGreaterThanOrEqual(45);
       expect(Math.max(...r.plantTail), 'equilibrium plants stay well under the 320 cap')
-        .toBeLessThanOrEqual(40);
+        .toBeLessThanOrEqual(55);
       expect(Math.min(...r.coralTail), 'the stable post-bake reef sits above its floor').toBeGreaterThanOrEqual(8);
       expect(Math.max(...r.coralTail), 'corals never exceed the cap').toBeLessThanOrEqual(r.w.config.maxCorals);
       expect(r.w.plants.length, 'bootstrap escaped the floor').toBeGreaterThan(r.w.config.minPlants);
       expect(r.w.plants.length).toBeLessThanOrEqual(r.w.config.maxPlants);
       expect(r.pCV).toBeLessThan(0.05);
-      // The reef expands from 9 to 17 during this window (CV 0.1514).
-      expect(r.cCV).toBeLessThan(0.16);
+      expect(r.cCV).toBeLessThan(0.10);
     },
   );
 

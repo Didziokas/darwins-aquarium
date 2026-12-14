@@ -615,7 +615,7 @@ describe('round9: the idle rule (20 s still, hiding and movement reset)', () => 
 });
 
 describe('round9: the seek surge is billed by actual displacement', () => {
-  it('a chasing fish records lastSpeed >= the surge and pays the displacement-billed move cost exactly', () => {
+  it('a surface hunter pays half movement cost only while locked on a dragonfly', () => {
     const w = new World(95, { ...QUIET, maxFish: 1 });
     const f = w.spawnFish(600, 100, fishGenome(
       { diet: 0.8 },
@@ -631,16 +631,31 @@ describe('round9: the seek surge is billed by actual displacement', () => {
     // the surge alone adds SEEK_SURGE_SPEED (35 px/s) of displacement this
     // tick, so the recorded effective speed clears it
     expect(f.lastSpeed, 'displacement includes the surge').toBeGreaterThanOrEqual(35);
-    // the energy ledger bills exactly that displacement: basal + moveCost on
-    // f.lastSpeed (the sim's own accounting, recomputed here)
-    const expected = e0
-      - basalCost(f.mass, DT, DEFAULT_CONFIG) * 1
-      - moveCost(f, DT, DEFAULT_CONFIG);
+    const regular = DEFAULT_CONFIG.moveCostK * 0.5 * f.mass * f.lastSpeed ** 2 / f.brain.efficiency * DT;
+    const expected = e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) - regular / 2;
     expect(f.energy).toBeCloseTo(expected, 9);
     // at surge speed the movement term dominates the basal term
     expect(moveCost(f, DT, DEFAULT_CONFIG), 'the surge costs more than idle basal')
       .toBeGreaterThan(basalCost(f.mass, DT, DEFAULT_CONFIG));
-    void fly;
+    w.foods.length = 0;
+    w.step();
+    expect(f.surfaceChase, 'seek output alone gives no discount').toBe(false);
+  });
+
+  it('charges ordinary movement for deep or mixed chases', () => {
+    for (const mixed of [true, false]) {
+      const w = new World(95, { ...QUIET, minFish: 0 });
+      const y = mixed ? 100 : WORLD_H / 4 + 30;
+      const hunter = w.spawnFish(600, y, fishGenome({ diet: 0.8 }, [], { 31: 5, 32: 5 }));
+      hunter.out[5] = hunter.out[6] = 1;
+      w.spawnDragonfly(680, 100);
+      if (mixed) w.spawnFish(800, y, fishGenome({ diet: 0.1 }));
+      const before = hunter.energy;
+      w.step();
+      expect(hunter.lastSpeed).toBeGreaterThan(30);
+      const regular = DEFAULT_CONFIG.moveCostK * 0.5 * hunter.mass * hunter.lastSpeed ** 2 / hunter.brain.efficiency * DT;
+      expect(before - hunter.energy).toBeCloseTo(basalCost(hunter.mass, DT, DEFAULT_CONFIG) + regular, 9);
+    }
   });
 
   it('a stationary fish records lastSpeed 0 and pays no movement cost', () => {

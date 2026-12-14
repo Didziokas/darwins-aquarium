@@ -1,6 +1,10 @@
 import type { Food } from '../../core/types';
 import type { Rng } from '../../core/rng';
 
+const DRAGONFLY_ENERGY = 400;
+export const DRAGONFLY_DECAY = 0.02;
+export const DRAGONFLY_DEPLETED = DRAGONFLY_ENERGY * 0.15;
+
 export function makeWorm(id: number, x: number, y: number, rng: Rng): Food {
   return {
     id,
@@ -18,8 +22,8 @@ export function makeWorm(id: number, x: number, y: number, rng: Rng): Food {
 }
 
 /**
- * Surface-band flyer: flies back and forth in the top visual water band
- * (y in [6, WORLD_H/4]) with a long lifetime; a rich but common meal.
+ * Surface-band flyer. At 2% decay per second an untouched fly reaches
+ * the depletion threshold in about 95 s, before ten 12 s spawn intervals.
  */
 export function makeDragonfly(id: number, x: number, y: number, rng: Rng): Food {
   return {
@@ -29,7 +33,7 @@ export function makeDragonfly(id: number, x: number, y: number, rng: Rng): Food 
     x, y,
     vx: (rng.next() < 0.5 ? -1 : 1) * rng.float(10, 15),
     vy: (rng.next() < 0.5 ? -1 : 1) * rng.float(1, 2),
-    energy: 400,
+    energy: DRAGONFLY_ENERGY,
     age: 0,
     ttl: 1800,
   };

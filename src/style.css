@@ -44,13 +44,22 @@ p { color: var(--muted); font-size: 13px; }
 
 /* A dedicated tank viewport keeps every part of the world reachable. */
 #ui {
+  position: relative;
   display: grid;
   grid-template: 'brand brand' auto 'water side' minmax(0, 1fr) 'play side' auto / minmax(0, 1fr) clamp(294px, 22vw, 358px);
   gap: var(--gap);
   height: 100vh;
   height: 100dvh;
   padding: max(var(--gap), env(safe-area-inset-top)) max(var(--gap), env(safe-area-inset-right))
-    max(var(--gap), env(safe-area-inset-bottom)) max(var(--gap), env(safe-area-inset-left));
+    calc(18px + env(safe-area-inset-bottom)) max(var(--gap), env(safe-area-inset-left));
+}
+.build-version {
+  position: absolute;
+  bottom: env(safe-area-inset-bottom);
+  left: max(var(--gap), env(safe-area-inset-left));
+  font: 11px/18px monospace;
+  color: #8b9bb4;
+  pointer-events: none;
 }
 header, h1, .toolbar-row, .playback, #speed-buttons, .view-actions, .zoom, nav,
 .ff-head, .ff-speeds, .ff-key, .brain-modal-head { display: flex; align-items: center; gap: 6px; }

@@ -64,6 +64,8 @@ export interface Fish {
   idleTime: number;
   /** Swimming speed including seek surge, excluding passive currents (px/s). */
   lastSpeed: number;
+  /** Derived for this tick before metabolism; true only for a focused surface chase. */
+  surfaceChase: boolean;
   /** Upward speed supplied by vent water (px/s). */
   ventLift: number;
 }

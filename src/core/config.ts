@@ -181,16 +181,8 @@ export const DEFAULT_CONFIG: WorldConfig = {
   minPlants: 18,
   ambientCell: 32,
   wormInterval: 1200,
-  // round-20 P1b: 240 -> 720. A 400 E dragonfly every 240 ticks is an up to
-  // ~8.3k E/5k income stream that only diet > 0.33 can eat (omnivores at
-  // half, carnivores at FULL gain — measured carnivore dFood 2.2-5.6k per 5k
-  // vs herbivore ~0-543 in probe-p1b). That subsidy funds sustained
-  // carnivory: herbivores/omnivores crash to 0-6 by 35k and the community
-  // rides the minFish floor as near-carn-only. 720 cuts the stream ~3x
-  // (still "rich but common") so carnivore biomass — and with it the kill
-  // pressure on the other classes — settles near the dragonfly-OFF level
-  // where all three classes coexist. Tradeoff: fewer dragonflies for the
-  // surface chase; omnivores lose some of their half-gain income too.
+  // One 400 E dragonfly every 12 simulated seconds. Depleted flies expire
+  // after about 95 s, keeping the surface stream below its ten-fly cap.
   dragonflyInterval: 720,
   dragonflySpawns: true,
   basal: 0.05,

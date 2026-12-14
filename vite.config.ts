@@ -1,9 +1,13 @@
 import { defineConfig } from 'vitest/config';
+import pkg from './package.json' with { type: 'json' };
 
 export default defineConfig({
   // Relative asset URLs make the same dist work on GitHub Pages project paths
   // (https://<user>.github.io/<repo>/) and on a custom domain.
   base: './',
+  define: {
+    'import.meta.env.VITE_APP_VERSION': JSON.stringify(`v${pkg.version} · ${process.env.GITHUB_SHA?.slice(0, 7) || 'local'}`),
+  },
   build: { target: 'es2022' },
   test: {
     environment: 'node',

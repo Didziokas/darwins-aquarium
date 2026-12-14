@@ -59,6 +59,7 @@ export function makeFish(
     carriedSeed: null,
     idleTime: 0,
     lastSpeed: 0,
+    surfaceChase: false,
     ventLift: 0,
   };
 }

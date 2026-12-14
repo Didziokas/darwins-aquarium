@@ -28,7 +28,7 @@ import {
   propagationCost, rootPressure,
   PLANT_RECOVERY_RESERVE, PLANT_STARVATION_TICKS,
 } from './entities/plant';
-import { makeDragonfly, makeWorm } from './entities/food';
+import { DRAGONFLY_DECAY, DRAGONFLY_DEPLETED, makeDragonfly, makeWorm } from './entities/food';
 import { integrateFish, SpatialHash, StemIndex, wrapAngle } from './physics';
 import { biteMeal, CREDIT_TICKS, feedingTicks, fishReach, healthThreshold, shareKill, wound } from './feeding';
 import { applyVentLift, VENT_HALF_WIDTH } from './vent';
@@ -103,11 +103,12 @@ const MIN_OVERFLOW_ENDOW = 0.15; // fraction of the child's maxEnergy
 const SHADE_EQUAL_HEIGHT = 0.25;
 const CORPSE_TTL = 900;
 const CORPSE_SINK_SPEED = 40;     // px/s downward until the corpse lands on the floor
-const ORGANIC_DECAY_RATE = 0.05;  // fraction of food energy leaked to the water grid per second
+const ORGANIC_DECAY_RATE = 0.05;  // non-dragonfly food energy leaked per second
 const WOUND_HEAL_RATE = 0.2;      // wounds healed per second
 const WORM_CAP = 4;               // background worm cap (they spawn rarely now)
 const DRAGONFLY_CAP = 10;         // background dragonfly cap
 const DRAGONFLY_BAND_TOP = 6;     // dragonflies live in the top visual water band
+const DRAGONFLY_BAND_BOTTOM = WORLD_H / 4;
 const WORM_SINK_SPEED = 30;       // manual cursor worms sink to the seabed at this speed
 const DRAGONFLY_CLIMB_SPEED = 20; // manual cursor dragonflies climb into the top band
 const SEEK_TURN_GAIN = 3;        // proportional heading gain while chasing
@@ -987,7 +988,7 @@ export class World {
     const fx = x ?? this.rng.float(0, WORLD_W);
     const fy = y !== undefined
       ? clamp(y, 0, WORLD_H)
-      : this.rng.float(DRAGONFLY_BAND_TOP, WORLD_H / 4);
+      : this.rng.float(DRAGONFLY_BAND_TOP, DRAGONFLY_BAND_BOTTOM);
     const f = makeDragonfly(this.nextId++, fx, fy, this.rng);
     this.foods.push(f);
     return f;
@@ -1300,6 +1301,9 @@ export class World {
       const lockedPrey = this.applySeekPrey(f, dt, preyQn);
       const lockedPlant = this.applySeekPlant(f, dt, plantPn);
       const lockedSeed = this.applySeekSeed(f, dt, seedSn);
+      // Only a real surface pursuit gets the discount. Other simultaneous
+      // locks also steer the fish, so mixed chases pay the regular cost.
+      f.surfaceChase = lockedDragon && !lockedPrey && !lockedPlant && !lockedSeed && f.y <= DRAGONFLY_BAND_BOTTOM;
       integrateFish(f, dt, this.config);
       if (lockedDragon || lockedPrey || lockedPlant || lockedSeed) {
         // chase surge: direct speed toward the heading on top of the
@@ -1717,32 +1721,25 @@ export class World {
       } else {
         // dragonflies fly: a manual cursor spawn below the top water band
         // first climbs into it, then hovers/bounces inside the band as usual
-        if (fd.y > WORLD_H / 4) {
-          fd.y = Math.max(WORLD_H / 4, fd.y - DRAGONFLY_CLIMB_SPEED * dt);
+        if (fd.y > DRAGONFLY_BAND_BOTTOM) {
+          fd.y = Math.max(DRAGONFLY_BAND_BOTTOM, fd.y - DRAGONFLY_CLIMB_SPEED * dt);
         } else {
           fd.y += fd.vy * dt;
-          if (fd.y <= DRAGONFLY_BAND_TOP || fd.y >= WORLD_H / 4) {
-            fd.y = clamp(fd.y, DRAGONFLY_BAND_TOP, WORLD_H / 4);
+          if (fd.y <= DRAGONFLY_BAND_TOP || fd.y >= DRAGONFLY_BAND_BOTTOM) {
+            fd.y = clamp(fd.y, DRAGONFLY_BAND_TOP, DRAGONFLY_BAND_BOTTOM);
             fd.vy = -fd.vy;
           }
         }
       }
       fd.age += dt;
-      const leaked = fd.energy * ORGANIC_DECAY_RATE * dt;
+      const fly = fd.foodKind === 'dragonfly';
+      const leaked = fd.energy * (fly ? DRAGONFLY_DECAY : ORGANIC_DECAY_RATE) * dt;
       fd.energy -= leaked;
-      // Food decay leaks into the water cell at the food's own position.
-      // Round-20 P1a: dragonflies previously leaked straight into the BOTTOM
-      // water cell under their x ("nutrients sink") — at 0.05/s x 400 E that
-      // is ~20 E/s per standing fly injected at coral-filter height, a
-      // fish-present-only ground-flux amplifier (reef detritus -> plant
-      // roots). Surface leakage decays in the top band before it can reach
-      // the reef, so an uneaten dragonfly no longer subsidizes the flora;
-      // eaten ones still recirculate through fish metabolism (excreta and
-      // corpses) as any prey does.
-      const leakY = fd.y;
-      ambientAdd(this.ambient, fd.x, leakY, leaked);
-      if (fd.energy <= 0 || fd.age > fd.ttl) {
-        if (fd.energy > 0) ambientAdd(this.ambient, fd.x, leakY, fd.energy);
+      // Return the remainder to the same water cell on expiry. Removing
+      // depleted flies before the spawn pass frees their slots immediately.
+      ambientAdd(this.ambient, fd.x, fd.y, leaked);
+      if (fd.energy <= (fly ? DRAGONFLY_DEPLETED : 0) || fd.age > fd.ttl) {
+        if (fd.energy > 0) ambientAdd(this.ambient, fd.x, fd.y, fd.energy);
         this.foods.splice(i, 1);
       }
     }

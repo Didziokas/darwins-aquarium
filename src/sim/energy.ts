@@ -12,13 +12,13 @@ export function lightAt(y: number, config: WorldConfig): number {
  * computed brain efficiency (derived from compiled brain size: nodes +
  * enabled edges, log-scaled, clamped 0.5..1.5). Swimming displacement is
  * recorded after integration + seek surge + terrain clamps, before the
- * free drift supplied by vents, so direct seek-surge
- * displacement is billed like any other speed instead of riding free on the
- * pre-surge velocity.
+ * free drift supplied by vents. A focused dragonfly chase in the surface
+ * band costs half the usual movement energy at the same speed.
  */
 export function moveCost(f: Fish, dt: number, config: WorldConfig): number {
   const eta = f.brain.efficiency;
-  return (config.moveCostK * (1 / eta) * 0.5 * f.mass * f.lastSpeed * f.lastSpeed) * dt;
+  const cost = (config.moveCostK * (1 / eta) * 0.5 * f.mass * f.lastSpeed * f.lastSpeed) * dt;
+  return f.surfaceChase ? cost * 0.5 : cost;
 }
 
 /** P_basal = basal * m^0.75 over dt. */
