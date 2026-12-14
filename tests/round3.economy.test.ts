@@ -495,28 +495,26 @@ describe('round3 predation: damage-only bites, costs and health', () => {
 });
 
 describe('round3 spawns: intervals, caps and bands', () => {
-  it('config defaults pin wormInterval 1200 and dragonflyInterval 720 (round-20 P1)', () => {
+  it('config defaults pin wormInterval 1200 and dragonflyInterval 480', () => {
     expect(DEFAULT_CONFIG.wormInterval).toBe(1200);
-    expect(DEFAULT_CONFIG.dragonflyInterval).toBe(720);
+    expect(DEFAULT_CONFIG.dragonflyInterval).toBe(480);
   });
 
-  it('with default intervals a dragonfly appears at tick 720 and a worm at tick 1200', () => {
+  it('with default intervals a dragonfly appears at tick 480 and a worm at tick 1200', () => {
     // maxFish/maxPlants/maxCorals 0 disable the anti-extinction maintenance spawns
     const w = new World(701, { maxFish: 0, maxPlants: 0, maxCorals: 0 });
-    for (let t = 1; t <= 719; t++) w.step();
+    for (let t = 1; t <= 479; t++) w.step();
     expect(w.foods).toHaveLength(0);
-    w.step(); // tick 720
+    w.step(); // tick 480
     expect(w.foods).toHaveLength(1);
     expect(w.foods[0].foodKind).toBe('dragonfly');
-    for (let t = 721; t <= 1199; t++) w.step();
-    // only the tick-720 dragonfly can exist by tick 1200 (the next would be
-    // at 1440); assert both the dragonfly and the worm arrived
+    for (let t = 481; t <= 1199; t++) w.step();
     w.step(); // tick 1200
-    expect(w.foods.filter((f) => f.foodKind === 'dragonfly')).toHaveLength(1);
+    expect(w.foods.filter((f) => f.foodKind === 'dragonfly')).toHaveLength(2);
     expect(w.foods.filter((f) => f.foodKind === 'worm')).toHaveLength(1);
   }, 60_000);
 
-  it('worms cap at 4 and dragonflies cap at 10 under fast spawn intervals', () => {
+  it('worms cap at 4 and dragonflies cap at 15 under fast spawn intervals', () => {
     const w = new World(702, {
       ...ISOLATED,
       wormInterval: 5,
@@ -525,7 +523,7 @@ describe('round3 spawns: intervals, caps and bands', () => {
     });
     for (let t = 0; t < 120; t++) w.step();
     expect(w.foods.filter((f) => f.foodKind === 'worm')).toHaveLength(4);
-    expect(w.foods.filter((f) => f.foodKind === 'dragonfly')).toHaveLength(10);
+    expect(w.foods.filter((f) => f.foodKind === 'dragonfly')).toHaveLength(15);
   });
 
   it('every dragonfly hovers in y in [6, WORLD_H/4] with energy 400; worms hug the ground', () => {

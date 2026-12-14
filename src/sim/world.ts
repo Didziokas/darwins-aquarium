@@ -15,6 +15,7 @@ import {
 import {
   DIET_BIN_CENTERS, ELITE_BINS, ELITE_PREPOPULATE,
   admitFishElite, admitFishFounder, coralEliteScore, dietBin, eliteAdmit, legacyFishScore, pickFishParent, plantEliteScore,
+  refreshWeakestFish,
 } from './elites';
 import type { EliteEntry } from './elites';
 import { SEED_ELITES, seededFounder } from './seed-elites';
@@ -108,7 +109,7 @@ const CORPSE_SINK_SPEED = 40;     // px/s downward until the corpse lands on the
 const ORGANIC_DECAY_RATE = 0.05;  // non-dragonfly food energy leaked per second
 const WOUND_HEAL_RATE = 0.2;      // wounds healed per second
 const WORM_CAP = 4;               // background worm cap (they spawn rarely now)
-const DRAGONFLY_CAP = 10;         // background dragonfly cap
+const DRAGONFLY_CAP = 15;         // background dragonfly cap
 const DRAGONFLY_BAND_TOP = 6;     // dragonflies live in the top visual water band
 const DRAGONFLY_BAND_BOTTOM = WORLD_H / 4;
 const WORM_SINK_SPEED = 30;       // manual cursor worms sink to the seabed at this speed
@@ -333,6 +334,8 @@ export class World {
   readonly species = new SpeciesRegistry();
   /** Elite archive, one bin per diet class (herbivore/omnivore/carnivore). */
   readonly elites: EliteEntry[][] = [[], [], []];
+  /** Scheduled arrivals and diet top-ups only. Persisted for archive rotation. */
+  immigrantCount = 0;
   /** Flora elite archives (stable, diverse stands / reef builders). */
   readonly plantElites: EliteEntry[] = [];
   readonly coralElites: EliteEntry[] = [];
@@ -969,6 +972,10 @@ export class World {
     const speed = this.rng.float(8, 22);
     f.vx = Math.cos(f.heading) * speed;
     f.vy = Math.sin(f.heading) * speed;
+    this.immigrantCount++;
+    if (this.immigrantCount % 50 === 0 && this.config.eliteSpawning && this.config.eliteFish) {
+      refreshWeakestFish(this.elites, this.immigrantCount / 50 - 1, this.rng, this.innovation);
+    }
     return f;
   }
 
@@ -1131,6 +1138,7 @@ export class World {
       h = Math.imul(h ^ bits[1], 16777619);
     };
     mix(this.tick);
+    mix(this.immigrantCount);
     for (const f of this.fish) {
       mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.ventLift); mix(f.heading); mix(f.energy);
       mix(f.autoReproAt); // round-20: overflow-repro cooldown state is sim state
@@ -1693,6 +1701,7 @@ export class World {
 
     // 8. food drift/decay (leaks energy into the water grid); worms crawl
     //    along the floor, dragonflies hover in the top band
+    let refreshFlies = 0;
     for (let i = this.foods.length - 1; i >= 0; i--) {
       const fd = this.foods[i];
       const prevX = fd.x;
@@ -1737,6 +1746,9 @@ export class World {
       // depleted flies before the spawn pass frees their slots immediately.
       ambientAdd(this.ambient, fd.x, fd.y, leaked);
       if (fd.energy <= (fly ? DRAGONFLY_DEPLETED : 0) || fd.age > fd.ttl) {
+        // Swallowed flies have zero energy. They must wait for the usual
+        // arrival interval, rather than funding an endless chain of meals.
+        if (fly && fd.energy > 0 && fd.energy <= DRAGONFLY_DEPLETED) refreshFlies++;
         if (fd.energy > 0) ambientAdd(this.ambient, fd.x, fd.y, fd.energy);
         this.foods.splice(i, 1);
       }
@@ -2029,9 +2041,10 @@ export class World {
     if (this.tick % this.config.wormInterval === 0 && worms < WORM_CAP && this.foods.length < this.config.maxFoods) {
       this.spawnWorm();
     }
-    if (this.config.dragonflySpawns
-      && this.tick % this.config.dragonflyInterval === 0 && flies < DRAGONFLY_CAP && this.foods.length < this.config.maxFoods) {
-      this.spawnDragonfly();
+    if (this.config.dragonflySpawns) {
+      const due = refreshFlies + (this.tick % this.config.dragonflyInterval === 0 ? 1 : 0);
+      const arrivals = Math.min(due, DRAGONFLY_CAP - flies, this.config.maxFoods - this.foods.length);
+      for (let i = 0; i < arrivals; i++) this.spawnDragonfly();
     }
     // anti-extinction maintenance: keep a minimal random-genome breeding
     // population. The plant/coral floors stay on the 600-tick interval; the
@@ -2600,13 +2613,36 @@ export class World {
     return best;
   }
 
-  private nearestBody(f: Fish, range: number): Corpse | undefined {
+  /** Estimate the return on the first mouthful, not the entire carcass.
+   * Account for the sinking target, time until feeding, and ongoing decay. */
+  private worthPursuing(f: Fish, c: Corpse, d2: number): boolean {
+    if (!c.body || c.energy <= 0) return false;
+    const reach = f.size * 0.8 + 4;
+    if (d2 <= reach * reach && f.cooldown === 0) return true;
+    const cfg = this.config;
+    // Cruise estimate from full thrust vs quadratic drag, plus the seek surge.
+    const cruise = Math.sqrt(1200 * f.mass / ((4 + f.size) * Math.max(0.01, cfg.drag)));
+    const speed = SEEK_SURGE_SPEED + cruise;
+    const direct = Math.max(0, Math.sqrt(d2) - reach) / speed;
+    const floor = this.groundY(c.x) - 1 - c.body.size * 0.2;
+    const y = Math.min(floor, c.y + CORPSE_SINK_SPEED * direct);
+    const travel = Math.max(0, Math.hypot(c.x - f.x, y - f.y) - reach) / speed;
+    const time = Math.max(travel, f.cooldown * DT);
+    if (c.age + time >= c.ttl) return false;
+    const meal = Math.min(c.energy - c.body.initialEnergy * time / c.ttl, 0.1 * cfg.storagePerMass * f.mass);
+    const cost = basalCost(f.mass, time, cfg) * basalMultiplier(f.toxicity, f.resistance, cfg)
+      + cfg.moveCostK * 0.5 * f.mass * speed * speed * travel / f.brain.efficiency;
+    return meal > cost && f.energy > cost;
+  }
+
+  private nearestBody(f: Fish, range: number, pursuing = false): Corpse | undefined {
     let best: Corpse | undefined;
     let limit = range * range;
     for (const c of this.corpses) {
       if (!c.body || c.energy <= 0) continue;
       const d2 = (c.x - f.x) ** 2 + (c.y - f.y) ** 2;
       if (d2 < limit || (d2 === limit && (!best || c.id < best.id))) {
+        if (pursuing && !this.worthPursuing(f, c, d2)) continue;
         best = c;
         limit = d2;
       }
@@ -2628,7 +2664,7 @@ export class World {
   }
 
   private applySeekBodies(f: Fish, dt: number): boolean {
-    const body = this.nearestBody(f, this.config.seekRange);
+    const body = this.nearestBody(f, this.config.seekRange, true);
     if (!body) return false;
     const dx = body.x - f.x;
     const dy = body.y - f.y;
@@ -2761,6 +2797,7 @@ export class World {
         if (d2 > range2 || d2 > preyD2 || (d2 === preyD2 && c.id >= preyId)) continue;
         const dot = dx * cosH + dy * sinH;
         if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
+        if (!this.worthPursuing(f, c, d2)) continue;
         preyD2 = d2;
         preyId = c.id;
         preyB = d2 > 0 ? (dy * cosH - dx * sinH) / Math.sqrt(d2) : 0;

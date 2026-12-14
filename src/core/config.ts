@@ -185,9 +185,8 @@ export const DEFAULT_CONFIG: WorldConfig = {
   minPlants: 18,
   ambientCell: 32,
   wormInterval: 1200,
-  // One 400 E dragonfly every 12 simulated seconds. Depleted flies expire
-  // after about 95 s, keeping the surface stream below its ten-fly cap.
-  dragonflyInterval: 720,
+  // One new fly every 8 s, in addition to refreshing half-spent flies.
+  dragonflyInterval: 480,
   dragonflySpawns: true,
   basal: 0.05,
   // round-14 size doubling: plant mass doubled, and basal scales with

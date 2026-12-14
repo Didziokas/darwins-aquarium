@@ -142,6 +142,7 @@ export function serializeWorld(world: World): string {
     seed: world.config.seed,
     config: { ...world.config },
     tick: world.tick,
+    immigrantCount: world.immigrantCount,
     rngState: world.rng.state(),
     innovation: {
       next: world.innovation.next,
@@ -154,6 +155,7 @@ export function serializeWorld(world: World): string {
     // without archives retain the constructor's starter population of elites.
     fishScoreVersion: FISH_SCORE_VERSION,
     fishOutputs: IO.fish.outputs,
+    dragonflyVersion: 2,
     archives: [...world.elites, world.plantElites, world.coralElites],
     vents: world.vents.map((v) => ({ ...v })),
     ambient: {
@@ -708,6 +710,10 @@ export function deserializeWorld(json: string): World {
   const rngState = intNum(d.rngState, 'rngState');
 
   const cfg = validateConfig(d.config);
+  // Update the previous default once, preserving custom intervals on reload.
+  if (d.dragonflyVersion === undefined && cfg.dragonflyInterval === 720) {
+    cfg.dragonflyInterval = DEFAULT_CONFIG.dragonflyInterval;
+  }
   const capOf = (key: 'maxFish' | 'maxPlants' | 'maxCorals' | 'maxFoods' | 'maxCorpses' | 'maxSeeds'): number =>
     typeof cfg[key] === 'number' && Number.isFinite(cfg[key]) ? cfg[key] : DEFAULT_CONFIG[key];
 
@@ -788,6 +794,7 @@ export function deserializeWorld(json: string): World {
   delete (cfg as { seed?: number }).seed; // the constructor re-applies the saved seed
   const world = new World(seed, cfg);
   world.tick = tick;
+  world.immigrantCount = d.immigrantCount === undefined ? 0 : nonNegInt(d.immigrantCount, 'immigrantCount');
   if (d.archives !== undefined) {
     if (d.fishScoreVersion !== undefined && d.fishScoreVersion !== FISH_SCORE_VERSION) fail('unsupported fish score version');
     const archives = asArray(d.archives, 'archives');

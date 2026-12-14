@@ -18,6 +18,26 @@ function contender(output: number) {
 }
 
 describe('fish archive competition', () => {
+  it('only immigrants advance the 50-arrival refresh, including across a save', () => {
+    const w = new World(98);
+    const parent = w.spawnFish(80, 90);
+    for (let i = 0; i < 50; i++) w.spawnFish(160, 90, undefined, parent.id);
+    for (let i = 0; i < 50; i++) w.spawnFish(180, 90);
+    expect(w.immigrantCount).toBe(0);
+    for (const entry of w.elites.flat()) entry.score = 50;
+    const weakest = w.elites[1][3];
+    weakest.score = 1;
+    for (let i = 0; i < 49; i++) w.spawnImmigrantFish();
+    expect(w.elites[1][3]).toBe(weakest);
+    const copy = deserializeWorld(serializeWorld(w));
+    expect(copy.immigrantCount).toBe(49);
+    w.spawnImmigrantFish(); copy.spawnImmigrantFish();
+    expect(w.elites[1][3].genome.connections).not.toEqual(weakest.genome.connections);
+    expect(w.elites[1][3].score).toBe(0);
+    expect(w.elites.flat().filter(e => e.score !== 50)).toHaveLength(1);
+    expect(copy.elites).toEqual(w.elites);
+  });
+
   it('compares intake relative to capacity and limits the benefit of a single huge meal', () => {
     const fish = contender(31);
     const large = { ...fish, maxEnergy: 5 * fish.maxEnergy, foodEnergy: 5 * fish.foodEnergy };
@@ -100,7 +120,7 @@ describe('founder looks and saved rankings', () => {
     const first = entries(new World(91));
     const next = entries(new World(92));
     expect(entries(new World(91))).toEqual(first);
-    expect(first).toHaveLength(50);
+    expect(first).toHaveLength(56);
     for (const [i, { genome: g }] of first.entries()) {
       const source = baked[i].genome;
       expect(g.appearance).not.toEqual(next[i].genome.appearance);

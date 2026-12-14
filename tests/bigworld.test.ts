@@ -257,8 +257,8 @@ describe('bigworld: cursor entry', () => {
 
   it('a manual dragonfly dropped low climbs into the top band and hovers there', { timeout: 120_000 }, () => {
     const w = new World(205, { ...QUIET, maxFish: 0 }); // fishless: prior-carrying floor fish now seek+swallow dragonflies mid-test
-    const fly = w.spawnDragonfly(320, 800); // 800 is far below the band (<= 360)
-    expect(fly.y).toBe(800);
+    const fly = w.spawnDragonfly(320, 560); // leave room to hover before half-energy replacement
+    expect(fly.y).toBe(560);
     let entered = -1;
     let prevY = fly.y;
     for (let t = 0; t < 1800 && entered < 0; t++) {
@@ -268,8 +268,8 @@ describe('bigworld: cursor entry', () => {
       prevY = fly.y;
     }
     expect(entered, 'dragonfly reaches the top band').toBeGreaterThanOrEqual(0);
-    // climb speed: 20 px/s over ~440 px -> ~1320 ticks
-    expect(entered, 'climb takes the DRAGONFLY_CLIMB_SPEED travel time').toBeGreaterThan(1000);
+    // climb speed: 20 px/s over 200 px -> ~600 ticks
+    expect(entered, 'climb takes the DRAGONFLY_CLIMB_SPEED travel time').toBeGreaterThan(590);
     // and it hovers inside the band afterwards
     for (let t = 0; t < 300; t++) {
       w.step();

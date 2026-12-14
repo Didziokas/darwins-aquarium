@@ -394,8 +394,8 @@ describe('stage1 world: ambient grid', () => {
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    // Per-diet replenishment changes the late nutrient returns.
-    expect(seen[2]).toBe(5.541921282359012e-22);
+    // The expanded founder pool changes the late nutrient returns.
+    expect(seen[2]).toBe(5.541977323037719e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

@@ -380,13 +380,10 @@ describe('behaviour: food motion', () => {
 
 describe('behaviour: dragonfly supply and minimum fish', () => {
   it(
-    'a 3600-tick fishless world accumulates >= 5 dragonflies (cap 10) while worms stay <= cap 4',
+    'a 3600-tick fishless world accumulates 7 dragonflies while worms stay <= cap 4',
     { timeout: 120_000 },
     () => {
       // maxFish 0 disables the fish maintenance top-up; plants/corals still refresh.
-      // Round-20 P1: dragonflyInterval 240 -> 720, so five spawns need 3600
-      // ticks (720/1440/2160/2880/3600) — the window extends with the cadence
-      // and the >= 5 accumulation gate stays as strong as before.
       const w = new World(3333, { maxFish: 0 });
       let maxFlies = 0;
       let maxWorms = 0;
@@ -401,7 +398,7 @@ describe('behaviour: dragonfly supply and minimum fish', () => {
         if (flies > maxFlies) maxFlies = flies;
         if (worms > maxWorms) maxWorms = worms;
       }
-      expect(maxFlies, 'dragonfly supply builds toward the cap of 10').toBeGreaterThanOrEqual(5);
+      expect(maxFlies, 'one additional fly every 480 ticks').toBe(7);
       expect(maxWorms, 'worms stay rare (cap 4)').toBeLessThanOrEqual(4);
     },
   );

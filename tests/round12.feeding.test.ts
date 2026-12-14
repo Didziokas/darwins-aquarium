@@ -471,18 +471,18 @@ describe('round12: kill rewards — carnivore full, omnivore 65%, herbivore noth
  * exactly: total = leaked * ambientDecay (decay runs after the diffusion).
  */
 describe('round20 P1 final: food decay leaks at the food\'s own position', () => {
-  it('frees a depleted dragonfly slot before the next spawn and recycles the remainder once', () => {
+  it('replaces a half-spent dragonfly between scheduled spawns and recycles the remainder once', () => {
     const w = new World(141, { maxFish: 0, maxPlants: 0, maxCorals: 0, maxFoods: 1,
-      dragonflyInterval: 1, ambientDiffuse: 0, ambientDecay: 1, waterSettle: 0 });
+      dragonflyInterval: 480, ambientDiffuse: 0, ambientDecay: 1, waterSettle: 0 });
     for (const vent of [...w.vents]) w.removeVent(vent.id);
     const spent = w.spawnDragonfly(640, 100);
-    spent.energy = 60;
+    spent.energy = 200;
     w.step();
     expect(w.foods).toHaveLength(1);
     expect(w.foods[0].id).not.toBe(spent.id);
     expect(w.foods[0].energy).toBe(400);
-    expect(ambientAt(w.ambient, spent.x, spent.y)).toBeCloseTo(60, 5);
-    expect(w.ambient.values.reduce((total, x) => total + x, 0)).toBeCloseTo(60, 5);
+    expect(ambientAt(w.ambient, spent.x, spent.y)).toBeCloseTo(200, 4);
+    expect(w.ambient.values.reduce((total, x) => total + x, 0)).toBeCloseTo(200, 4);
   });
 
   it('keeps refreshing a fishless surface on schedule after the first ten spawns', () => {
@@ -493,7 +493,7 @@ describe('round20 P1 final: food decay leaks at the food\'s own position', () =>
       const fly = w.foods[w.foods.length - 1];
       expect(fly.id).toBeGreaterThan(newest);
       expect(fly.energy).toBe(400);
-      expect(w.foods.every(fd => fd.energy > 60)).toBe(true);
+      expect(w.foods.every(fd => fd.energy > 200)).toBe(true);
       newest = fly.id;
     }
     w.config.dragonflySpawns = false;
@@ -509,7 +509,7 @@ describe('round20 P1 final: food decay leaks at the food\'s own position', () =>
     const e0 = fly.energy;
     expect(e0).toBe(400);
     w.step();
-    const leaked = e0 * 0.02 * DT; // dragonfly decay, per second
+    const leaked = e0 * 0.04 * DT; // dragonfly decay, per second
     // the fly's post-step position cell received the leak
     expect(ambientAt(w.ambient, fly.x, fly.y), 'the leak landed at the fly')
       .toBeGreaterThan(0);

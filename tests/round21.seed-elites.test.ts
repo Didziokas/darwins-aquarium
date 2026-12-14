@@ -34,16 +34,16 @@ function hasBaked(w: World, kind: 'fish' | 'plant' | 'coral'): boolean {
 }
 
 describe('round21 baked seed elite data', () => {
-  it('is version 1 with exactly 10 entries in each of the 3 fish bins and 10 plants + 10 corals (50 total)', () => {
+  it('adds two specialists per diet to the version 1 founders', () => {
     expect(SEED_ELITES.version).toBe(1);
     expect(SEED_ELITES.fish).toHaveLength(3);
     for (let bin = 0; bin < 3; bin++) {
-      expect(SEED_ELITES.fish[bin], `fish bin ${bin}`).toHaveLength(10);
+      expect(SEED_ELITES.fish[bin], `fish bin ${bin}`).toHaveLength(12);
     }
     expect(SEED_ELITES.plants).toHaveLength(10);
     expect(SEED_ELITES.corals).toHaveLength(10);
     expect(SEED_ELITES.fish.flat().length + SEED_ELITES.plants.length + SEED_ELITES.corals.length)
-      .toBe(50);
+      .toBe(56);
   });
 
   it('every fish entry is a fish in its own diet bin with zero toxicity; flora types match; all speciesId 0', () => {
@@ -103,9 +103,9 @@ describe('round21 baked seed elite data', () => {
 });
 
 describe('round21 baked elites feed the archives only through the existing option gates', () => {
-  it('default (eliteSpawning on) fills every archive to 10 with baked innovations', () => {
+  it('default (eliteSpawning on) admits all founders including the new specialists', () => {
     const w = new World(12345);
-    expect(w.elites.map((b) => b.length)).toEqual([10, 10, 10]);
+    expect(w.elites.map((b) => b.length)).toEqual([12, 12, 12]);
     expect(w.plantElites).toHaveLength(10);
     expect(w.coralElites).toHaveLength(10);
     expect(hasBaked(w, 'fish')).toBe(true);
@@ -155,8 +155,8 @@ describe('round21 baked scores are not pinned: a full bin still replaces its wor
     const bakedJsons = new Set(SEED_ELITES.fish[0].map((e) => JSON.stringify(e.genome.connections)));
     const bakedCount = () =>
       bin.filter((e) => bakedJsons.has(JSON.stringify(e.genome.connections))).length;
-    expect(bin.length, 'the bin starts below the cap with baked members').toBe(10);
-    expect(bakedCount()).toBe(10);
+    expect(bin.length, 'the bin starts below the cap with baked members').toBe(12);
+    expect(bakedCount()).toBe(12);
 
     // mutate-until-diverse fallback (the sim's own prepopulation pattern):
     // random genomes frequently sit inside the diversity distance of a member
@@ -172,13 +172,13 @@ describe('round21 baked scores are not pinned: a full bin still replaces its wor
       throw new Error('no diverse runtime candidate within the attempt budget');
     };
 
-    // fill 10 -> 20 with scored runtime candidates (appended under the cap)
+    // Fill to 20 with scored runtime candidates (appended under the cap).
     while (bin.length < ELITE_BIN_MAX) {
       const g = freshDiverse();
       expect(eliteAdmit(bin, g, 50_000 + bin.length)).toBe(true);
     }
     expect(bin, 'the archive reached the cap').toHaveLength(ELITE_BIN_MAX);
-    expect(bakedCount(), 'all baked members survived the append phase').toBe(10);
+    expect(bakedCount(), 'all baked members survived the append phase').toBe(12);
 
     // the overwrite: one more diverse candidate at a score above every baked
     // score replaces the lowest-scoring member (a score-0 baked founder)

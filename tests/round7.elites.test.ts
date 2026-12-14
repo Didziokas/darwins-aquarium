@@ -1,7 +1,7 @@
 /**
  * Round-7 elite archives and cap-safe reproduction:
  *
- * - Every world prepopulates 10 diverse fish elites per diet bin (herbivore /
+ * - Every default world prepopulates 12 diverse fish elites per diet bin (herbivore /
  *   omnivore / carnivore) plus 10 plant and 10 coral elites; bin members are
  *   pairwise farther apart than the ELITE_MIN_DISTANCE diversity gate.
  * - eliteAdmit enforces the diversity gate (> 1.0 from every member) and the
@@ -101,9 +101,9 @@ function diverseGenome(bin: readonly { genome: Genome; score: number }[], rngSee
 }
 
 describe('round7 elites: archive prepopulation', () => {
-  it('every world starts with 10 diverse fish elites per diet bin plus 10 plant and 10 coral elites', () => {
+  it('default worlds start with 12 diverse fish elites per diet bin plus 10 plant and 10 coral elites', () => {
     const w = new World(55);
-    expect(w.elites.map((b) => b.length)).toEqual([10, 10, 10]);
+    expect(w.elites.map((b) => b.length)).toEqual([12, 12, 12]);
     expect(w.plantElites).toHaveLength(10);
     expect(w.coralElites).toHaveLength(10);
     for (let bin = 0; bin < 3; bin++) {
@@ -139,11 +139,11 @@ describe('round7 elites: admission gate and cap', () => {
     const clone = cloneGenome(bin[0].genome);
     expect(eliteIsDiverse(clone, bin)).toBe(false);
     expect(eliteAdmit(bin, clone, 999)).toBe(false);
-    expect(bin).toHaveLength(10);
+    expect(bin).toHaveLength(12);
     // a fresh random genome far enough from every member is admitted
     const newcomer = diverseGenome(bin, 1000);
     expect(eliteAdmit(bin, newcomer, 100)).toBe(true);
-    expect(bin).toHaveLength(11);
+    expect(bin).toHaveLength(13);
     expect(bin[bin.length - 1].genome).toBe(newcomer);
     expect(bin[bin.length - 1].score).toBe(100);
   });

@@ -28,6 +28,22 @@ function withBody() {
 }
 
 describe('fish bodies', () => {
+  it('passes up a nearly spent body for a profitable meal farther away', () => {
+    const w = withBody();
+    const c = w.corpses[0];
+    const f = w.spawnFish(350, 300, fish(0.9, { 35: 3 }));
+    f.heading = 0;
+    f.out[9] = 1;
+    w.corpses.push({ ...c, id: 101, x: 350, y: 270, energy: 0.02 });
+    w.step();
+    expect(f.heading).toBeCloseTo(0, 9);
+    expect(f.x).toBeGreaterThan(350);
+    c.energy = 0.02;
+    f.out[0] = 0;
+    w.step();
+    expect(f.out[0]).toBe(0);
+  });
+
   it('a four-child litter cannot turn unfed offspring into food, even after growth', () => {
     const w = tank();
     const g = fish(0.5, { 29: 3, 35: 3 });

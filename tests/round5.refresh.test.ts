@@ -24,7 +24,7 @@
  *   PLANT_THINK_EVERY = 20 ticks (id % 20 === tick % 20); on non-think ticks
  *   the out vector is literally unchanged.
  * - Limits: default diet floors total 30 (floor recovery pins live in
- *   behaviour/bigworld); the worm cap is 4 and the dragonfly cap 10.
+ *   behaviour/bigworld); the worm cap is 4 and the dragonfly cap 15.
  */
 import { describe, expect, it } from 'vitest';
 import { DT, DEFAULT_CONFIG, WORLD_H, WORLD_W } from '../src/core/config';
@@ -441,12 +441,9 @@ describe('round5: limits in config', () => {
     expect(w.stats()).toMatchObject({ fish: 30, fishHerbivore: 10, fishOmnivore: 10, fishCarnivore: 10 });
   });
 
-  it('background food caps are worm 4 / dragonfly 10 (spawn intervals 1200/720)', () => {
+  it('background food intervals are 1200 for worms and 480 for flies', () => {
     expect(DEFAULT_CONFIG.wormInterval).toBe(1200);
-    // round-20 P1: the dragonfly cadence slows 240 -> 720
-    expect(DEFAULT_CONFIG.dragonflyInterval).toBe(720);
-    // behavioral cap pins live in round3.economy ('worms cap at 4 / flies 10')
-    // and behaviour ('accumulates >= 5 flies (cap 10) while worms stay <= 4')
+    expect(DEFAULT_CONFIG.dragonflyInterval).toBe(480);
   });
 
   it('bootstrap fish keep spawning with the toxin gene present but the fish toxicity field 0', () => {

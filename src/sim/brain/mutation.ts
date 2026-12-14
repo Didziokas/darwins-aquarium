@@ -66,10 +66,11 @@ export function discardPlantMutation(parent: Genome, rng: Rng): boolean {
 
 /** Structural mutation: perturb weights/toggles, add connection, add node, add/remove delta input, remove connection/node, genes.
  *  `scale` is the parent's evolvable mutation level: 1 = the historical rates,
- *  0 = no mutation at all (the caller returns a clone), 2 = double rates/SDs. */
+ *  0 = no mutation at all (the caller returns a clone), 2 = double rates/SDs.
+ *  The archive refresh alone requests 4x; probabilities saturate at 100%. */
 export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker, scale = 1): void {
   if (scale <= 0) return;
-  const s = Math.min(2, scale);
+  const s = Math.min(4, scale);
   const prob = (p: number): number => Math.min(1, p * s);
   for (const c of g.connections) {
     if (rng.next() < prob(WEIGHT_PERTURB_PROB)) {

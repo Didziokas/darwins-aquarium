@@ -1,6 +1,8 @@
 import { WORLD_W } from '../core/config';
 import type { Fish } from '../core/types';
-import { IO, type Genome } from './genome';
+import { cloneGenome, IO, type Genome, type InnovationTracker } from './genome';
+import type { Rng } from '../core/rng';
+import { mutateGenome } from './brain/mutation';
 import { createBrain } from './brain/brain';
 import { compatibilityDistance } from './brain/species';
 
@@ -164,6 +166,46 @@ function fitsFamily(bin: EliteEntry[], genome: Genome): boolean {
   }
   extendFamily(bin, family);
   return family.size < MAX_PER_FAMILY;
+}
+
+/** Rotate ties across all three diets. Mutate a copy: an archive entry can
+ * share its genome with the species registry or a saved founder. */
+export function refreshWeakestFish(bins: EliteEntry[][], round: number, rng: Rng, tracker: InnovationTracker): void {
+  const tied: { bin: EliteEntry[]; slot: number; diet: number }[] = [];
+  let lowest = Infinity;
+  for (const [diet, bin] of bins.entries()) {
+    for (const [slot, entry] of bin.entries()) {
+      if (entry.score > lowest) continue;
+      if (entry.score < lowest) tied.length = 0;
+      lowest = entry.score;
+      tied.push({ bin, slot, diet });
+    }
+  }
+  if (!tied.length) return;
+  const { bin, slot, diet } = tied[round % tied.length];
+  const source = bin[slot].genome;
+  const peers = bin.filter((_, i) => i !== slot);
+  for (let attempt = 0; ; attempt++) {
+    const genome = cloneGenome(source);
+    mutateGenome(genome, rng, tracker, 4);
+    genome.speciesId = 0;
+    genome.traits.toxicity = 0;
+    if (dietBin(genome.traits.diet) !== diet) genome.traits.diet = DIET_BIN_CENTERS[diet];
+    if (attempt < 12) {
+      const strategy = fishStrategy(genome);
+      if (peers.filter(e => fishStrategy(e.genome) === strategy).length >= MAX_PER_STRATEGY) continue;
+      if (!fitsFamily(peers, genome)) continue;
+    } else {
+      // Even if all new strategies are crowded, retain the 4x trait and
+      // appearance mutations and reuse the original controller in this slot.
+      const original = cloneGenome(source);
+      genome.nodes = original.nodes;
+      genome.connections = original.connections;
+      genome.traits.diet = source.traits.diet;
+    }
+    bin[slot] = { genome, score: 0 };
+    return;
+  }
 }
 
 /** Repair legacy archives once, keeping the strongest distinct entries first.
