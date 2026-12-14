@@ -1,4 +1,6 @@
 import { hash32 } from '../core/rng';
+import type { Vent } from '../core/types';
+import type { World } from '../sim/world';
 
 // Chunky basalt ledges, mineral deposits and a dark open throat. Each cell
 // is three tank pixels so the rim is still visible when the tank fits a phone.
@@ -27,6 +29,7 @@ const STONE: Record<string, string> = {
   s: '#e8b796', t: '#b9dbe1',
 };
 const MOUTH_Y = 37;
+const PLUME_WIDTH = 144;
 const FRAMES = 36;
 const frames: HTMLCanvasElement[] = [];
 let chimney: HTMLCanvasElement | undefined;
@@ -40,7 +43,7 @@ function surface(width: number, height: number): CanvasRenderingContext2D {
   return g;
 }
 
-export function drawChimney(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+function drawChimney(ctx: CanvasRenderingContext2D, x: number, y: number): void {
   if (!chimney) {
     const g = surface(26, ROCK.length);
     ROCK.forEach((row, py) => {
@@ -110,12 +113,43 @@ function plumeFrame(frame: number): HTMLCanvasElement {
   return g.canvas;
 }
 
-export function drawPlume(
+function drawPlume(
   ctx: CanvasRenderingContext2D, x: number, y: number, strength: number, time: number, id: number,
 ): void {
   // All vents share one bounded animation; offset their phases and scale at draw time.
   const frame = (Math.floor(time * 14) + id * 13) % FRAMES;
   const image = frames[frame] ??= plumeFrame(frame);
   const height = Math.round(Math.min(520, 120 + strength * 40));
-  ctx.drawImage(image, x - 72, y - MOUTH_Y - height, 144, height);
+  ctx.drawImage(image, x - PLUME_WIDTH / 2, y - MOUTH_Y - height, PLUME_WIDTH, height);
+}
+
+// Vents are fixed to the floor. Trace just the columns under each vent once,
+// matching the rounded pixel edge used when painting the sand.
+const waterMasks = new WeakMap<Vent, Path2D>();
+
+export function drawVent(
+  ctx: CanvasRenderingContext2D, world: World, vent: Vent, time: number, showNutrients: boolean,
+): void {
+  const x = Math.round(vent.x);
+  const y = Math.round(vent.y);
+  let mask = waterMasks.get(vent);
+  if (!mask) {
+    mask = new Path2D();
+    const left = x - PLUME_WIDTH / 2;
+    const right = left + PLUME_WIDTH;
+    mask.moveTo(left, 0);
+    for (let col = left; col < right; col++) {
+      const floor = Math.round(world.groundY(col));
+      mask.lineTo(col, floor);
+      mask.lineTo(col + 1, floor);
+    }
+    mask.lineTo(right, 0);
+    mask.closePath();
+    waterMasks.set(vent, mask);
+  }
+  ctx.save();
+  ctx.clip(mask);
+  drawChimney(ctx, x, y);
+  if (!showNutrients) drawPlume(ctx, x, y, vent.strength, time, vent.id);
+  ctx.restore();
 }

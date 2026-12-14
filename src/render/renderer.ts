@@ -17,7 +17,7 @@ import type { Rgba } from './palette';
 import { coralSprite, fishSprite, plantSprite, spriteKey } from './sprite-gen';
 import type { Sprite } from './sprite-gen';
 import { hash32 } from '../core/rng';
-import { drawChimney, drawPlume } from './vent';
+import { drawVent } from './vent';
 
 const PLANT_BUCKET = 6; // px per plant-height / coral-size sprite bucket
 const FISH_BUCKET = 2;  // px per fish-size sprite bucket (growth is gradual)
@@ -410,6 +410,9 @@ export function render(
 
   if (showNutrients) drawNutrientOverlay(world, ctx);
 
+  // The seabed masks the vents, and all living things pass in front.
+  for (const vent of world.vents) drawVent(ctx, world, vent, t, showNutrients);
+
   // Corpses: small gray shapes.
   for (const c of world.corpses) {
     const x = Math.round(c.x) - 1;
@@ -430,14 +433,6 @@ export function render(
   for (const cc of world.corals) {
     const c = creatureSprite(cc, t);
     ctx.drawImage(c, Math.round(cc.x - c.width / 2), Math.round(cc.y - c.height) + 1);
-  }
-
-  // Keep the mouth visible among plants, with passing fish in front.
-  for (const v of world.vents) {
-    const x = Math.round(v.x);
-    const y = Math.round(world.groundY(v.x));
-    drawChimney(ctx, x, y);
-    if (!showNutrients) drawPlume(ctx, x, y, v.strength, t, v.id);
   }
 
   // Foods: worms (tan squiggles), dragonflies (body + 1 px wings), larvae (dots).
