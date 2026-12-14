@@ -17,6 +17,7 @@ import {
   coralEliteScore, dietBin, eliteAdmit, eliteScore, plantEliteScore,
 } from './elites';
 import type { EliteEntry } from './elites';
+import { SEED_ELITES } from './seed-elites';
 import { SpeciesRegistry } from './brain/species';
 import type { SpeciesRosterEntry } from './brain/species';
 import { makeCoral } from './entities/coral';
@@ -438,24 +439,66 @@ export class World {
   }
 
   /**
-   * Seed every diet bin with ELITE_PREPOPULATE diverse instinct-carrying
-   * candidates (score 0: they have not lived yet, real performers displace
-   * them). Uses a dedicated seed-derived RNG so the world's rng stream is not
-   * disturbed by construction order.
+   * Seed every archive with the offline-evolved designed elites baked into
+   * `seed-elites.json` (round 21), then top up any shortfall with the original
+   * random instinct-carrying candidates. Baked genomes came out of 100k-tick
+   * observation worlds and are admitted with their evolved scores (designed
+   * founders carry score 0); the runtime never runs that evolution itself.
+   * Every load re-runs this (archives are not saved), so old saves pick up the
+   * baked elites automatically. The random fallback keeps its dedicated
+   * seed-derived RNG streams and only fills toward ELITE_PREPOPULATE.
    */
   private prepopulateElites(): void {
+    // Baked elites feed only runs where the existing elite-spawning option is
+    // enabled (master UI switch + the per-type switches). With the option off
+    // the archives fall back to the historical random prepopulation, exactly
+    // as before, and elite-derived spawns are disabled by the same switches.
+    const bakedOn = this.config.eliteSpawning;
+
+    // 1. baked designed/evolved elites, matching archive by diet bin/type
+    if (bakedOn && this.config.eliteFish) {
+      for (let bin = 0; bin < ELITE_BINS; bin++) {
+        for (const entry of SEED_ELITES.fish[bin] ?? []) {
+          const g = cloneGenome(entry.genome);
+          if (g.type !== 'fish') continue;
+          if (dietBin(g.traits.diet) !== bin) continue; // defensive: never mis-bin
+          g.speciesId = 0;
+          g.traits.toxicity = 0; // fish carry no toxin
+          eliteAdmit(this.elites[bin], g, entry.score);
+        }
+      }
+    }
+    if (bakedOn && this.config.elitePlants) {
+      for (const entry of SEED_ELITES.plants) {
+        const g = cloneGenome(entry.genome);
+        if (g.type !== 'plant') continue;
+        g.speciesId = 0;
+        eliteAdmit(this.plantElites, g, entry.score);
+      }
+    }
+    if (bakedOn && this.config.eliteCorals) {
+      for (const entry of SEED_ELITES.corals) {
+        const g = cloneGenome(entry.genome);
+        if (g.type !== 'coral') continue;
+        g.speciesId = 0;
+        eliteAdmit(this.coralElites, g, entry.score);
+      }
+    }
+
+    // 2. random fallback: only while an archive is short of the prepopulate
+    //    target (a full baked archive skips the fallback entirely)
     for (let bin = 0; bin < ELITE_BINS; bin++) {
+      if (this.elites[bin].length >= ELITE_PREPOPULATE) continue;
       // independent stream per archive (seed + type tag + bin index): one
       // shared stream let a fish-prior addition shift the flora archives and
       // thin the fishless reef (cCV 0.18, corals 4 -> 3 on seed 777)
       const rng = makeRng(hash32(this.config.seed, 0xe117, bin));
       const diet = DIET_BIN_CENTERS[bin];
-      let admitted = 0;
       let attempts = 0;
       // re-roll per slot: random genomes frequently sit within the diversity
       // distance of an existing member, and the bootstrap random share
       // produces priorless (helpless) candidates — both are discarded
-      while (admitted < ELITE_PREPOPULATE && attempts < ELITE_PREPOPULATE * 30) {
+      while (this.elites[bin].length < ELITE_PREPOPULATE && attempts < ELITE_PREPOPULATE * 30) {
         attempts++;
         let g: Genome | undefined;
         for (let attempt = 0; attempt < 8 && !g; attempt++) {
@@ -489,7 +532,7 @@ export class World {
           g.traits.vision = rng.float(0.6, 0.95);
           g.traits.resistance = rng.float(0.1, 0.4);
         }
-        if (admitted === 0) {
+        if (this.elites[bin].length === 0) {
           // surface-feeder seed: the first candidate of every archive carries a
           // strong visFood->seekDragonfly edge so surface chasing exists from
           // the start even though the bootstrap prior is deliberately weak
@@ -504,16 +547,16 @@ export class World {
             });
           }
         }
-        if (eliteAdmit(this.elites[bin], g, 0)) admitted++;
+        eliteAdmit(this.elites[bin], g, 0);
       }
     }
     for (const type of ['plant', 'coral'] as const) {
       const bin = type === 'plant' ? this.plantElites : this.coralElites;
+      if (bin.length >= ELITE_PREPOPULATE) continue;
       // flora archives draw from their own streams too (see fish-bin comment)
       const rng = makeRng(hash32(this.config.seed, type === 'plant' ? 0xe118 : 0xe119, 0));
-      let admitted = 0;
       let attempts = 0;
-      while (admitted < ELITE_PREPOPULATE && attempts < ELITE_PREPOPULATE * 60) {
+      while (bin.length < ELITE_PREPOPULATE && attempts < ELITE_PREPOPULATE * 60) {
         attempts++;
         // re-roll past the bootstrap random share so candidates carry priors
         let g: Genome | undefined;
@@ -525,10 +568,7 @@ export class World {
         // small IO makes random plant/coral genomes sit inside the diversity
         // distance of each other: mutate the candidate until it is far enough
         for (let m = 0; m < 24; m++) {
-          if (eliteAdmit(bin, g, 0)) {
-            admitted++;
-            break;
-          }
+          if (eliteAdmit(bin, g, 0)) break;
           mutateGenome(g, rng, this.innovation);
         }
       }

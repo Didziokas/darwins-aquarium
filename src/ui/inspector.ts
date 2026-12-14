@@ -57,6 +57,99 @@ const POS_COLOR = '44,232,245';   // cyan for positive weights / activations
 const NEG_COLOR = '228,59,68';    // red for negative
 const OFF_COLOR = '90,105,136';   // faint gray for disabled links
 
+export const BRAIN_POS_RGB = POS_COLOR;
+export const BRAIN_NEG_RGB = NEG_COLOR;
+export const BRAIN_OFF_RGB = OFF_COLOR;
+
+/**
+ * Link stroke: cyan = positive (excitatory) weight, red = negative
+ * (inhibitory), faint gray = disabled edge (drawn, never evaluated).
+ * Alpha rises with |weight|; `base`/`span`/`offAlpha` let the small and modal
+ * graphs keep their historical intensities.
+ */
+export function brainLinkColor(
+  enabled: boolean,
+  weight: number,
+  base = 0.25,
+  span = 0.75,
+  offAlpha = 0.18,
+): string {
+  if (!enabled) return 'rgba(' + OFF_COLOR + ',' + offAlpha.toFixed(3) + ')';
+  const alpha = Math.min(1, base + Math.min(span, Math.abs(weight) / 4));
+  return 'rgba(' + (weight >= 0 ? POS_COLOR : NEG_COLOR) + ',' + alpha.toFixed(3) + ')';
+}
+
+/**
+ * Node fill: cyan = positive activation, red = negative, alpha = |activation|.
+ * Returns null below the 0.02 visibility floor (the node then stays neutral).
+ */
+export function brainActivationColor(activation: number): string | null {
+  const intensity = Math.min(1, Math.abs(activation));
+  if (intensity <= 0.02) return null;
+  return 'rgba(' + (activation >= 0 ? POS_COLOR : NEG_COLOR) + ',' + intensity.toFixed(3) + ')';
+}
+
+/**
+ * Input label for the enlarged graph. The plant IO has 8 inputs; the round-19
+ * faunal sensors 6..8 are fishProximity / fishDensity / coralProximity (the
+ * names come from IO, never a parallel hardcoded table).
+ */
+export function brainInputLabel(type: Genome['type'], nodeId: number): string {
+  const names = IO[type].inputNames;
+  if (isDeltaInputId(nodeId)) {
+    const di = deltaInputIndex(nodeId);
+    return di >= 0 && di < names.length ? '\u0394' + names[di] : '\u0394in' + nodeId;
+  }
+  const idx = nodeId - 1;
+  return idx >= 0 && idx < names.length ? names[idx] : 'in' + nodeId;
+}
+
+/** Output label for the enlarged graph (IO order, ids inputs+1..). */
+export function brainOutputLabel(type: Genome['type'], nodeId: number): string {
+  const io = IO[type];
+  const idx = nodeId - io.inputs - 1;
+  return idx >= 0 && idx < io.outputNames.length ? io.outputNames[idx] : 'out' + nodeId;
+}
+
+/**
+ * Tick of the last think whose activations the graph is showing. Fish record
+ * `lastActivationTick` exactly; plants/corals are rooted and carry no such
+ * field, so their schedule (every 20th tick, staggered by id) is reconstructed
+ * from the world tick. 0 means no think has happened yet.
+ */
+export function brainActivationTick(e: Creature, worldTick: number): number {
+  if (e.kind === 'fish') return e.lastActivationTick;
+  const every = 20;
+  const d = (((worldTick - 1 - (e.id % every)) % every) + every) % every;
+  return Math.max(0, worldTick - d);
+}
+
+export interface EffectiveFishOutput {
+  thrust: number;
+  turn: number;
+  /** True when a seek behavior rewrote out[0]/out[1] after the last think. */
+  overridden: boolean;
+}
+
+/**
+ * The last think writes the raw thrust/turn activations into `out`, but the
+ * seek sub-steps overwrite out[0]=1 / out[1]=0 when a target locks. Comparing
+ * the output-node activations with the current `out` shows whether what the
+ * fish is actually doing differs from what the graph displays.
+ */
+export function effectiveFishOutput(e: Fish): EffectiveFishOutput {
+  const acts = e.brain.activationMap();
+  const rawThrust = acts.get(IO.fish.inputs + 1) ?? 0;
+  const rawTurn = acts.get(IO.fish.inputs + 2) ?? 0;
+  const thrust = e.out[0] ?? 0;
+  const turn = e.out[1] ?? 0;
+  return {
+    thrust,
+    turn,
+    overridden: Math.abs(rawThrust - thrust) > 0.02 || Math.abs(rawTurn - turn) > 0.02,
+  };
+}
+
 export function mountInspector(root: HTMLElement): InspectorHandle {
   const panel = document.createElement('div');
   panel.className = 'panel inspector-panel';
@@ -70,7 +163,17 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
     + '<div class="energy-bar"><div id="energy-fill" class="energy-fill"></div></div>'
     + '<div id="gene-grid" class="gene-grid"></div>'
     + '<label>brain</label>'
-    + '<canvas id="brain-canvas" width="' + BRAIN_W + '" height="' + BRAIN_H + '"></canvas>';
+    + '<canvas id="brain-canvas" width="' + BRAIN_W + '" height="' + BRAIN_H + '"></canvas>'
+    + '<div id="ins-brain-tick" class="ins-brain-note"></div>'
+    + '<div id="ins-brain-eff" class="ins-brain-note"></div>'
+    + '<div class="brain-legend">'
+    + '<span><i class="lg-link lg-link-pos"></i>excitatory weight</span>'
+    + '<span><i class="lg-link lg-link-neg"></i>inhibitory weight</span>'
+    + '<span><i class="lg-link lg-link-off"></i>disabled link</span>'
+    + '<span><i class="lg-node lg-node-pos"></i>+ activation</span>'
+    + '<span><i class="lg-node lg-node-neg"></i>\u2212 activation</span>'
+    + '<span class="brain-legend-note">intensity = magnitude</span>'
+    + '</div>';
   root.appendChild(panel);
 
   // ---- large brain popout (click the small graph to open) ----
@@ -114,7 +217,11 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
   const perfEl = panel.querySelector<HTMLElement>('#ins-perf');
   const energyFill = panel.querySelector<HTMLElement>('#energy-fill');
   const geneGrid = panel.querySelector<HTMLElement>('#gene-grid');
-  if (!kindEl || !energyFill || !geneGrid || !statusEl || !perfEl) throw new Error('inspector elements missing');
+  const brainTickEl = panel.querySelector<HTMLElement>('#ins-brain-tick');
+  const brainEffEl = panel.querySelector<HTMLElement>('#ins-brain-eff');
+  if (!kindEl || !energyFill || !geneGrid || !statusEl || !perfEl || !brainTickEl || !brainEffEl) {
+    throw new Error('inspector elements missing');
+  }
 
   // Build the gene rows once; values update in place each frame. The fish-only
   // rows (diet, biteForce) are hidden for plants/corals, which have no diet or
@@ -299,12 +406,7 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       const a = pos.get(c.from);
       const b = pos.get(c.to);
       if (!a || !b) continue;
-      if (c.enabled) {
-        const alpha = 0.25 + Math.min(0.75, Math.abs(c.weight) / 4);
-        bctx.strokeStyle = 'rgba(' + (c.weight >= 0 ? POS_COLOR : NEG_COLOR) + ',' + alpha.toFixed(3) + ')';
-      } else {
-        bctx.strokeStyle = 'rgba(' + OFF_COLOR + ',0.18)';
-      }
+      bctx.strokeStyle = brainLinkColor(c.enabled, c.weight);
       bctx.lineWidth = 1;
       bctx.beginPath();
       bctx.moveTo(a.x + NODE_R, a.y);
@@ -320,10 +422,9 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       bctx.arc(p.x, p.y, NODE_R, 0, Math.PI * 2);
       bctx.fill();
       if (live) {
-        const v = acts.get(n.id) ?? 0;
-        const intensity = Math.min(1, Math.abs(v));
-        if (intensity > 0.02) {
-          bctx.fillStyle = 'rgba(' + (v >= 0 ? POS_COLOR : NEG_COLOR) + ',' + intensity.toFixed(3) + ')';
+        const fill = brainActivationColor(acts.get(n.id) ?? 0);
+        if (fill) {
+          bctx.fillStyle = fill;
           bctx.beginPath();
           bctx.arc(p.x, p.y, NODE_R, 0, Math.PI * 2);
           bctx.fill();
@@ -382,22 +483,6 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
     }
   }
 
-  function inputName(genome: Genome, node: NodeGene): string {
-    const names = IO[genome.type].inputNames;
-    if (isDeltaInputId(node.id)) {
-      const di = deltaInputIndex(node.id);
-      return di >= 0 && di < names.length ? '\u0394' + names[di] : '\u0394in' + node.id;
-    }
-    const idx = node.id - 1;
-    return idx >= 0 && idx < names.length ? names[idx] : 'in' + node.id;
-  }
-
-  function outputName(genome: Genome, node: NodeGene): string {
-    const io = IO[genome.type];
-    const idx = node.id - io.inputs - 1;
-    return idx >= 0 && idx < io.outputNames.length ? io.outputNames[idx] : 'out' + node.id;
-  }
-
   function drawModalBrain(e: Creature): void {
     const genome = e.genome;
     const scale = modalScale || 1;
@@ -411,14 +496,8 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       const a = pos.get(c.from);
       const b = pos.get(c.to);
       if (!a || !b) continue;
-      if (c.enabled) {
-        const alpha = 0.22 + Math.min(0.7, Math.abs(c.weight) / 4);
-        mctx.strokeStyle = 'rgba(' + (c.weight >= 0 ? POS_COLOR : NEG_COLOR) + ',' + alpha.toFixed(3) + ')';
-        mctx.lineWidth = 1.2;
-      } else {
-        mctx.strokeStyle = 'rgba(' + OFF_COLOR + ',0.15)';
-        mctx.lineWidth = 1;
-      }
+      mctx.strokeStyle = brainLinkColor(c.enabled, c.weight, 0.22, 0.7, 0.15);
+      mctx.lineWidth = c.enabled ? 1.2 : 1;
       mctx.beginPath();
       mctx.moveTo(a.x, a.y);
       mctx.lineTo(b.x, b.y);
@@ -433,10 +512,9 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       mctx.arc(p.x, p.y, MODAL_NODE_R, 0, Math.PI * 2);
       mctx.fill();
       if (live) {
-        const v = acts.get(n.id) ?? 0;
-        const intensity = Math.min(1, Math.abs(v));
-        if (intensity > 0.02) {
-          mctx.fillStyle = 'rgba(' + (v >= 0 ? POS_COLOR : NEG_COLOR) + ',' + intensity.toFixed(3) + ')';
+        const fill = brainActivationColor(acts.get(n.id) ?? 0);
+        if (fill) {
+          mctx.fillStyle = fill;
           mctx.beginPath();
           mctx.arc(p.x, p.y, MODAL_NODE_R, 0, Math.PI * 2);
           mctx.fill();
@@ -457,11 +535,11 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
       if (n.type === 'input') {
         mctx.textAlign = 'right';
         mctx.fillStyle = '#8b9bb4';
-        mctx.fillText(inputName(genome, n), p.x - MODAL_NODE_R - 8, p.y);
+        mctx.fillText(brainInputLabel(genome.type, n.id), p.x - MODAL_NODE_R - 8, p.y);
       } else if (n.type === 'output') {
         mctx.textAlign = 'left';
         mctx.fillStyle = '#c0cbdc';
-        mctx.fillText(outputName(genome, n), p.x + MODAL_NODE_R + 8, p.y);
+        mctx.fillText(brainOutputLabel(genome.type, n.id), p.x + MODAL_NODE_R + 8, p.y);
       } else {
         mctx.textAlign = 'center';
         mctx.fillStyle = '#8b9bb4';
@@ -527,6 +605,28 @@ export function mountInspector(root: HTMLElement): InspectorHandle {
         perfEl.textContent = '';
       }
       energyFill.style.width = (Math.max(0, Math.min(1, e.energy / e.maxEnergy)) * 100).toFixed(1) + '%';
+      // Brain age: the graph always shows the LAST think, not the current
+      // tick — fish think every 2nd tick, plants/corals every 20th, while the
+      // inspector repaints at 10 Hz.
+      const actTick = brainActivationTick(e, world.tick);
+      const stale = Math.max(0, world.tick - actTick);
+      brainTickEl.textContent = actTick > 0
+        ? 'activations tick ' + actTick + ' (' + stale + 't old) \u00b7 fish think every 2, flora every 20'
+        : 'activations: none yet \u00b7 fish think every 2, flora every 20';
+      // Seek sub-steps overwrite out[0]/out[1] after the think: show the
+      // effective thrust/turn and flag when they differ from the graph.
+      if (e.kind === 'fish') {
+        const eff = effectiveFishOutput(e);
+        brainEffEl.style.display = '';
+        brainEffEl.textContent = 'effective thrust ' + eff.thrust.toFixed(2)
+          + ' \u00b7 turn ' + eff.turn.toFixed(2)
+          + (eff.overridden ? ' \u00b7 seek override' : '');
+        brainEffEl.classList.toggle('ins-brain-override', eff.overridden);
+      } else {
+        brainEffEl.style.display = 'none';
+        brainEffEl.classList.remove('ins-brain-override');
+        brainEffEl.textContent = '';
+      }
       drawGenes(e.genome, e.kind === 'fish', e.kind === 'plant');
       drawBrain(e.genome, e);
       if (modalOpen) drawModalBrain(e);

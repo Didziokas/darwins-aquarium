@@ -348,6 +348,64 @@ label {
   cursor: pointer;
 }
 
+/* Compact brain legend + activation/override notes (round 21). */
+.ins-brain-note {
+  color: #8b9bb4;
+  font-size: 10px;
+  line-height: 1.35;
+  margin: 3px 0 0;
+  white-space: normal;
+}
+
+.ins-brain-note.ins-brain-override {
+  color: #ffd166;
+}
+
+.brain-legend {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 6px;
+  row-gap: 2px;
+  margin: 4px 0 2px;
+  color: #8b9bb4;
+  font-size: 9px;
+  line-height: 1.3;
+}
+
+.brain-legend span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.brain-legend i {
+  flex: 0 0 auto;
+  display: inline-block;
+  width: 12px;
+  height: 2px;
+  background: #5a6988;
+}
+
+.brain-legend i.lg-node {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid #3a4466;
+}
+
+.brain-legend i.lg-link-pos { background: rgba(44, 232, 245, 0.9); }
+.brain-legend i.lg-link-neg { background: rgba(228, 59, 68, 0.9); }
+.brain-legend i.lg-link-off { background: rgba(90, 105, 136, 0.45); }
+.brain-legend i.lg-node-pos { background: rgba(44, 232, 245, 0.85); }
+.brain-legend i.lg-node-neg { background: rgba(228, 59, 68, 0.85); }
+
+.brain-legend .brain-legend-note {
+  grid-column: 1 / -1;
+  color: #6f7d95;
+}
+
 /* ---- large brain popout (click the inspector graph) ---- */
 
 .brain-modal {
