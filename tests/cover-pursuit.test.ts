@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { World } from '../src/sim/world';
+import { TICK_HZ } from '../src/core/config';
+import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
 import { makeGenome } from './stage2.helpers';
 
 function fixture(bite = false) {
@@ -67,5 +69,125 @@ describe('cover and pursuit', () => {
     expect(target.hiding).toBe(false);
     expect(target.wounds).toBeGreaterThan(0);
     expect(hunter.preyEnergy).toBeGreaterThan(0);
+  });
+});
+
+describe('crowded shelters', () => {
+  function family(seed: number) {
+    const w = new World(seed, { minFish: 0, minPlants: 0, maxCorals: 0, light: 0, plantBasal: 0 });
+    const p = w.spawnPlant(800, 0, makeGenome('plant', {
+      inputs: 8, outputs: 4, conns: [], appearance: { bushiness: 1 },
+    }));
+    const fish = () => makeGenome('fish', { inputs: 25, outputs: 9, conns: [] });
+    const parent = w.spawnFish(p.x, p.y - p.height, fish());
+    for (let i = 0; i < 5; i++) w.spawnFish(parent.x, parent.y, fish(), parent.id, parent.size / 2);
+    return w;
+  }
+
+  const winners = (w: World) => w.fish.filter(f => f.hiding).map(f => f.id).sort((a, b) => a - b);
+
+  it('shares three slots between parent and offspring independent of array order', () => {
+    const timesHidden = [0, 0, 0, 0, 0, 0];
+    for (let seed = 0; seed < 80; seed++) {
+      const w = family(seed);
+      w.step();
+      const first = winners(w);
+      expect(first).toHaveLength(3);
+      w.fish.forEach((f, i) => { if (f.hiding) timesHidden[i]++; });
+      w.fish.reverse();
+      w.step();
+      expect(winners(w)).toEqual(first);
+    }
+    // Both the parent and each child should win and lose across seeds.
+    for (const n of timesHidden) expect(n).toBeGreaterThan(20);
+    for (const n of timesHidden) expect(n).toBeLessThan(60);
+  });
+
+  it('holds a draw between rotations, including after reload, and fills vacated slots', () => {
+    const w = family(87);
+    w.step();
+    const first = winners(w);
+    for (let i = 1; i < 3 * TICK_HZ; i++) {
+      w.step();
+      expect(winners(w)).toEqual(first);
+    }
+    const loaded = deserializeWorld(serializeWorld(w));
+    w.step();
+    loaded.step();
+    expect(winners(w)).not.toEqual(first);
+    expect(winners(w)).toEqual(winners(loaded));
+    const leaving = w.fish.find(f => f.hiding)!;
+    leaving.y = 100;
+    w.step();
+    expect(leaving.hiding).toBe(false);
+    expect(winners(w)).toHaveLength(3);
+  });
+
+  it('gives a separate coral its own three slots, and overlapping cover only one draw per fish', () => {
+    const w = family(18);
+    w.config.maxCorals = 2;
+    w.spawnPlant(w.plants[0].x, 0, makeGenome('plant', {
+      inputs: 8, outputs: 4, conns: [], appearance: { bushiness: 1 },
+    }));
+    const coral = w.spawnCoral(1600, 0, makeGenome('coral', {
+      inputs: 5, outputs: 3, conns: [], traits: { size: 1 },
+    }));
+    for (let i = 0; i < 5; i++) w.spawnFish(coral.x, coral.y - 15, makeGenome('fish', {
+      inputs: 25, outputs: 9, conns: [],
+    }));
+    w.step();
+    expect(w.fish.slice(0, 6).filter(f => f.hiding)).toHaveLength(3);
+    expect(w.fish.slice(6).filter(f => f.hiding)).toHaveLength(3);
+  });
+
+  it('ignores a full crown for cover sensing and steering until a spot opens', () => {
+    const w = family(18);
+    w.fish.length = 3;
+    const p = w.plants[0];
+    // Inside the outer leaves but too far from the center to hide yet.
+    const seeker = w.spawnFish(p.x - 33, p.y - p.height + 8, makeGenome('fish', {
+      inputs: 25, outputs: 9, conns: [], biases: { 30: 5 },
+    }));
+    seeker.heading = 0;
+    for (let i = 0; i < 2; i++) w.step();
+    const inputs = seeker.brain.activationMap();
+    expect(seeker.hiding).toBe(false);
+    expect(inputs.get(3), 'visCover').toBe(0);
+    expect(inputs.get(8), 'bearCover').toBe(0);
+    expect(inputs.get(1), 'the plant is still edible').toBeGreaterThan(0);
+    expect(seeker.heading).toBe(0);
+    w.fish[0].y = 100;
+    for (let i = 0; i < 2; i++) w.step();
+    expect(seeker.brain.activationMap().get(3)).toBeGreaterThan(0);
+    expect(seeker.heading).toBeLessThan(0);
+  });
+
+  it('chooses a weaker available shelter instead of steering toward a full coral', () => {
+    const w = new World(12, { minFish: 0, minPlants: 0 });
+    const coral = w.spawnCoral(800, 0, makeGenome('coral', {
+      inputs: 5, outputs: 3, conns: [], traits: { size: 1 },
+    }));
+    for (let i = 0; i < 3; i++) w.spawnFish(coral.x, coral.y - 10, makeGenome('fish', {
+      inputs: 25, outputs: 9, conns: [],
+    }));
+    // At 60 px the coral contributes 2.5, below this fish's threshold of 4.
+    const seeker = w.spawnFish(coral.x, coral.y - 60, makeGenome('fish', {
+      inputs: 25, outputs: 9, conns: [], traits: { size: 2 }, biases: { 30: 5 },
+    }));
+    seeker.heading = 0;
+    seeker.out[4] = 1;
+    w.step();
+    expect(winners(w)).toHaveLength(3);
+    expect(seeker.hiding).toBe(false);
+    expect(seeker.heading).toBe(0);
+    const p = w.spawnPlant(coral.x + 5, 0, makeGenome('plant', {
+      inputs: 8, outputs: 4, conns: [],
+    }));
+    // Position the plant's crown just above the seeker, opposite the coral.
+    p.height = p.y - seeker.y + 14;
+    p.foliageRadius = 4 + p.height * 0.25;
+    w.step();
+    expect(seeker.hiding).toBe(false);
+    expect(seeker.heading).toBeLessThan(0);
   });
 });

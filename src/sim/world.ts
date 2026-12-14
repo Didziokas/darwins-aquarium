@@ -231,6 +231,8 @@ const SPATIAL_CELL = 96;
 const MAX_CORAL_SIZE = 60;  // 12 + size*48 (doubled from 6 + size*24)
 const MAX_PLANT_HEIGHT = 360; // 80 + bushiness*280 (doubled from 40 + bushiness*140)
 const MAX_FOLIAGE_RADIUS = 4 + MAX_PLANT_HEIGHT * 0.25; // 94
+const SHELTER_CAPACITY = 3;
+const SHELTER_DRAW_TICKS = 3 * TICK_HZ;
 // Cell size for the flora/food/seed indexes.
 const FLORA_CELL = 128;
 // Bitset words covering an entity index: 32 entries per word.
@@ -368,6 +370,9 @@ export class World {
   private plantCand: Int32Array;
   private coralCand: Int32Array;
   private coralBits: Uint32Array;
+  // Scratch shared between cover passes. Slots hold fish array indices.
+  private shelterSlots = new Int32Array(2 * (PANEL_CAP_MAX + SCRATCH_MARGIN) * SHELTER_CAPACITY);
+  private shelterRank = new Uint32Array(PANEL_CAP_MAX + SCRATCH_MARGIN);
   // dragonflies swallowed this tick: they stay in the array (indices stable
   // for the hash) until step 8 removes them like any energy<=0 food, but
   // later seekers/biters must not see them. An epoch-stamped mark gives an
@@ -942,19 +947,16 @@ export class World {
     const ty = this.rng.float(40, Math.max(41, this.groundY(tx) - 40));
     let edge = Math.floor(this.rng.float(0, 4)); // 0 left, 1 right, 2 top, 3 bottom
     const f = this.spawnFish(0, 0);
-    // Classify the actual offspring after mutation, using the same boundaries
-    // as stats(). Redirect the opposite edge without rerolling the genome.
-    const diet = f.genome.traits.diet;
-    const herbivore = diet <= DIET_PREY_MIN;
-    const carnivore = diet > DIET_PLANT_MAX;
+    // Only herbivores enter near the bottom by preference. All four edges
+    // and the full water column are available to omnivores and carnivores.
+    const herbivore = f.genome.traits.diet <= DIET_PREY_MIN;
     if (herbivore && edge === 2) edge = 3;
-    if (carnivore && edge === 3) edge = 2;
     const margin = Math.min(WORLD_W / 2, 2 + f.size / 2);
     if (edge === 0) f.x = margin;
     else if (edge === 1) f.x = WORLD_W - margin;
     else f.x = this.rng.float(Math.max(40, margin), WORLD_W - Math.max(40, margin));
     const low = herbivore ? 2 * WORLD_H / 3 : 0;
-    const high = carnivore ? WORLD_H / 3 : this.groundY(f.x);
+    const high = this.groundY(f.x);
     const inset = Math.min(margin, (high - low) / 2);
     const top = low + inset;
     const bottom = high - inset;
@@ -1218,21 +1220,9 @@ export class World {
       if (f.bites && this.tick - f.lastBiteTick > CREDIT_TICKS) f.bites = undefined;
       this.fishHash.insert(i, f.x, f.y);
     }
-    this.plantHash.clear();
     const plantArr = this.plants;
-    let coverTop = WORLD_H;
-    for (let i = 0; i < plantArr.length; i++) {
-      const p = plantArr[i];
-      this.insertPlantStem(i, p);
-      coverTop = Math.min(coverTop, p.y - p.height - p.foliageRadius);
-    }
-    this.coralHash.clear();
     const coralArr = this.corals;
-    for (let i = 0; i < coralArr.length; i++) {
-      const c = coralArr[i];
-      this.coralHash.insert(i, c.x, c.y);
-      coverTop = Math.min(coverTop, c.y - 2 * c.size);
-    }
+    const coverTop = this.indexCover();
     this.foodHash.clear();
     const foodArr = this.foods;
     for (let i = 0; i < foodArr.length; i++) {
@@ -1252,9 +1242,7 @@ export class World {
       this.foodEatenStamp.fill(0);
       this.foodEpoch = 1;
     }
-    for (const f of fishArr) {
-      f.hiding = f.y >= coverTop && this.computeHiding(f);
-    }
+    this.assignShelters(coverTop);
 
     // 3. brains think on staggered schedules (outputs persist between thinks)
     for (const f of this.fish) {
@@ -1337,23 +1325,21 @@ export class World {
       // Apply the current after recording powered movement. Its velocity is
       // kept separate so neither this tick nor later ticks bill for drift.
       applyVentLift(f, this.vents, time, dt);
-      // Fish may cross into cover between the chase and direct bite passes.
-      // Refresh here so later hunters and the renderer see the new position.
-      f.hiding = f.y >= coverTop && this.computeHiding(f);
+    }
+    // Resolve the whole school together after movement, before direct bites.
+    this.assignShelters(coverTop);
+    const birthsAfterMovement = this.births;
+    const deathsAfterMovement = this.deaths;
+    this.fishLiveHash.clear();
+    for (let i = 0; i < fishArr.length; i++) {
+      const f = fishArr[i];
+      this.fishLiveHash.insert(i, f.x, f.y);
       // idle watch: a non-hiding fish below the speed threshold accumulates
       // idle time and dies at idleDeathSeconds (step 14); movement or hiding
       // resets the timer
       if (f.hiding) f.idleTime = 0;
       else if (Math.sqrt(f.vx * f.vx + f.vy * f.vy) < this.config.idleSpeedThreshold) f.idleTime += dt;
       else f.idleTime = 0;
-    }
-    // live fish index for the post-movement scans (coral stings, mate search,
-    // seed eating): exact current positions; newborn fish are inserted on
-    // spawn, so the step-7 repro loop and step-8b seed eating both see them
-    this.fishLiveHash.clear();
-    for (let i = 0; i < fishArr.length; i++) {
-      const f = fishArr[i];
-      this.fishLiveHash.insert(i, f.x, f.y);
     }
 
     const canSettle = this.hasFloraHabitat();
@@ -2229,6 +2215,11 @@ export class World {
     if (this.tick % IMMIGRANT_INTERVAL === 0 && this.fish.length < this.config.maxFish) {
       this.spawnImmigrantFish();
     }
+    // Include newborns in the same draw as their parents on the birth tick.
+    // Deaths can also vacate a slot or remove a shelter from the spatial index.
+    if (this.births !== birthsAfterMovement || this.deaths !== deathsAfterMovement) {
+      this.assignShelters(this.indexCover());
+    }
   }
 
   /** Shared nutrient budget for spores and drifting seeds. Reprice each
@@ -2353,15 +2344,66 @@ export class World {
     return Math.max(minShade, Math.min(1, shade));
   }
 
-  /**
-   * Aggregate coverage hiding: a fish is hidden when the summed cover of all
-   * nearby plants and corals reaches 0.6 + size/20 (size-compensated). One dense plant can hide a
-   * small fish; several sources together can hide a larger one. Candidates are
-   * summed in ascending array index (plants then corals) so the floating sum
-   * matches the old full scans exactly.
-   */
-  private computeHiding(f: Fish): boolean {
+  private indexCover(): number {
+    let top = WORLD_H;
+    this.plantHash.clear();
+    for (let i = 0; i < this.plants.length; i++) {
+      const p = this.plants[i];
+      this.insertPlantStem(i, p);
+      top = Math.min(top, p.y - p.height - p.foliageRadius);
+    }
+    this.coralHash.clear();
+    for (let i = 0; i < this.corals.length; i++) {
+      const c = this.corals[i];
+      this.coralHash.insert(i, c.x, c.y);
+      top = Math.min(top, c.y - 2 * c.size);
+    }
+    return top;
+  }
+
+  /** Draw by stable ID, independent of fish order, age and lineage. Keep
+   * the best three ranks per shelter without sorting or consuming sim RNG.
+   * Reusing the draw for three seconds avoids flicker and survives reloads. */
+  private assignShelters(coverTop: number): void {
+    const round = Math.floor((this.tick - 1) / SHELTER_DRAW_TICKS);
+    const slots = this.shelterSlots;
+    slots.fill(-1, 0, (this.plants.length + this.corals.length) * SHELTER_CAPACITY);
+    for (let i = 0; i < this.fish.length; i++) {
+      const f = this.fish[i];
+      f.hiding = false;
+      if (f.y < coverTop) continue;
+      const shelter = this.primaryShelter(f);
+      if (shelter < 0) continue;
+      const rank = hash32(this.config.seed, round, f.id);
+      this.shelterRank[i] = rank;
+      const start = shelter * SHELTER_CAPACITY;
+      let worst = start;
+      for (let j = start; j < start + SHELTER_CAPACITY; j++) {
+        if (slots[j] < 0) { worst = j; break; }
+        if (this.shelterRank[slots[j]] > this.shelterRank[slots[worst]]) worst = j;
+      }
+      const previous = slots[worst];
+      if (previous >= 0) {
+        if (rank >= this.shelterRank[previous]) continue;
+        this.fish[previous].hiding = false;
+      }
+      slots[worst] = i;
+      f.hiding = true;
+    }
+  }
+
+  private shelterFull(index: number): boolean {
+    // The draw fills slots left to right before replacing lower ranks.
+    return this.shelterSlots[(index + 1) * SHELTER_CAPACITY - 1] !== -1;
+  }
+
+  /** Aggregate cover determines eligibility. In overlapping foliage each
+   * fish competes for just the strongest contributor, with stable ID ties. */
+  private primaryShelter(f: Fish): number {
     let cover = 0;
+    let strongest = 0;
+    let shelter = -1;
+    let bestId = Infinity;
     const pn = this.queryPlantsSorted(f.x, f.y, MAX_FOLIAGE_RADIUS);
     const plants = this.plants;
     for (let i = 0; i < pn; i++) {
@@ -2370,7 +2412,13 @@ export class World {
       const dy = f.y - (p.y - p.height); // foliage center, not the root
       const d = Math.sqrt(dx * dx + dy * dy);
       const contrib = (p.height / 30) * Math.max(0, 1 - d / p.foliageRadius);
-      if (contrib > 0) cover += contrib;
+      if (contrib <= 0) continue;
+      cover += contrib;
+      if (contrib > strongest || (contrib === strongest && p.id < bestId)) {
+        strongest = contrib;
+        bestId = p.id;
+        shelter = this.plantCand[i];
+      }
     }
     const cn = this.queryCoralsSorted(f.x, f.y, MAX_CORAL_SIZE * 2);
     const corals = this.corals;
@@ -2380,9 +2428,15 @@ export class World {
       const dy = f.y - c.y;
       const d = Math.sqrt(dx * dx + dy * dy);
       const contrib = (c.size / 12) * Math.max(0, 1 - d / (c.size * 2));
-      if (contrib > 0) cover += contrib;
+      if (contrib <= 0) continue;
+      cover += contrib;
+      if (contrib > strongest || (contrib === strongest && c.id < bestId)) {
+        strongest = contrib;
+        bestId = c.id;
+        shelter = plants.length + this.coralCand[i];
+      }
     }
-    return cover >= 0.6 + f.size / 20;
+    return cover >= 0.6 + f.size / 20 ? shelter : -1;
   }
 
   private breakCover(f: Fish): void {
@@ -2702,7 +2756,8 @@ export class World {
         if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
       }
       const bearing = d2 > 0 ? (dy * cosH - rdx * sinH) / Math.sqrt(d2) : 0;
-      if (d2 < coverD2 || (d2 === coverD2 && t.id < coverId)) {
+      // Occupied plants remain visible as food, but not as available cover.
+      if ((d2 < coverD2 || (d2 === coverD2 && t.id < coverId)) && !this.shelterFull(this.plantCand[i])) {
         coverD2 = d2;
         coverId = t.id;
         coverB = bearing;
@@ -2920,11 +2975,8 @@ export class World {
   }
 
   /**
-   * seekHide: unhidden fish steer toward the highest-cover plant or coral by
-   * up to 2 rad/s. Selection is by (contribution, lowest id), which is scan
-   * order independent. Candidates are pre-queried by the movement caller at
-   * max(seekRange, max coral cover) — a superset of the max cover radii — and
-   * filtered by the exact contribution predicate below.
+   * seekHide: steer toward the strongest available plant or coral. Ignore
+   * occupied shelters before ranking so a weaker free one can still win.
    */
   private applySeekHide(f: Fish, dt: number, plantPn: number, coralCn: number): void {
     if (f.out[OUT_FISH_SEEK] <= 0.5 || f.hiding) return;
@@ -2934,6 +2986,7 @@ export class World {
     let by = 0;
     const plants = this.plants;
     for (let i = 0; i < plantPn; i++) {
+      if (this.shelterFull(this.plantCand[i])) continue;
       const p = plants[this.plantCand[i]];
       const dx = p.x - f.x;
       const dy = p.y - p.height - f.y;
@@ -2952,6 +3005,7 @@ export class World {
     }
     const corals = this.corals;
     for (let i = 0; i < coralCn; i++) {
+      if (this.shelterFull(plants.length + this.coralQ[i])) continue;
       const c = corals[this.coralQ[i]];
       const dx = c.x - f.x;
       const dy = c.y - f.y;

@@ -22,11 +22,12 @@ function world(minFish: number, maxFish: number): World {
 }
 
 describe('round14 immigration stream (1 fish per 600 ticks)', () => {
-  it('places floor immigrants in their diet bands while omnivores can enter midwater', () => {
+  it('admits carnivores across all depths, including the seabed, and herbivores in the bottom third', () => {
     const w = world(240, 240);
     w.step();
     let grazers = 0;
-    let predators = 0;
+    const predatorDepths = new Set<number>();
+    let seabedPredators = 0;
     let midwaterOmnivores = 0;
     for (const f of w.fish) {
       expect(f.y - f.size / 2).toBeGreaterThanOrEqual(0);
@@ -35,12 +36,13 @@ describe('round14 immigration stream (1 fish per 600 ticks)', () => {
         grazers++;
         expect(f.y - f.size / 2).toBeGreaterThanOrEqual(2 * WORLD_H / 3);
       } else if (f.genome.traits.diet > 0.67) {
-        predators++;
-        expect(f.y + f.size / 2).toBeLessThanOrEqual(WORLD_H / 3);
+        predatorDepths.add(Math.floor(f.y * 3 / WORLD_H));
+        if (w.groundY(f.x) - f.y - f.size / 2 < 3) seabedPredators++;
       } else if (f.y > WORLD_H / 3 && f.y < 2 * WORLD_H / 3) midwaterOmnivores++;
     }
     expect(grazers).toBeGreaterThan(0);
-    expect(predators).toBeGreaterThan(0);
+    expect(predatorDepths).toEqual(new Set([0, 1, 2]));
+    expect(seabedPredators).toBeGreaterThan(0);
     expect(midwaterOmnivores).toBeGreaterThan(0);
   });
 
