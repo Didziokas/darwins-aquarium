@@ -133,16 +133,13 @@ export const EYE_PUPIL: Rgba = hexToRgba('181425');
 export const EYE_HIGHLIGHT: Rgba = hexToRgba('ffffff');
 export const EYE_SCLERA: Rgba = hexToRgba('c0cbdc');
 
-/** Water background bands, top (light) to bottom (deep navy). */
+/** Dark reference colors for the sprite test gallery. */
 export const WATER_BANDS: readonly Rgba[] = [
   hexToRgba('124e89'),
   hexToRgba('193c3e'),
   hexToRgba('262b44'),
   hexToRgba('181425'),
 ];
-
-/** Color shafts are tinted toward. */
-export const WATER_SHAFT: Rgba = hexToRgba('2ce8f5');
 
 /** Sand floor: three tones light-to-dark plus the two speckle tones. */
 export const SAND_TONES: readonly Rgba[] = [

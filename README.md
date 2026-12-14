@@ -15,6 +15,8 @@ Watch fish forage, hide, hunt and reproduce in a living pixel-art ecosystem. Eac
 
 Use **Hide UI** or `H` for an unobstructed view. **Show UI** brings the controls back.
 
+The **Sunlit Lagoon** background is generated from the world seed. Pixelated sunbeams sway beneath shimmering surface ripples, and suspended particles drift through the water. The animation follows simulation time and freezes on pause.
+
 ## How evolution works
 
 - **Brains:** NEAT-style networks turn sensory inputs into actions. Offspring can inherit different weights, connections and nodes. Larger networks cost more energy to run.

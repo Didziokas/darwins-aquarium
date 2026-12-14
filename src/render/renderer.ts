@@ -1,5 +1,5 @@
 /**
- * Canvas renderer: precomputed water background, environment props, and
+ * Canvas renderer: animated water background, environment props, and
  * cached-sprite drawing for plants/corals/fish. All draw positions are
  * integers; imageSmoothingEnabled stays under main.ts control.
  */
@@ -9,122 +9,16 @@ import type { Genome } from '../sim/genome';
 import type { Fish, Plant, Coral } from '../core/types';
 import { coralFrame, fishFrame, plantFrame } from './animation';
 import {
-  CORPSE_TONES, DRAGONFLY_BODY, DRAGONFLY_WING, LARVA_TONE, SAND_SPECKLE_DARK,
-  SAND_SPECKLE_LIGHT, SAND_TONES, SELECTION_COLOR,
-  WATER_BANDS, WATER_SHAFT, hexToRgba,
+  CORPSE_TONES, DRAGONFLY_BODY, DRAGONFLY_WING, LARVA_TONE, SAND_TONES, SELECTION_COLOR, hexToRgba,
 } from './palette';
 import type { Rgba } from './palette';
 import { coralSprite, fishSprite, plantSprite, spriteKey } from './sprite-gen';
 import type { Sprite } from './sprite-gen';
-import { hash32 } from '../core/rng';
+import { drawBackground } from './background';
 import { drawVent } from './vent';
 
 const PLANT_BUCKET = 6; // px per plant-height / coral-size sprite bucket
 const FISH_BUCKET = 2;  // px per fish-size sprite bucket (growth is gradual)
-
-// ---- background -----------------------------------------------------------
-
-const bgCache = new Map<number, HTMLCanvasElement>();
-
-function mix(a: Rgba, b: Rgba, t: number): Rgba {
-  return [
-    Math.round(a[0] + (b[0] - a[0]) * t),
-    Math.round(a[1] + (b[1] - a[1]) * t),
-    Math.round(a[2] + (b[2] - a[2]) * t),
-    255,
-  ];
-}
-
-/**
- * Water bands above the terrain, then sand from the groundY(x) curve down to
- * the bottom: 1 px light rim on the curve's top edge, three sand tones with
- * dithered boundaries, deterministic speckles and 2 px pebbles. Cached per
- * terrain seed (ground curves are pure functions of the seed).
- */
-function background(seed: number, groundAt: (x: number) => number): HTMLCanvasElement {
-  const hit = bgCache.get(seed);
-  if (hit) return hit;
-  const c = document.createElement('canvas');
-  c.width = WORLD_W;
-  c.height = WORLD_H;
-  const g = c.getContext('2d');
-  if (!g) throw new Error('2d context unavailable');
-  const img = g.createImageData(WORLD_W, WORLD_H);
-  const d = img.data;
-
-  const b1 = Math.round(WORLD_H * 0.34);
-  const b2 = Math.round(WORLD_H * 0.62);
-  const b3 = Math.round(WORLD_H * 0.8);
-  const bandAt = (y: number): number => (y < b1 ? 0 : y < b2 ? 1 : y < b3 ? 2 : 3);
-  const ground: number[] = [];
-  for (let x = 0; x < WORLD_W; x++) ground.push(Math.round(groundAt(x)));
-
-  for (let y = 0; y < WORLD_H; y++) {
-    for (let x = 0; x < WORLD_W; x++) {
-      const gy = ground[x];
-      let color: Rgba;
-      if (y >= gy) {
-        // Sand: light rim on the curve, then dithered tone boundaries.
-        const depth = y - gy;
-        const tone = depth === 0 ? SAND_TONES[0] : depth < 6 ? SAND_TONES[0] : depth < 14 ? SAND_TONES[1] : SAND_TONES[2];
-        const edge = depth === 5 || depth === 13;
-        color = edge && (x + y) % 2 === 0 ? (depth < 10 ? SAND_TONES[1] : SAND_TONES[2]) : tone;
-        const h = hash32(x, y, 91);
-        if (h % 53 === 0) color = SAND_SPECKLE_DARK;
-        else if (h % 89 === 0) color = SAND_SPECKLE_LIGHT;
-        else if (hash32(x >> 1, y, 173) % 149 === 0 && depth > 1) color = SAND_SPECKLE_DARK; // 2 px pebble
-      } else {
-        let band = bandAt(y);
-        // 2-row checkerboard dither at each band edge.
-        for (let k = 0; k < 3; k++) {
-          const edge = k === 0 ? b1 : k === 1 ? b2 : b3;
-          if (y === edge - 1 || y === edge) {
-            band = (x + y) % 2 === 0 ? band : band + 1;
-          }
-        }
-        color = WATER_BANDS[Math.min(3, band)];
-      }
-      const i = (y * WORLD_W + x) * 4;
-      d[i] = color[0];
-      d[i + 1] = color[1];
-      d[i + 2] = color[2];
-      d[i + 3] = 255;
-    }
-  }
-
-  // Faint diagonal light shafts, fading with depth (baked, deterministic);
-  // they stop at the terrain surface.
-  for (let s = 0; s < 5; s++) {
-    const h = hash32(0x51af7, s);
-    const x0 = h % WORLD_W;
-    const width = 8 + (h % 17);
-    const slant = 0.15 + (h % 10) / 40;
-    const strength = 0.05 + (h % 7) / 100;
-    for (let y = 0; y < Math.round(WORLD_H * 0.8); y++) {
-      const cx = x0 + y * slant;
-      const fade = strength * (1 - y / (WORLD_H * 0.8));
-      for (let x = Math.round(cx - width / 2); x <= Math.round(cx + width / 2); x++) {
-        if (x < 0 || x >= WORLD_W || y >= ground[x]) continue;
-        const edge = Math.abs(x - cx) / (width / 2);
-        const t = fade * (1 - edge * edge);
-        if (t <= 0) continue;
-        const i = (y * WORLD_W + x) * 4;
-        const blended = mix(
-          [d[i], d[i + 1], d[i + 2], 255] as Rgba, WATER_SHAFT, Math.min(1, t),
-        );
-        d[i] = blended[0];
-        d[i + 1] = blended[1];
-        d[i + 2] = blended[2];
-      }
-    }
-  }
-
-  g.putImageData(img, 0, 0);
-  // Only one tank is displayed. Each full-size background is about 14 MiB.
-  bgCache.clear();
-  bgCache.set(seed, c);
-  return c;
-}
 
 // ---- sprite cache ---------------------------------------------------------
 
@@ -221,13 +115,6 @@ const NUTRIENT_RAMP_STYLES = 16;
 const GROUND_LINE_RGB = '123,237,159'; // 7bed9f
 const GROUND_LINE_ALPHA_LO = 0.45;
 const GROUND_LINE_ALPHA_HI = 0.9;
-// Near-opaque flat dark-blue water wash drawn between the background and
-// the overlay when the heatmap is on: fills the water column from the
-// surface down to the terrain with ONE flat color (no bands, no gradient),
-// so the background's green/teal depth slabs cannot be mistaken for the
-// heatmap. Sand below the terrain is left untouched; entities are drawn
-// after it and stay fully opaque.
-const NUTRIENT_WASH_STYLE = 'rgba(10,26,46,0.9)';
 
 // Precomputed ground-band and terrain-line fill styles (index 0 faint ->
 // 15 dense); the water grid writes its own additive ramp into ImageData
@@ -323,14 +210,6 @@ function nutrientBytes(norm: number, out: Uint8ClampedArray, i: number): void {
  * grid draws nothing.
  */
 function drawNutrientOverlay(world: World, ctx: CanvasRenderingContext2D): void {
-  // Flat water wash: one dark-blue column per x from the surface to the
-  // terrain curve; the sand below stays visible.
-  ctx.fillStyle = NUTRIENT_WASH_STYLE;
-  for (let x = 0; x < WORLD_W; x++) {
-    const gy = Math.round(world.groundY(x + 0.5));
-    const h = Math.min(gy, WORLD_H);
-    if (h > 0) ctx.fillRect(x, 0, 1, h);
-  }
   const amb = world.ambient;
   const waterRef = nutrientRef(amb.values);
   if (waterRef > 0) {
@@ -406,7 +285,7 @@ export function render(
 ): void {
   const t = timeSeconds;
 
-  ctx.drawImage(background(world.terrain.seed, (x) => world.groundY(x)), 0, 0);
+  drawBackground(ctx, world, t, showNutrients);
 
   if (showNutrients) drawNutrientOverlay(world, ctx);
 
