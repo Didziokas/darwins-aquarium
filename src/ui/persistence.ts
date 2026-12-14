@@ -375,7 +375,7 @@ function validateGenome(raw: unknown, what: string, expected: Genome['type']): G
 
 function validateConfig(raw: unknown): WorldConfig {
   const o = raw === undefined || raw === null ? {} : asObject(raw, 'config');
-  const out = {} as WorldConfig;
+  const out = {} as WorldConfig & { minFish?: number };
   for (const [key, value] of Object.entries(o)) {
     if (key === 'seed') out.seed = intNum(value, 'config.seed');
     else if (isBooleanConfigKey(key)) out[key] = boolVal(value, 'config.' + key);
@@ -385,12 +385,14 @@ function validateConfig(raw: unknown): WorldConfig {
   // Clamp the population caps to the World scratch size (0..PANEL_CAP_MAX =
   // 5000): a hand-edited save with a cap above it would overflow the typed
   // scratch arrays. The floors stay <= their caps when both are present.
-  const capKeys = ['maxFish', 'maxPlants', 'maxCorals', 'maxFoods', 'maxCorpses', 'maxSeeds', 'minFish', 'minPlants'] as const;
+  const capKeys = ['maxFish', 'maxPlants', 'maxCorals', 'maxFoods', 'maxCorpses', 'maxSeeds',
+    'minFish', 'minHerbivores', 'minOmnivores', 'minCarnivores', 'minPlants'] as const;
   for (const key of capKeys) {
     const v = out[key];
     if (v !== undefined) out[key] = Math.max(0, Math.min(PANEL_CAP_MAX, Math.floor(v)));
   }
-  out.minFish = Math.min(out.minFish ?? DEFAULT_CONFIG.minFish, out.maxFish ?? DEFAULT_CONFIG.maxFish);
+  // Only older saves use the combined floor. World splits it after applying defaults.
+  if (out.minHerbivores !== undefined || out.minOmnivores !== undefined || out.minCarnivores !== undefined) delete out.minFish;
   out.minPlants = Math.min(out.minPlants ?? DEFAULT_CONFIG.minPlants, out.maxPlants ?? DEFAULT_CONFIG.maxPlants);
   return out;
 }

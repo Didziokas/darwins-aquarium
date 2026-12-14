@@ -15,7 +15,7 @@ export interface EliteEntry {
   score: number;
 }
 
-/** Diet bins: herbivore (<0.33), omnivore (0.33..0.67), carnivore (>0.67). */
+/** Diet bins match the population counters and fish-eating gate. */
 export const DIET_BIN_EDGES = [0.33, 0.67] as const;
 export const ELITE_BINS = 3;
 export const ELITE_BIN_MAX = 20;       // genomes kept per bin
@@ -27,7 +27,7 @@ export const ELITE_MIN_DISTANCE = 1.0;
 export const DIET_BIN_CENTERS = [0.15, 0.5, 0.85] as const;
 
 export function dietBin(diet: number): number {
-  return diet < DIET_BIN_EDGES[0] ? 0 : diet <= DIET_BIN_EDGES[1] ? 1 : 2;
+  return diet <= DIET_BIN_EDGES[0] ? 0 : diet <= DIET_BIN_EDGES[1] ? 1 : 2;
 }
 
 export const FISH_SCORE_VERSION = 2;

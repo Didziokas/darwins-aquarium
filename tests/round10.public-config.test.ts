@@ -3,7 +3,7 @@ import { DEFAULT_CONFIG, PUBLIC_CONFIG } from '../src/core/config';
 import { World } from '../src/sim/world';
 
 describe('round10 public config', () => {
-  it('PUBLIC_CONFIG holds exactly the 8 public population limits', () => {
+  it('PUBLIC_CONFIG holds the public population limits', () => {
     expect(PUBLIC_CONFIG).toEqual({
       maxFish: 800,
       maxPlants: 320,
@@ -11,19 +11,21 @@ describe('round10 public config', () => {
       maxFoods: 480,
       maxCorpses: 240,
       maxSeeds: 320,
-      minFish: 30,
+      minHerbivores: 10,
+      minOmnivores: 10,
+      minCarnivores: 10,
       minPlants: 18,
     });
   });
 
-  it('DEFAULT_CONFIG still holds the old 8 defaults (old saves and tests depend on them)', () => {
+  it('DEFAULT_CONFIG has lower caps and the same diet floors', () => {
     expect(DEFAULT_CONFIG.maxFish).toBe(200);
     expect(DEFAULT_CONFIG.maxPlants).toBe(80);
     expect(DEFAULT_CONFIG.maxCorals).toBe(60);
     expect(DEFAULT_CONFIG.maxFoods).toBe(120);
     expect(DEFAULT_CONFIG.maxCorpses).toBe(60);
     expect(DEFAULT_CONFIG.maxSeeds).toBe(80);
-    expect(DEFAULT_CONFIG.minFish).toBe(30);
+    expect([DEFAULT_CONFIG.minHerbivores, DEFAULT_CONFIG.minOmnivores, DEFAULT_CONFIG.minCarnivores]).toEqual([10, 10, 10]);
     expect(DEFAULT_CONFIG.minPlants).toBe(18);
   });
 
@@ -36,7 +38,7 @@ describe('round10 public config', () => {
     expect(w.config.maxFoods).toBe(480);
     expect(w.config.maxCorpses).toBe(240);
     expect(w.config.maxSeeds).toBe(320);
-    expect(w.config.minFish).toBe(30);
+    expect([w.config.minHerbivores, w.config.minOmnivores, w.config.minCarnivores]).toEqual([10, 10, 10]);
     expect(w.config.minPlants).toBe(18);
     // non-public fields still come from DEFAULT_CONFIG
     expect(w.config.ambientCell).toBe(DEFAULT_CONFIG.ambientCell);
@@ -45,8 +47,8 @@ describe('round10 public config', () => {
     expect(w.config.basal).toBe(0.05);
   });
 
-  it('the public floors never exceed their caps (minFish <= maxFish, minPlants <= maxPlants)', () => {
-    expect(PUBLIC_CONFIG.minFish!).toBeLessThanOrEqual(PUBLIC_CONFIG.maxFish!);
+  it('the public floors never exceed their caps', () => {
+    expect(PUBLIC_CONFIG.minHerbivores! + PUBLIC_CONFIG.minOmnivores! + PUBLIC_CONFIG.minCarnivores!).toBeLessThanOrEqual(PUBLIC_CONFIG.maxFish!);
     expect(PUBLIC_CONFIG.minPlants!).toBeLessThanOrEqual(PUBLIC_CONFIG.maxPlants!);
   });
 });

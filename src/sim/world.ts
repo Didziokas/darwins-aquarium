@@ -1,4 +1,4 @@
-import { DT, DEFAULT_CONFIG, TICK_HZ, WORLD_H, WORLD_W } from '../core/config';
+import { DT, DEFAULT_CONFIG, fitFishFloors, TICK_HZ, WORLD_H, WORLD_W } from '../core/config';
 import type { WorldConfig } from '../core/config';
 import type {
   AmbientGrid, CarriedSeed, Coral, Corpse, Fish, Food, GroundGrid, Plant, Seed, Vent, WorldStats,
@@ -192,7 +192,7 @@ export const SEED_NUTRIENT_ENDOW = 0.08; // fraction of the child's nutrientMax 
 // enough to establish, never enough to skip uptake
 const LARVA_SPREAD = 200; // wide dispersal (2x the old 100): larvae do not pile onto the parent's water cells
 // Anti-extinction maintenance: minimum populations and their check interval.
-// The plant floor is config.minPlants (live-editable, mirrors minFish); the
+// The plant floor is config.minPlants (live-editable); the
 // coral floor stays a constant. FLOOR_TOPUP_PER_PASS bounds the energy the
 // floor injects per pass no matter how far below the floor the world sits:
 // a high minPlants refills slowly (a few seedlings per 10 s) instead of
@@ -217,7 +217,7 @@ const SPARSE_STAND_REF = 64;
 const SPARSE_REEF_REF = 24;
 const SPARSE_COST_DISCOUNT = 0.75;
 // Continuous immigration stream: 1 immigrant per 600 ticks (1 per 10 s at
-// 60 Hz) regardless of minFish — a trickle of new blood even in a healthy
+// 60 Hz) regardless of diet floors — a trickle of new blood even in a healthy
 // tank. Tick-modulo cadence (like the maintenance interval), so it needs no
 // extra save state and replays identically; cap-bounded by maxFish.
 const IMMIGRANT_INTERVAL = 600;
@@ -395,8 +395,10 @@ export class World {
   private simVal = new Float32Array(5);
   private simCount = 0;
 
-  constructor(seed: number, config?: Partial<WorldConfig>) {
+  constructor(seed: number, options: Partial<WorldConfig> & { minFish?: number } = {}) {
+    const { minFish, ...config } = options;
     this.config = { ...DEFAULT_CONFIG, ...config, seed };
+    fitFishFloors(this.config, minFish);
     this.rng = makeRng(seed);
     this.innovation = makeInnovationTracker();
     this.terrain = makeTerrain(seed);
@@ -690,9 +692,14 @@ export class World {
    * bootstrap fallback only while every bin is empty. Single-member bins only
    * have the clone + mutate path.
    */
-  private eliteSpawnGenome(): Genome {
+  private eliteSpawnGenome(diet?: number): Genome {
     if (!this.config.eliteSpawning || !this.config.eliteFish) {
       return bootstrapGenome('fish', this.rng, this.innovation);
+    }
+    if (diet !== undefined) {
+      const bin = this.elites[diet];
+      return bin.length ? this.recombineElitePair(bin, pickFishParent(bin, this.rng.next()))
+        : bootstrapGenome('fish', this.rng, this.innovation);
     }
     const bins = this.elites.filter(b => b.length > 0);
     if (!bins.length) return bootstrapGenome('fish', this.rng, this.innovation);
@@ -933,11 +940,15 @@ export class World {
    * the normal brain/movement takes over on the next step — no extra per-tick
    * state or cost. Manual spawnFish(x, y, ...) keeps placing at the cursor.
    */
-  spawnImmigrantFish(): Fish {
+  spawnImmigrantFish(diet?: 0 | 1 | 2): Fish {
     const tx = this.rng.float(40, WORLD_W - 40);
     const ty = this.rng.float(40, Math.max(41, this.groundY(tx) - 40));
     let edge = Math.floor(this.rng.float(0, 4)); // 0 left, 1 right, 2 top, 3 bottom
-    const f = this.spawnFish(0, 0);
+    const genome = this.eliteSpawnGenome(diet);
+    // Mutation can cross a diet boundary. Correct only the new immigrant,
+    // including when its archive is empty or elite spawning is disabled.
+    if (diet !== undefined && dietBin(genome.traits.diet) !== diet) genome.traits.diet = DIET_BIN_CENTERS[diet];
+    const f = this.spawnFish(0, 0, genome);
     // Only herbivores enter near the bottom by preference. All four edges
     // and the full water column are available to omnivores and carnivores.
     const herbivore = f.genome.traits.diet <= DIET_PREY_MIN;
@@ -1088,13 +1099,9 @@ export class World {
     let carnivore = 0;
     for (const f of this.fish) {
       totalFishEnergy += f.energy;
-      // Bands match the inspector/ecology labels and the behaviour gates:
-      // diet <= 0.33 is a herbivore (canEatFish is strict > 0.33), diet
-      // <= 0.67 is an omnivore. The elite archive's dietBin differs only at
-      // the exact 0.33 boundary; the graph must describe behaviour.
-      const d = f.genome.traits.diet;
-      if (d <= DIET_PREY_MIN) herbivore++;
-      else if (d <= DIET_PLANT_MAX) omnivore++;
+      const bin = dietBin(f.genome.traits.diet);
+      if (bin === 0) herbivore++;
+      else if (bin === 1) omnivore++;
       else carnivore++;
     }
     return {
@@ -2204,14 +2211,9 @@ export class World {
       }
     }
     this.enforcePopulationCaps();
-    // fish floor (config.minFish, live-editable), every tick, last: a mass
-    // die-off must never leave fewer than that visible for more than a tick
-    // (elite-derived genomes, fixed rng order, capped by maxFish)
-    while (this.fish.length < this.config.minFish && this.fish.length < this.config.maxFish) {
-      this.spawnImmigrantFish();
-    }
+    this.refillFishDiets();
     // continuous immigration stream: 1 immigrant per IMMIGRANT_INTERVAL ticks
-    // (1 per 10 s at 60 Hz), independent of minFish — additional to the floor
+    // (1 per 10 s at 60 Hz), independent of diet floors — additional to the floor
     // above, still cap-bounded by maxFish (so a maxFish 0 world stays fishless)
     if (this.tick % IMMIGRANT_INTERVAL === 0 && this.fish.length < this.config.maxFish) {
       this.spawnImmigrantFish();
@@ -2220,6 +2222,26 @@ export class World {
     // Deaths can also vacate a slot or remove a shelter from the spatial index.
     if (this.births !== birthsAfterMovement || this.deaths !== deathsAfterMovement) {
       this.assignShelters(this.indexCover());
+    }
+  }
+
+  /** Count survivors and newborns after the death sweep. Fill the largest
+   * shortage first when space is limited; never evict a living fish. */
+  private refillFishDiets(): void {
+    const { maxFish, minHerbivores, minOmnivores, minCarnivores } = this.config;
+    if (this.fish.length >= maxFish) return;
+    let h = minHerbivores, o = minOmnivores, c = minCarnivores;
+    for (const f of this.fish) {
+      if (h <= 0 && o <= 0 && c <= 0) return;
+      const bin = dietBin(f.genome.traits.diet);
+      if (bin === 0) h--;
+      else if (bin === 1) o--;
+      else c--;
+    }
+    while (this.fish.length < maxFish && (h > 0 || o > 0 || c > 0)) {
+      if (h >= o && h >= c) { this.spawnImmigrantFish(0); h--; }
+      else if (o >= c) { this.spawnImmigrantFish(1); o--; }
+      else { this.spawnImmigrantFish(2); c--; }
     }
   }
 

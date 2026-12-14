@@ -1,4 +1,5 @@
 import { PANEL_CAP_MAX, type World } from '../sim/world';
+import { fitFishFloors } from '../core/config';
 import { PLANT_SOFT_LIMIT } from '../sim/entities/plant';
 import { fishFamily } from '../render/palette';
 
@@ -23,7 +24,8 @@ export interface PanelHandle {
 
 const SPEEDS = [0, 1, 2, 4, 8, 16, 32];
 const LIMITS = [
-  ['maxFish', 'Fish maximum'], ['minFish', 'Fish minimum'],
+  ['maxFish', 'Fish maximum'], ['minHerbivores', 'Herbivore minimum'],
+  ['minOmnivores', 'Omnivore minimum'], ['minCarnivores', 'Carnivore minimum'],
   ['maxPlants', 'Plant maximum'], ['minPlants', 'Plant minimum'],
   ['maxCorals', 'Coral maximum'], ['maxFoods', 'Food maximum'], ['maxCorpses', 'Corpse maximum'],
 ] as const;
@@ -102,6 +104,7 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
     <div class="panel limits-panel">
       <div class="panel-title">Population limits</div>
       ${LIMITS.map(([key, name]) => `<label>${name}<input id="${key}" type="number" min="0" max="${PANEL_CAP_MAX}" inputmode="numeric"></label>`).join('')}
+      <p>Each diet gets new arrivals when it falls below its minimum, as space allows. Set a minimum to 0 to disable that top-up.</p>
       <p>Below the plant minimum, up to 8 seedlings arrive every 10 simulated seconds. New plants mature in 30–60 seconds.</p>
       <p>Root competition slows reproduction as the tank approaches ${PLANT_SOFT_LIMIT} plants. The plant maximum is a separate hard limit.</p>
       <p>Lowering a maximum removes the oldest excess creatures immediately.</p>
@@ -137,11 +140,12 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
       const n = input.valueAsNumber;
       if (Number.isFinite(n)) config[key] = Math.max(0, Math.min(PANEL_CAP_MAX, Math.floor(n)));
     }
-    config.minFish = Math.min(config.minFish, config.maxFish);
+    const scaled = config.minHerbivores + config.minOmnivores + config.minCarnivores > config.maxFish;
+    fitFishFloors(config);
     config.minPlants = Math.min(config.minPlants, config.maxPlants);
     world.enforcePopulationCaps();
     for (const { key, input } of limits) input.value = String(config[key]);
-    cb.notify('Population limits applied.');
+    cb.notify(scaled ? 'Diet minimums scaled to fit the fish maximum.' : 'Population limits applied.');
   };
 
   const stats = ['tick', 'fish', 'plants', 'corals', 'foods', 'corpses', 'births', 'deaths', 'energy']

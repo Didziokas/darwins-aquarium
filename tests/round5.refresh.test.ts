@@ -23,7 +23,7 @@
  * - Think cadence: plants and corals refresh their outputs only every
  *   PLANT_THINK_EVERY = 20 ticks (id % 20 === tick % 20); on non-think ticks
  *   the out vector is literally unchanged.
- * - Limits: DEFAULT_CONFIG.minFish is 30 (floor recovery pins live in
+ * - Limits: default diet floors total 30 (floor recovery pins live in
  *   behaviour/bigworld); the worm cap is 4 and the dragonfly cap 10.
  */
 import { describe, expect, it } from 'vitest';
@@ -435,8 +435,10 @@ describe('round5: plant and coral think cadence (every 20 ticks)', () => {
 });
 
 describe('round5: limits in config', () => {
-  it('minFish is 30 (the fish floor recovers to 30, not 60)', () => {
-    expect(DEFAULT_CONFIG.minFish).toBe(30);
+  it('the default diet minimums together replenish 30 fish', () => {
+    const w = new World(123);
+    w.step();
+    expect(w.stats()).toMatchObject({ fish: 30, fishHerbivore: 10, fishOmnivore: 10, fishCarnivore: 10 });
   });
 
   it('background food caps are worm 4 / dragonfly 10 (spawn intervals 1200/720)', () => {

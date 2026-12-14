@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { PUBLIC_CONFIG, WORLD_H } from '../src/core/config';
 import { World } from '../src/sim/world';
+import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
 
 const QUIET = { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 };
 
@@ -20,6 +21,49 @@ function world(minFish: number, maxFish: number): World {
     maxCorals: 0,
   });
 }
+
+describe('independent diet floors', () => {
+  it('replenishes only missing diets even when another diet exceeds the combined floor', () => {
+    const w = new World(42, { minHerbivores: 2, minOmnivores: 3, minCarnivores: 1 });
+    for (let i = 0; i < 8; i++) {
+      const f = w.spawnFish(200 + 100 * i, 300);
+      f.genome.traits.diet = 0.33;
+      f.reproCooldown = 50;
+    }
+    w.step();
+    expect(w.stats()).toMatchObject({ fish: 12, fishHerbivore: 8, fishOmnivore: 3, fishCarnivore: 1 });
+    const copy = deserializeWorld(serializeWorld(w));
+    for (const tank of [w, copy]) {
+      tank.fish[8].genome.traits.diet = 0.67;
+      tank.fish.find(f => f.genome.traits.diet > 0.67)!.energy = 0;
+      tank.step();
+      expect(tank.stats()).toMatchObject({ fish: 12, fishHerbivore: 8, fishOmnivore: 3, fishCarnivore: 1 });
+    }
+    expect(copy.stateHash()).toBe(w.stateHash());
+  });
+
+  it.each([true, false])('honors zero and scales minimums to the cap with empty archives (elites %s)', enabled => {
+    const w = new World(321, { maxFish: 15, minHerbivores: 20, minOmnivores: 0, minCarnivores: 10, eliteFish: enabled });
+    for (const bin of w.elites) bin.length = 0;
+    w.step();
+    expect(w.stats()).toMatchObject({ fish: 15, fishHerbivore: 10, fishOmnivore: 0, fishCarnivore: 5 });
+  });
+
+  it.each([0, 8, 30])('splits a legacy total of %i evenly and persists the new settings', total => {
+    const doc = JSON.parse(serializeWorld(new World(13)));
+    for (const key of ['minHerbivores', 'minOmnivores', 'minCarnivores']) delete doc.config[key];
+    doc.config.minFish = total;
+    const w = deserializeWorld(JSON.stringify(doc));
+    w.step();
+    const s = w.stats();
+    const counts = [s.fishHerbivore, s.fishOmnivore, s.fishCarnivore];
+    expect(s.fish).toBe(total);
+    expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
+    const saved = JSON.parse(serializeWorld(w));
+    expect(saved.config.minFish).toBeUndefined();
+    expect([saved.config.minHerbivores, saved.config.minOmnivores, saved.config.minCarnivores]).toEqual(counts);
+  });
+});
 
 describe('round14 immigration stream (1 fish per 600 ticks)', () => {
   it('admits carnivores across all depths, including the seabed, and herbivores in the bottom third', () => {

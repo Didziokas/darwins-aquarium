@@ -38,8 +38,10 @@ export interface WorldConfig {
   idleDeathSeconds: number;
   /** Speed (px/s, from vx/vy) under which a non-hiding fish counts as idle. */
   idleSpeedThreshold: number;
-  /** Continuous minimum fish population (top-up floor, live-editable). */
-  minFish: number;
+  /** Per-diet immigration floors, sharing the overall fish cap. */
+  minHerbivores: number;
+  minOmnivores: number;
+  minCarnivores: number;
   /** Continuous minimum plant population (maintenance top-up floor, live-editable). */
   minPlants: number;
   /** Ambient-energy grid cell size in px. */
@@ -177,7 +179,9 @@ export const DEFAULT_CONFIG: WorldConfig = {
   plantSeekRange: 900,
   idleDeathSeconds: 20,
   idleSpeedThreshold: 1,
-  minFish: 30,
+  minHerbivores: 10,
+  minOmnivores: 10,
+  minCarnivores: 10,
   minPlants: 18,
   ambientCell: 32,
   wormInterval: 1200,
@@ -391,6 +395,30 @@ export const PUBLIC_CONFIG: Partial<WorldConfig> = {
   maxFoods: 480,
   maxCorpses: 240,
   maxSeeds: 320,
-  minFish: 30,
+  minHerbivores: 10,
+  minOmnivores: 10,
+  minCarnivores: 10,
   minPlants: 18,
 };
+
+/** Split a legacy total evenly, or proportionally scale oversized floors.
+ * Assign leftover slots to the largest remainders, with stable diet ties. */
+export function fitFishFloors(config: WorldConfig, legacyTotal?: number): void {
+  const keys = ['minHerbivores', 'minOmnivores', 'minCarnivores'] as const;
+  const weights = keys.map(key => legacyTotal === undefined ? config[key] : 1);
+  const total = weights[0] + weights[1] + weights[2];
+  if (legacyTotal === undefined && total <= config.maxFish) return;
+  const slots = Math.min(config.maxFish, legacyTotal ?? total);
+  const shares = weights.map(weight => weight * slots / total);
+  let left = slots;
+  for (const [i, key] of keys.entries()) {
+    config[key] = Math.floor(shares[i]);
+    left -= config[key];
+    shares[i] -= config[key];
+  }
+  while (left-- > 0) {
+    const i = shares.indexOf(Math.max(...shares));
+    config[keys[i]]++;
+    shares[i] = -1;
+  }
+}
