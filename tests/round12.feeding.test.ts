@@ -4,12 +4,9 @@
  *   seeds need diet < 0.67 (strict); foods (worms, dragonflies) and fish prey
  *   need diet > 0.33. Herbivore (0.1): flora + seeds only. Omnivore (0.5):
  *   every source. Carnivore (0.9): foods + fish only.
- * - The omnivore foraging penalty: HALF of non-fish transfers, and the
- *   target loses exactly that scaled amount (energy is conserved). Sources
- *   covered: plant, coral, worm, dragonfly (bite path) and seed (passive
- *   overlap path, half of each half).
- * - The bite attempt costs the FULL cBite * mass * (1 + 2 * biteForce) for
- *   every diet WHEN a target is bitten. Round-13 scale-match tuning: a
+ * - Omnivores take half transfers from coral, worms, dragonflies and seeds.
+ *   Plant bites transfer a full mouthful at a 10% effort premium.
+ * - The base bite cost is cBite * mass * (1 + 2 * biteForce). A
  *   targetless attempt (no edible target in range) pays NOTHING and sets NO
  *   cooldown — there is no whiff cost anymore.
  * - seekPrey AUTO-BITES inside the normal bite range with no bite output:
@@ -184,15 +181,19 @@ describe('round12: the three diet gates partition the sources', () => {
   });
 });
 
-describe('round12: omnivores gain exactly half of every transfer, target loses exactly that', () => {
+describe('round12: omnivore intake matches the amount removed from each target', () => {
   const seed = 3010;
   const fullTransfer = (biter: ReturnType<World['spawnFish']>): number =>
     DEFAULT_CONFIG.cBite * biter.mass * (1 + 2 * biter.genome.traits.biteForce) * 2;
 
-  it('plant: gain = half the 1.2x graze transfer; the plant loses exactly that', () => {
+  it('plant: both diets take the same mouthful, but the omnivore spends 10% more', () => {
     const { biter, target } = biteProbe(seed, 0.5, 'plant');
-    const expected = fullTransfer(biter) * 0.5 * 0.6;
+    const herbivore = biteProbe(seed, 0.1, 'plant');
+    const expected = fullTransfer(biter) * 0.6;
     expect(biter.foodEnergy).toBeCloseTo(expected, 9);
+    expect(biter.foodEnergy).toBe(herbivore.biter.foodEnergy);
+    expect(target!.energy).toBe(herbivore.target!.energy);
+    expect(herbivore.biter.energy - biter.energy).toBeCloseTo(0.1 * attemptCost(biter), 9);
     // plant-only control: the plant's own one-tick economy, subtracted out
     const bare = new World(seed, { ...QUIET, maxFish: 0, maxPlants: 2 });
     const barePlant = bare.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 0.5 }));

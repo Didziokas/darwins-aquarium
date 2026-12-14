@@ -65,12 +65,12 @@ const canEatPlant = (diet: number): boolean => diet < DIET_PLANT_MAX;
 const canEatFish = (diet: number): boolean => diet > DIET_PREY_MIN;
 const canEatFood = (diet: number): boolean => diet > DIET_PREY_MIN; // worms + dragonflies
 const canEatSeed = (diet: number): boolean => diet < DIET_PLANT_MAX;
-// Non-fish food. Hunting has its own assimilation rate in feeding.ts.
+// Worms, dragonflies, seeds and coral. Plants have a shared mouthful size.
 const dietGainScale = (diet: number): number =>
   diet > DIET_PREY_MIN && diet <= DIET_PLANT_MAX ? 0.5 : 1;
 // Omnivores grazing during a successful strike on exposed prey in thin foliage.
 const PLANT_COLLATERAL = 0.25;
-// Herbivore bite drain on plants, as a fraction of the standard transfer: a
+// Plant bite drain for both diets, as a fraction of the standard transfer: a
 // grazed plant must still be able to bank the spore provision
 // (plantSporeFraction * childMaxEnergy) or recruitment stops and the stand can
 // only ride the maintenance floor forever. Fishless worlds are unaffected
@@ -1498,10 +1498,10 @@ export class World {
         f.cooldown = feedingTicks(f, portion);
         // The plant loses exactly the mouthful consumed, with toxin exposure
         // scaled to the same amount, independently of effort spent grazing.
-        const base = attempt * 2 * dietGainScale(f.genome.traits.diet);
+        const scale = target.kind === 'plant' ? PLANT_GRAZE_SCALE : dietGainScale(f.genome.traits.diet);
         const transfer = Math.min(
           target.kind === 'plant' ? ediblePlantEnergy(target) : target.energy,
-          target.kind === 'plant' ? base * PLANT_GRAZE_SCALE : base,
+          attempt * 2 * scale,
         );
         target.energy -= transfer;
         // round-20: eating gains may fund an overflow child at maxEnergy

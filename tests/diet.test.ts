@@ -98,8 +98,7 @@ interface CaseSpec {
   preySizeGene?: number;
   expected: BiteOutcome;
   /**
-   * Fraction of the full 2x-attempt transfer this diet gains (1 for
-   * herbivore/carnivore leanings, 0.5 inside the omnivore band).
+   * Diet multiplier on the transfer. Both diets take a full plant mouthful.
    */
   gainScale?: number;
 }
@@ -162,9 +161,7 @@ function runCase(spec: CaseSpec): void {
 
   const scale = spec.gainScale ?? 1;
   // target energies all exceed the transfer here, so the bite is capped at
-  // 2x the attempt cost = cBite * mass * (1 + 2 * biteForce) * 2, scaled by
-  // the diet gain (omnivores gain exactly half and the target loses exactly
-  // the scaled amount) and, for plants only, the round-14 graze scale 0.6;
+  // 2x the base attempt cost, scaled by diet or by the shared plant factor;
   // a refused bite transfers nothing
   const graze = spec.target === 'plant' ? 0.6 : 1;
   const transfer = spec.expected === 'transfer'
@@ -173,9 +170,10 @@ function runCase(spec: CaseSpec): void {
 
   if (spec.expected === 'transfer') {
     const omniGraze = spec.target === 'plant' && biter.genome.traits.diet > 0.33;
+    expect(biter.foodEnergy, `gross intake ${label}`).toBeCloseTo(transfer, 9);
     if (omniGraze) expect(biter.energy).toBeGreaterThan(start);
     expect(biter.energy, `bite transfer ${label}`)
-      .toBeCloseTo(start - burn - biteCost * (omniGraze ? 0.4 : 1) + transfer, 9);
+      .toBeCloseTo(start - burn - biteCost * (omniGraze ? 1.1 : 1) + transfer, 9);
   } else if (spec.expected === 'damage') {
     const victim = fed.victim!;
     const before = 0.5 * victim.maxEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG);
@@ -239,15 +237,15 @@ describe('diet: edibility matrix (bite outcome measured against a control)', () 
     runCase({ biter: { diet: 0.1, size: 0.5 }, target: 'fish', preySizeGene: 0, expected: 'none' });
   });
 
-  // omnivore (diet 0.5): every source, exactly half the transfer
+  // omnivore (diet 0.5): full plant mouthful, half transfer on other non-fish targets
   it('omnivore (diet 0.5) eats worms at exactly half the full transfer', () => {
     runCase({ biter: { diet: 0.5 }, target: 'worm', expected: 'transfer', gainScale: 0.5 });
   });
   it('omnivore (diet 0.5) eats dragonflies at exactly half the full transfer', () => {
     runCase({ biter: { diet: 0.5 }, target: 'dragonfly', expected: 'transfer', gainScale: 0.5 });
   });
-  it('omnivore (diet 0.5) eats plants at exactly half the 1.2x-attempt graze transfer', () => {
-    runCase({ biter: { diet: 0.5 }, target: 'plant', expected: 'transfer', gainScale: 0.5 });
+  it('omnivore (diet 0.5) takes the same 1.2x plant mouthful but pays 1.1x to graze', () => {
+    runCase({ biter: { diet: 0.5 }, target: 'plant', expected: 'transfer', gainScale: 1 });
   });
   it('omnivore (diet 0.5) eats corals at exactly half the full transfer', () => {
     runCase({ biter: { diet: 0.5 }, target: 'coral', expected: 'transfer', gainScale: 0.5 });
