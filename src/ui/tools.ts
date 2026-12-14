@@ -1,5 +1,5 @@
 /**
- * Spawn-mode tools: a bottom-center button strip (select, creatures, food,
+ * Spawn-mode tools: a button grid (select, creatures, food,
  * vents) plus a random-genome vs clone-selected toggle. Click dispatch lives
  * in main.ts; this module only decides what a click at (x, y) does.
  */
@@ -18,19 +18,20 @@ const MODES: readonly { mode: ToolMode; label: string }[] = [
   { mode: 'worm', label: 'worm' },
   { mode: 'dragonfly', label: 'dragonfly' },
   { mode: 'vent', label: 'vent' },
-  { mode: 'remove-vent', label: 'del vent' },
+  { mode: 'remove-vent', label: 'remove vent' },
 ];
 
 export interface ToolEnv {
   getWorld(): World;
   /** Genome of the currently selected creature, or null when nothing fits. */
   getSelectedGenome(): Genome | null;
+  notify(message: string): void;
 }
 
 export interface ToolHandle {
   getMode(): ToolMode;
   /** Apply the active tool at tank coordinates (x, y). */
-  spawnAt(x: number, y: number): void;
+  spawnAt(x: number, y: number, tolerance?: number): void;
 }
 
 /** World-px tolerance around a plant's stem that still counts as a click on it. */
@@ -55,11 +56,11 @@ function distSqToSegment(
  * point-radius test; a plant is its whole rooted stem, so its root, middle and
  * crown all select it.
  */
-export function pickCreatureAt(world: World, x: number, y: number): number {
+export function pickCreatureAt(world: World, x: number, y: number, tolerance = 0): number {
   let bestId = -1;
   let bestD = Infinity;
   const consider = (id: number, distSq: number, radius: number): void => {
-    if (distSq <= radius * radius && distSq < bestD) {
+    if (distSq <= Math.max(radius, tolerance) ** 2 && distSq < bestD) {
       bestD = distSq;
       bestId = id;
     }
@@ -79,6 +80,7 @@ export function pickCreatureAt(world: World, x: number, y: number): number {
 export function mountTools(root: HTMLElement, env: ToolEnv): ToolHandle {
   const panel = document.createElement('div');
   panel.className = 'panel tools-panel';
+  panel.innerHTML = '<div class="panel-title">Tank tools</div><p>Choose a tool, then tap the tank. Plants, corals and vents settle on the floor.</p>';
   const row = document.createElement('div');
   row.className = 'toolbar-row';
   panel.appendChild(row);
@@ -116,45 +118,53 @@ export function mountTools(root: HTMLElement, env: ToolEnv): ToolHandle {
   toggleRow.appendChild(randomBtn);
   toggleRow.appendChild(cloneBtn);
   panel.appendChild(toggleRow);
+  panel.insertAdjacentHTML('beforeend', '<p>To clone, select a creature first and choose its type above.</p>');
   root.appendChild(panel);
 
   function refreshActive(): void {
     for (const { mode, button } of buttons) {
       button.classList.toggle('active', mode === active);
+      button.setAttribute('aria-pressed', String(mode === active));
     }
   }
 
   function refreshToggle(): void {
     randomBtn.classList.toggle('active', !cloneMode);
     cloneBtn.classList.toggle('active', cloneMode);
+    randomBtn.setAttribute('aria-pressed', String(!cloneMode));
+    cloneBtn.setAttribute('aria-pressed', String(cloneMode));
   }
   refreshActive();
   refreshToggle();
 
-  /** Genome for a creature spawn: exact clone of the selection when clone
-   *  mode matches the kind, otherwise undefined (world rolls a random genome). */
-  function pickGenome(kind: 'fish' | 'plant' | 'coral'): Genome | undefined {
-    if (!cloneMode) return undefined;
-    const sel = env.getSelectedGenome();
-    if (!sel || sel.type !== kind) return undefined;
-    return cloneGenome(sel);
-  }
-
   return {
     getMode: () => active,
-    spawnAt(x: number, y: number): void {
+    spawnAt(x: number, y: number, tolerance = 0): void {
       const world = env.getWorld();
+      const { config } = world;
+      if ((active === 'fish' && world.fish.length >= config.maxFish)
+        || (active === 'plant' && world.plants.length >= config.maxPlants)
+        || (active === 'coral' && world.corals.length >= config.maxCorals)
+        || ((active === 'dragonfly' || active === 'worm') && world.foods.length >= config.maxFoods)) {
+        return env.notify('Population limit reached. Adjust it under World.');
+      }
+      let genome: Genome | undefined;
+      if (cloneMode && (active === 'fish' || active === 'plant' || active === 'coral')) {
+        const selected = env.getSelectedGenome();
+        if (selected?.type !== active) return env.notify(`Select a ${active} to clone first.`);
+        genome = cloneGenome(selected);
+      }
       switch (active) {
         case 'select':
           return; // selection is handled by the click dispatcher in main.ts
         case 'fish':
-          world.spawnFish(x, y, pickGenome('fish'));
+          world.spawnFish(x, y, genome);
           return;
         case 'plant':
-          world.spawnPlant(x, WORLD_H, pickGenome('plant'));
+          world.spawnPlant(x, WORLD_H, genome);
           return;
         case 'coral':
-          world.spawnCoral(x, WORLD_H, pickGenome('coral'));
+          world.spawnCoral(x, WORLD_H, genome);
           return;
         case 'worm':
           world.spawnWorm(x, y);
@@ -167,7 +177,7 @@ export function mountTools(root: HTMLElement, env: ToolEnv): ToolHandle {
           return;
         case 'remove-vent': {
           let best: number | null = null;
-          let bestD = 17; // generous grab radius around the vent mouth
+          let bestD = Math.max(17, tolerance);
           for (const v of world.vents) {
             const d = Math.abs(v.x - x);
             if (d < bestD) {

@@ -21,7 +21,7 @@ import type { PopulationHistory } from './ui/population-history';
 import { FF_SPEEDS, mountFastForward } from './ui/fastforward';
 import type { FastForwardHandle, FFSpeed } from './ui/fastforward';
 import {
-  deserializeWorld, downloadJson, loadWorld, readJsonFile,
+  AUTOSAVE_KEY, deserializeWorld, downloadJson, loadWorld, readJsonFile,
   saveWorld, serializeWorld, startAutosave,
 } from './ui/persistence';
 
@@ -33,7 +33,7 @@ const SIM_BUDGET_MS = 25;
 // whole frame budget goes to simulation. The target speeds are ceilings — a
 // slower machine simply achieves a lower measured effective multiplier, which
 // the overlay reports honestly instead of the target.
-const FF_BUDGET_MS = 90;            // per-frame stepping budget; keeps Return/Escape responsive
+const FF_BUDGET_MS = 40;            // yield frequently for touch input and Return/Escape
 const FF_MAX_STEPS_PER_FRAME = 512; // hard per-frame cap; the budget usually binds first
 const FF_UPDATE_MS = 100;           // overlay refresh ~10 Hz
 const FF_WINDOW_MS = 1000;          // effective-speed measurement window
@@ -44,11 +44,9 @@ const INITIAL_CORALS = 24;
 
 const canvas = document.querySelector<HTMLCanvasElement>('#tank');
 if (!canvas) throw new Error('missing #tank canvas');
-// the 640x360 index.html attribute would clip the doubled tank; size the
-// backing store from the world constants
 canvas.width = WORLD_W;
 canvas.height = WORLD_H;
-const ctx = canvas.getContext('2d');
+const ctx = canvas.getContext('2d', { alpha: false });
 if (!ctx) throw new Error('2d context unavailable');
 // Narrowed alias: hoisted function declarations below do not retain the
 // null-guard narrowing above.
@@ -58,7 +56,23 @@ ctx.imageSmoothingEnabled = false;
 const uiRoot = document.querySelector<HTMLElement>('#ui');
 if (!uiRoot) throw new Error('missing #ui overlay');
 
-let world = createWorld(randomSeed());
+const status = document.createElement('div');
+status.className = 'notice';
+status.setAttribute('role', 'status');
+document.body.appendChild(status);
+let noticeTimer = 0;
+function notify(message: string): void {
+  status.textContent = message;
+  clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => { status.textContent = ''; }, 4000);
+}
+
+function initialWorld(): World {
+  const resumed = loadWorld(AUTOSAVE_KEY);
+  if (resumed) notify('Resumed your last autosave.');
+  return resumed ?? createWorld(randomSeed());
+}
+let world = initialWorld();
 let selectionId = -1;
 let speed = 1;
 let showNutrients = false;
@@ -99,10 +113,14 @@ function populateInitial(w: World): void {
 }
 
 function replaceWorld(next: World): void {
+  if (ffSpeed !== null) returnToTank();
   world = next;
+  accumulator = 0;
+  last = performance.now();
   selectionId = -1;
   charts.reset();
   history.reset();
+  invalidate();
   panels.refresh();
 }
 
@@ -147,6 +165,7 @@ function returnToTank(): void {
   accumulator = 0;
   last = performance.now();
   ff.hide();
+  invalidate();
   speed = priorSpeed;
   panels.setSpeed(speed);
   // One immediate sparkline refresh so the small charts are not a
@@ -157,36 +176,36 @@ function returnToTank(): void {
 // ---- overlay UI ------------------------------------------------------------
 
 const panels: PanelHandle = mountPanels(uiRoot, () => world, {
-  reseed(seed: number): void {
+  notify,
+  reseed(seed = randomSeed()): void {
     replaceWorld(createWorld(seed));
-    panels.refresh();
+    notify(`Started seed ${seed}.`);
   },
   setSpeed(s: number): void {
     speed = s;
     panels.setSpeed(s);
   },
   save(): void {
-    saveWorld(world);
+    notify(saveWorld(world) ? 'Saved on this device.' : 'Save failed. Try exporting a file.');
   },
   load(): void {
     const loaded = loadWorld();
     if (loaded) {
       replaceWorld(loaded);
-      panels.setSpeed(speed);
-    }
+      notify('Loaded your manual save.');
+    } else notify('No readable manual save on this device.');
   },
   exportFile(): void {
     downloadJson(serializeWorld(world), 'darwins-aquarium-' + world.tick + '.json');
   },
-  importFile(file: File): void {
-    void readJsonFile(file).then((text) => {
-      try {
-        replaceWorld(deserializeWorld(text));
-        panels.setSpeed(speed);
-      } catch (err) {
-        console.warn('darwins-aquarium: import failed', err);
-      }
-    });
+  async importFile(file: File): Promise<void> {
+    try {
+      replaceWorld(deserializeWorld(await readJsonFile(file)));
+      notify('Imported aquarium.');
+    } catch (err) {
+      console.warn('darwins-aquarium: import failed', err);
+      notify('Import failed. Choose a valid aquarium JSON save.');
+    }
   },
   setNutrients(on: boolean): void {
     showNutrients = on;
@@ -197,15 +216,16 @@ const panels: PanelHandle = mountPanels(uiRoot, () => world, {
 });
 panels.setSpeed(speed);
 
-const tools: ToolHandle = mountTools(uiRoot, {
+const tools: ToolHandle = mountTools(document.getElementById('tools')!, {
+  notify,
   getWorld: () => world,
   getSelectedGenome(): Genome | null {
     return selectionId >= 0 ? findCreature(world, selectionId)?.genome ?? null : null;
   },
 });
 
-const inspector: InspectorHandle = mountInspector(uiRoot);
-const charts: ChartHandle = mountCharts(uiRoot);
+const inspector: InspectorHandle = mountInspector(document.getElementById('selection')!, () => { selectionId = -1; });
+const charts: ChartHandle = mountCharts(document.getElementById('history')!);
 const ff: FastForwardHandle = mountFastForward(uiRoot, {
   onReturn(): void {
     returnToTank();
@@ -216,21 +236,45 @@ const ff: FastForwardHandle = mountFastForward(uiRoot, {
   },
 });
 
-startAutosave(() => world);
+startAutosave(() => world, () => notify('Autosave failed. Export a file to keep your progress.'));
 
 // ---- canvas input ----------------------------------------------------------
 
-canvas.addEventListener('pointerdown', (ev: PointerEvent) => {
+const viewport = document.getElementById('viewport')!;
+const zoomIn = document.querySelector<HTMLButtonElement>('#zoom-in')!;
+const zoomOut = document.querySelector<HTMLButtonElement>('#zoom-out')!;
+let zoom = 1;
+function setZoom(next: number): void {
+  const x = (viewport.scrollLeft + viewport.clientWidth / 2) / viewport.scrollWidth;
+  const y = (viewport.scrollTop + viewport.clientHeight / 2) / viewport.scrollHeight;
+  zoom = next;
+  viewport.style.setProperty('--zoom', String(zoom));
+  zoomIn.disabled = zoom >= 4;
+  zoomOut.disabled = zoom <= 1;
+  viewport.scrollTo(x * viewport.scrollWidth - viewport.clientWidth / 2,
+    y * viewport.scrollHeight - viewport.clientHeight / 2);
+}
+zoomIn.onclick = () => setZoom(zoom * 2);
+zoomOut.onclick = () => setZoom(zoom / 2);
+document.getElementById('zoom-fit')!.onclick = () => setZoom(1);
+setZoom(1);
+
+// Let native scrolling cancel taps while panning a magnified tank.
+canvas.addEventListener('click', ev => {
   const rect = canvas.getBoundingClientRect();
   const scale = rect.width / WORLD_W;
   if (scale <= 0) return;
   const x = (ev.clientX - rect.left) / scale;
-  const y = (ev.clientY - rect.top) / scale;
+  const y = (ev.clientY - rect.top) * WORLD_H / rect.height;
+  const touch = 'pointerType' in ev ? ev.pointerType === 'touch' : matchMedia('(pointer: coarse)').matches;
+  const tolerance = (touch ? 16 : 4) / scale;
   if (tools.getMode() === 'select') {
-    selectionId = pickCreatureAt(world, x, y);
+    selectionId = pickCreatureAt(world, x, y, tolerance);
+    if (selectionId >= 0) panels.showOverview();
   } else {
-    tools.spawnAt(x, y);
+    tools.spawnAt(x, y, tolerance);
   }
+  invalidate();
 });
 
 // ---- main loop -------------------------------------------------------------
@@ -248,9 +292,20 @@ const CHARTS_MS = 1000;        // sparklines: ~1 Hz
 let nextPanelsAt = 0;
 let nextInspectorAt = 0;
 let nextChartsAt = 0;
+let lastPaintedTick = -1;
+
+/** Editing a paused tank still needs an immediate repaint. */
+function invalidate(): void {
+  lastPaintedTick = -1;
+  nextInspectorAt = nextPanelsAt = nextChartsAt = 0;
+}
+uiRoot.addEventListener('input', invalidate);
+uiRoot.addEventListener('click', invalidate);
+document.querySelector('.ui-restore')!.addEventListener('click', invalidate);
+window.addEventListener('keydown', invalidate);
 
 function frame(now: number): void {
-  const dt = Math.min((now - last) / 1000, 0.25);
+  const dt = Math.max(0, Math.min((now - last) / 1000, 0.25));
   last = now;
 
   if (ffSpeed !== null) {
@@ -273,11 +328,12 @@ function frame(now: number): void {
     if (ffAcc > STEP) ffAcc = 0;
     // Honest effective multiplier over a rolling >=1 s window; the window
     // resets each second so a long run never averages in startup skew.
-    if (now - ffWindowTime >= FF_WINDOW_MS) {
-      const seconds = (now - ffWindowTime) / 1000;
+    const measuredAt = performance.now();
+    if (measuredAt - ffWindowTime >= FF_WINDOW_MS) {
+      const seconds = (measuredAt - ffWindowTime) / 1000;
       ffEffective = (world.tick - ffWindowTick) / TICK_HZ / seconds;
       ffWindowTick = world.tick;
-      ffWindowTime = now;
+      ffWindowTime = measuredAt;
     }
     if (now >= nextFfUpdateAt) {
       ff.update(world.stats(), history, ffEffective);
@@ -308,7 +364,13 @@ function frame(now: number): void {
 
   // Simulation time, so pause freezes every animation (fish frames included).
   const t = world.tick / TICK_HZ;
-  render(world, g, t, selectionId, showNutrients);
+  if (world.tick !== lastPaintedTick) {
+    render(world, g, t, selectionId, showNutrients);
+    lastPaintedTick = world.tick;
+  } else if (speed === 0) {
+    requestAnimationFrame(frame);
+    return;
+  }
   if (now >= nextInspectorAt) {
     inspector.update(world, selectionId, t);
     nextInspectorAt = now + INSPECTOR_MS;
@@ -338,14 +400,19 @@ requestAnimationFrame((n) => {
   setSpeed(mult: 0 | 1 | 2 | 4 | 8 | 16 | 32): void {
     speed = mult;
     panels.setSpeed(mult);
+    invalidate();
   },
   step(n: number): void {
-    for (let i = 0; i < n; i++) world.step();
+    for (let i = 0; i < n; i++) {
+      world.step();
+      recordHistory();
+    }
+    invalidate();
   },
   get selection(): number { return selectionId; },
   setNutrients(on: boolean): void {
-    showNutrients = on;
     panels.setNutrients(on);
+    invalidate();
   },
   fastForward(speed?: 100 | 200 | 500): void {
     enterFastForward(speed);

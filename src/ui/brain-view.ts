@@ -1,0 +1,212 @@
+import { deltaInputIndex, IO, isDeltaInputId, type Genome, type NodeGene } from '../sim/genome';
+import type { Creature } from './inspector';
+
+export const BRAIN_POS_RGB = '44,232,245';
+export const BRAIN_NEG_RGB = '228,59,68';
+export const BRAIN_OFF_RGB = '90,105,136';
+
+export function brainLinkColor(enabled: boolean, weight: number, base = 0.25, span = 0.75, offAlpha = 0.18): string {
+  if (!enabled) return `rgba(${BRAIN_OFF_RGB},${offAlpha.toFixed(3)})`;
+  const alpha = Math.min(1, base + Math.min(span, Math.abs(weight) / 4));
+  return `rgba(${weight >= 0 ? BRAIN_POS_RGB : BRAIN_NEG_RGB},${alpha.toFixed(3)})`;
+}
+
+export function brainActivationColor(value: number): string | null {
+  const intensity = Math.min(1, Math.abs(value));
+  if (intensity <= 0.02) return null;
+  return `rgba(${value >= 0 ? BRAIN_POS_RGB : BRAIN_NEG_RGB},${intensity.toFixed(3)})`;
+}
+
+export function brainInputLabel(type: Genome['type'], id: number): string {
+  const names = IO[type].inputNames;
+  if (isDeltaInputId(id)) return 'Δ' + (names[deltaInputIndex(id)] ?? `in${id}`);
+  return names[id - 1] ?? `in${id}`;
+}
+
+export function brainOutputLabel(type: Genome['type'], id: number): string {
+  const io = IO[type];
+  return io.outputNames[id - io.inputs - 1] ?? `out${id}`;
+}
+
+function label(type: Genome['type'], node: NodeGene): string {
+  if (node.type === 'input') return brainInputLabel(type, node.id);
+  if (node.type === 'output') return brainOutputLabel(type, node.id);
+  return `h${node.id}`;
+}
+
+/** Fixed topology per selection. Only activations change between thoughts. */
+function layout(genome: Genome) {
+  return (['input', 'hidden', 'output'] as const).flatMap((type, col) => {
+    const column = genome.nodes.filter(n => n.type === type);
+    return column.map((node, i) => ({
+      node, name: label(genome.type, node), col,
+      y: (i + 0.5) / column.length,
+    }));
+  });
+}
+
+export function mountBrainView(root: HTMLElement) {
+  const preview = root.querySelector<HTMLCanvasElement>('#brain-canvas')!;
+  const ctx = preview.getContext('2d')!;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'brain-modal';
+  dialog.setAttribute('aria-labelledby', 'brain-modal-title');
+  dialog.innerHTML = `
+    <div class="panel brain-modal-box">
+      <div class="brain-modal-head">
+        <strong id="brain-modal-title"></strong>
+        <button id="brain-reset">All links</button>
+        <button id="brain-modal-close" autofocus>Close</button>
+      </div>
+      <div class="brain-detail">
+        <strong id="node-value"></strong>
+        <div id="node-links"></div>
+      </div>
+      <div class="brain-scroll"><div class="brain-graph"></div></div>
+      <p class="brain-key"><span>Cyan: positive</span> · <span>Red: negative</span> · Gray: disabled · Brighter means stronger</p>
+    </div>`;
+  document.body.append(dialog);
+  const graph = dialog.querySelector<HTMLElement>('.brain-graph')!;
+  const value = dialog.querySelector<HTMLElement>('#node-value')!;
+  const weights = dialog.querySelector<HTMLElement>('#node-links')!;
+  const reset = dialog.querySelector<HTMLButtonElement>('#brain-reset')!;
+  const title = dialog.querySelector<HTMLElement>('#brain-modal-title')!;
+  const svgNS = 'http://www.w3.org/2000/svg';
+  let current: Creature | null = null;
+  let pinned: number | null = null;
+  let hovered: number | null = null;
+  let renderGraph: () => void = () => {};
+  let renderPreview: () => void = () => {};
+
+  function buildGraph(e: Creature, positions: ReturnType<typeof layout>): void {
+    title.textContent = `${e.kind} brain · ${positions.length} nodes`;
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    graph.replaceChildren(svg);
+    const nodes = positions.map(({ node, name, col, y }) => {
+      const x = 28 + col * 22;
+      const button = document.createElement('button');
+      button.className = `brain-node ${node.type}`;
+      button.style.left = `${x}%`;
+      button.style.top = `${y * 100}%`;
+      const dot = document.createElement('i');
+      const text = document.createElement('span');
+      text.textContent = name;
+      button.append(dot, text);
+      button.onpointerenter = ev => {
+        if (ev.pointerType !== 'touch' && pinned === null) {
+          hovered = node.id;
+          renderGraph();
+        }
+      };
+      button.onpointerleave = () => {
+        if (hovered === node.id) {
+          hovered = null;
+          renderGraph();
+        }
+      };
+      button.onclick = () => {
+        hovered = null;
+        pinned = pinned === node.id ? null : node.id;
+        renderGraph();
+      };
+      graph.append(button);
+      return { button, dot, x, y, node, name };
+    });
+    const byId = new Map(nodes.map(n => [n.node.id, n]));
+    const rows = Math.max(...['input', 'hidden', 'output'].map(type => nodes.filter(n => n.node.type === type).length));
+    graph.style.setProperty('--rows', String(rows));
+    const links = e.genome.connections.map(c => {
+      const from = byId.get(c.from)!;
+      const to = byId.get(c.to)!;
+      const line = document.createElementNS(svgNS, 'line');
+      line.setAttribute('x1', `${from.x}%`);
+      line.setAttribute('y1', `${from.y * 100}%`);
+      line.setAttribute('x2', `${to.x}%`);
+      line.setAttribute('y2', `${to.y * 100}%`);
+      line.setAttribute('stroke', brainLinkColor(c.enabled, c.weight, 0.36, 0.64, 0.55));
+      if (!c.enabled) line.setAttribute('stroke-dasharray', '4 3');
+      svg.append(line);
+      return { c, line, from, to };
+    });
+    let lastId: number | null | undefined;
+    renderGraph = () => {
+      const id = pinned ?? hovered;
+      const active = id === null ? null : byId.get(id);
+      const acts = e.brain.activationMap();
+      if (lastId !== id) {
+        const details: string[] = [];
+        for (const { c, line, from, to } of links) {
+          const adjacent = c.from === id || c.to === id;
+          line.style.display = id === null || adjacent ? '' : 'none';
+          if (adjacent) details.push(`${from.name} → ${to.name}: ${c.weight.toFixed(3)}${c.enabled ? '' : ' (disabled)'}`);
+        }
+        weights.textContent = active ? details.join('   ·   ') || 'No connections' : 'Click or tap to pin. Select again or use All links to clear.';
+        weights.scrollTop = 0;
+        graph.classList.toggle('filtered', !!active);
+        for (const { node, button } of nodes) button.classList.toggle('focused', id === node.id);
+        lastId = id;
+      }
+      for (const { node, button, dot } of nodes) {
+        dot.style.backgroundColor = brainActivationColor(acts.get(node.id) ?? 0) ?? 'transparent';
+        if (button.ariaPressed !== String(pinned === node.id)) button.ariaPressed = String(pinned === node.id);
+      }
+      value.textContent = active
+        ? `${pinned !== null ? 'Pinned · ' : ''}${active.name} · Activation ${(acts.get(active.node.id) ?? 0).toFixed(3)} · Bias ${active.node.bias.toFixed(3)}`
+        : 'Hover or tap a node to inspect its connections.';
+    };
+    graph.parentElement!.scrollTo(0, 0);
+  }
+
+  function clear(): void {
+    pinned = hovered = null;
+    renderGraph();
+  }
+  reset.onclick = clear;
+  graph.onclick = ev => { if (ev.target === graph) clear(); };
+  dialog.querySelector<HTMLButtonElement>('#brain-modal-close')!.onclick = () => dialog.close();
+  dialog.onclick = ev => { if (ev.target === dialog) dialog.close(); };
+  root.querySelector<HTMLButtonElement>('#open-brain')!.onclick = () => {
+    if (!current) return;
+    dialog.showModal();
+    buildGraph(current, layout(current.genome));
+    clear();
+  };
+
+  return {
+    select(e: Creature | null) {
+      dialog.close();
+      current = e;
+      graph.replaceChildren();
+      renderGraph = renderPreview = () => {};
+      if (!e) return;
+      const points = layout(e.genome).map(({ node, col, y }) => ({
+        id: node.id, x: 12 + col * (preview.width / 2 - 12), y: 4 + y * (preview.height - 8),
+      }));
+      const byId = new Map(points.map(p => [p.id, p]));
+      renderPreview = () => {
+        ctx.clearRect(0, 0, preview.width, preview.height);
+        for (const c of e.genome.connections) {
+          const a = byId.get(c.from)!;
+          const b = byId.get(c.to)!;
+          ctx.strokeStyle = brainLinkColor(c.enabled, c.weight);
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+        const acts = e.brain.activationMap();
+        for (const p of points) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+          ctx.fillStyle = brainActivationColor(acts.get(p.id) ?? 0) ?? '#26455c';
+          ctx.fill();
+        }
+      };
+    },
+    update() {
+      if (dialog.open) renderGraph();
+      else renderPreview();
+    },
+  };
+}

@@ -1,581 +1,189 @@
 :root {
   color-scheme: dark;
-  --water-deep: #10141f;
-  --panel-bg: rgba(12, 20, 28, 0.92);
-  --panel-border: #3a4466;
-  --text: #c0cbdc;
-  --accent: #2ce8f5;
-  --warn: #feae34;
+  --surface: #0e2230;
+  --line: #244252;
+  --muted: #a4bbca;
+  --accent: #54ebd6;
+  --deep: #050f19;
+  --gap: 12px;
+  font: 14px/1.45 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: #081520;
+  color: #edf7ff;
 }
-
-* {
-  box-sizing: border-box;
+* { box-sizing: border-box; scrollbar-color: #37576c transparent; scrollbar-width: thin; }
+[hidden] { display: none !important; }
+body, h1, p { margin: 0; }
+button, input { font: inherit; color: inherit; accent-color: var(--accent); }
+button, input[type=number] {
+  border: 1px solid var(--line);
+  background: #152f40;
+  border-radius: 9px;
+  min-height: 40px;
+  padding: 6px 12px;
 }
-
-html,
-body {
-  margin: 0;
-  height: 100%;
-  background: #06080d;
-  color: var(--text);
-  font-family: 'Cascadia Mono', 'Consolas', monospace;
-  font-size: 12px;
-  overflow: hidden;
+button { cursor: pointer; font-size: 13px; font-weight: 600; touch-action: manipulation; }
+button:disabled { opacity: .45; cursor: default; }
+@media (hover: hover) {
+  button:enabled:hover { border-color: var(--accent); }
 }
+:focus-visible { outline: 2px solid #ffbd71; outline-offset: -2px; }
+button.active { background: var(--accent); color: #03242b; border-color: transparent; }
+label { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
+input[type=number] { width: 90px; font-size: 16px; background: var(--deep); text-align: right; }
+#seed-input { width: 60%; }
+input[type=range] { width: 70%; height: 40px; }
+input[type=checkbox] { width: 19px; height: 19px; }
+p { color: var(--muted); font-size: 13px; }
 
-#app {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+/* A dedicated tank viewport keeps every part of the world reachable. */
+#ui {
+  display: grid;
+  grid-template: 'brand brand' auto 'water side' minmax(0, 1fr) 'play side' auto / minmax(0, 1fr) clamp(315px, 24vw, 390px);
+  gap: var(--gap);
   height: 100vh;
+  height: 100dvh;
+  padding: max(var(--gap), env(safe-area-inset-top)) max(var(--gap), env(safe-area-inset-right))
+    max(var(--gap), env(safe-area-inset-bottom)) max(var(--gap), env(safe-area-inset-left));
 }
-
+header, h1, .toolbar-row, .playback, #speed-buttons, .view-actions, .zoom, nav,
+.ff-head, .ff-speeds, .ff-key, .brain-modal-head { display: flex; align-items: center; gap: 6px; }
+header { grid-area: brand; gap: 16px; }
+h1 { margin-right: auto; font-size: 20px; letter-spacing: -.5px; gap: 10px; }
+h1 img { width: 36px; }
+#live-state { font-size: 13px; color: var(--accent); }
+#viewport {
+  grid-area: water;
+  display: flex;
+  overflow: auto;
+  container-type: size;
+  background: var(--deep);
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  overscroll-behavior: contain;
+}
 #tank {
   display: block;
-  width: min(100vw, calc(100vh * 16 / 9));
+  flex: none;
+  margin: auto;
+  width: calc(min(100cqw, 100cqh * 16 / 9) * var(--zoom, 1));
   height: auto;
   image-rendering: pixelated;
-  image-rendering: crisp-edges;
-  background: var(--water-deep);
   cursor: crosshair;
 }
-
-#ui {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-#ui > * {
-  pointer-events: auto;
-}
-
-.panel {
-  position: absolute;
-  background: var(--panel-bg);
-  border: 1px solid var(--panel-border);
-  padding: 8px;
-  image-rendering: auto;
-}
-
-button {
-  font: inherit;
-  color: var(--text);
-  background: #202e37;
-  border: 1px solid var(--panel-border);
-  padding: 3px 8px;
-  cursor: pointer;
-}
-
-button:hover {
-  border-color: var(--accent);
-  color: #fff;
-}
-
-button.active {
-  background: var(--accent);
-  color: #10141f;
-  font-weight: bold;
-}
-
-input[type='range'] {
-  accent-color: var(--accent);
-  width: 100%;
-}
-
-label {
-  display: block;
-  margin: 4px 0 2px;
-  color: #8b9bb4;
-}
-
-/* ---- stage 4 overlay panels (all absolutely positioned over the tank) ---- */
-
-.panel-title {
-  color: var(--accent);
-  font-weight: bold;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  margin-bottom: 4px;
-}
-
-.stats-panel {
-  top: 8px;
-  left: 8px;
-  width: 180px;
-}
-
-.stat-grid {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  column-gap: 8px;
-}
-
-.stat-grid span:nth-child(odd) {
-  color: #8b9bb4;
-}
-
-.stat-grid span:nth-child(even) {
-  text-align: right;
-  color: var(--text);
-}
-
-.stats-panel input[type='number'] {
-  width: 96px;
-  font: inherit;
-  color: var(--text);
-  background: #181425;
-  border: 1px solid var(--panel-border);
-  padding: 2px 4px;
-}
-
-.stats-panel button {
-  margin-top: 4px;
-  width: 100%;
-}
-
-/* Live population limits, tucked directly under the stats panel. 250px is
-   just below the measured stats height (~221px) at 1280x760 and still clear
-   of the bottom-left HISTORY charts. */
-.limits-panel {
-  top: 250px;
-  left: 8px;
-  width: 200px;
-}
-
-.limit-grid {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  column-gap: 8px;
-  row-gap: 2px;
-}
-
-.limit-grid label {
-  margin: 0;
-  color: #8b9bb4;
-}
-
-.limit-grid input[type='number'] {
-  width: 64px;
-  font: inherit;
-  color: var(--text);
-  background: #181425;
-  border: 1px solid var(--panel-border);
-  padding: 2px 4px;
-}
-
-.limits-panel > button {
-  margin-top: 6px;
-  width: 100%;
-}
-
-/* Elite-generation switches: a master checkbox over three compact type boxes. */
-.elite-toggles {
-  margin-top: 6px;
-}
-
-.elite-master {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-  margin: 0 0 2px;
-}
-
-.elite-types {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  column-gap: 4px;
-}
-
-.elite-types label {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  margin: 2px 0;
-}
-
-.elite-toggles input[type='checkbox'] {
-  margin: 0;
-  accent-color: var(--accent);
-}
-
-.elite-types.disabled {
-  opacity: 0.45;
-}
-
-/* Floating restore control, appended to <body> so hiding #ui cannot hide it. */
-.ui-restore {
-  position: fixed;
-  top: 8px;
-  right: 8px;
-  z-index: 10000;
-  pointer-events: auto;
-  padding: 4px 10px;
-}
-
-.ui-restore[hidden] {
-  display: none;
-}
-
-.toolbar {
-  bottom: 8px;
-  right: 8px;
-  min-width: 200px;
-}
-
-.toolbar-row {
-  display: flex;
-  gap: 4px;
-  margin: 4px 0;
-  flex-wrap: wrap;
-}
-
-.toolbar-row button {
-  flex: 0 0 auto;
-}
-
-.tools-panel {
-  bottom: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  /* 388 instead of 420: at 1280 wide the right-anchored toolbar's left edge
-     sits at ~838px, so a 420px centered panel (right edge 850) covered the
-     left sliver of the pause button. 388 keeps the same button wrapping
-     (first row needs ~360px) while ending at x=834. */
-  max-width: min(60vw, 388px);
-}
-
-.roster-panel {
-  top: 8px;
-  right: 8px;
-  width: 128px;
-}
-
-.roster-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 2px 0;
-  white-space: nowrap;
-}
-
-.roster-row.muted {
-  color: #5a6988;
-}
-
-.swatch {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  flex: 0 0 6px;
-  outline: 1px solid #181425;
-}
-
-.charts {
-  bottom: 8px;
-  left: 8px;
-}
-
-.sparkline {
-  display: block;
-  background: #10141f;
-}
-
-.inspector-panel {
-  top: 170px;
-  right: 8px;
-  width: 264px;
-  /* Reserve room for the ~100 px bottom toolbar so they never overlap
-     (verified at 1280x760). */
-  max-height: calc(100vh - 310px);
-  /* The panel must always fit the viewport with no internal scrolling: the
-     sprite preview is clamped and inspector.ts zooms the panel to fit, so
-     cropping here is a last resort only. */
-  overflow: hidden;
-}
-
-#sprite-preview {
-  display: block;
-  margin: 4px auto;
-  image-rendering: pixelated;
-  background: #10141f;
-  outline: 1px solid var(--panel-border);
-  max-width: 100%;
-  /* First-order height clamp: the tallest previews reach ~1456 css px
-     (sprite height clamp 22..360 x4), far over the panel budget. */
-  max-height: 40vh;
-  width: auto;
-  height: auto;
-}
-
-.ins-kind {
-  color: var(--accent);
-  margin: 2px 0;
-}
-
-.ins-status {
-  color: #8b9bb4;
-  margin: 2px 0;
-  /* Two compact rows (fish flags, then wounds); each stays inside the panel. */
-  white-space: pre-line;
-}
-
-.energy-bar {
-  height: 6px;
-  background: #181425;
-  border: 1px solid var(--panel-border);
-  margin: 4px 0;
-}
-
-.energy-fill {
-  height: 100%;
-  background: var(--accent);
-  width: 0%;
-}
-
-.gene-grid {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  column-gap: 8px;
-  margin: 4px 0;
-}
-
-.gene-grid span:nth-child(odd) {
-  color: #8b9bb4;
-}
-
-.gene-grid span:nth-child(even) {
-  text-align: right;
-}
-
-#brain-canvas {
-  display: block;
-  background: #10141f;
-  outline: 1px solid var(--panel-border);
-  max-width: 100%;
-  cursor: pointer;
-}
-
-/* Compact brain legend + activation/override notes (round 21). */
-.ins-brain-note {
-  color: #8b9bb4;
-  font-size: 10px;
-  line-height: 1.35;
-  margin: 3px 0 0;
-  white-space: normal;
-}
-
-.ins-brain-note.ins-brain-override {
-  color: #ffd166;
-}
-
-.brain-legend {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  column-gap: 6px;
-  row-gap: 2px;
-  margin: 4px 0 2px;
-  color: #8b9bb4;
-  font-size: 9px;
-  line-height: 1.3;
-}
-
-.brain-legend span {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  white-space: nowrap;
-}
-
-.brain-legend i {
-  flex: 0 0 auto;
-  display: inline-block;
-  width: 12px;
-  height: 2px;
-  background: #5a6988;
-}
-
-.brain-legend i.lg-node {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  border: 1px solid #3a4466;
-}
-
-.brain-legend i.lg-link-pos { background: rgba(44, 232, 245, 0.9); }
-.brain-legend i.lg-link-neg { background: rgba(228, 59, 68, 0.9); }
-.brain-legend i.lg-link-off { background: rgba(90, 105, 136, 0.45); }
-.brain-legend i.lg-node-pos { background: rgba(44, 232, 245, 0.85); }
-.brain-legend i.lg-node-neg { background: rgba(228, 59, 68, 0.85); }
-
-.brain-legend .brain-legend-note {
-  grid-column: 1 / -1;
-  color: #6f7d95;
-}
-
-/* ---- large brain popout (click the inspector graph) ---- */
-
-.brain-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 10001;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.65);
-}
-
-.brain-modal[hidden] {
-  display: none;
-}
-
-.brain-modal-box {
-  position: relative;
-  max-width: 94vw;
-  padding: 8px 10px 10px;
-}
-
-.brain-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 6px;
-}
-
-.brain-modal-title {
-  color: var(--accent);
-  letter-spacing: 1px;
-  white-space: nowrap;
-}
-
-.brain-modal-head button {
-  flex: 0 0 auto;
-}
-
-#brain-modal-canvas {
-  display: block;
-  margin: 0 auto;
-  background: #10141f;
-  outline: 1px solid var(--panel-border);
-}
-
-/* ---- fast-forward overlay (tank rendering paused, sim keeps stepping) ----
-   Deliberately independent of .charts: the short-window media query below
-   hides the sparkline card, but the fast-forward graph must always show. */
-
-.ff-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 10001;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.78);
-}
-
-.ff-modal[hidden] {
-  display: none;
-}
-
-.ff-box {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-width: 94vw;
-  padding: 10px 12px 12px;
-}
-
-.ff-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.ff-title {
-  color: var(--accent);
-  font-weight: bold;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.ff-speeds {
-  display: flex;
-  gap: 4px;
-}
-
-.ff-head #ff-return {
-  margin-left: auto;
-  flex: 0 0 auto;
-}
-
-.ff-statline {
-  color: #8b9bb4;
-  white-space: nowrap;
-}
-
-#ff-canvas {
-  display: block;
-  background: #10141f;
-  outline: 1px solid var(--panel-border);
-}
-
-.ff-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  color: #8b9bb4;
-}
-
-.ff-key {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ff-count {
-  color: var(--text);
-}
-
-/* Short windows: the history card at the bottom would overlap the limits
-   panel's apply button; the tank and controls stay the priority, so hide the
-   supplemental sparklines below 720 px of viewport height. */
-@media (max-height: 720px) {
-  .charts {
-    display: none;
-  }
-}
-
-/* Small windows: shrink panels but keep every control usable. */
-@media (max-width: 900px) {
-  .panel {
-    font-size: 10px;
-    padding: 5px;
-  }
-
-  .inspector-panel {
-    width: 200px;
-    top: 130px;
-  }
-
-  .limits-panel {
-    top: 215px;
-  }
-
-  .charts {
-    display: none;
-  }
-
-  /* Stack the command panel above the bottom-right toolbar: centered at
-     these widths it otherwise covers pause/1x/2x and half the light slider
-     (toolbar occupies the bottom 105px: 8px offset + ~97px measured at
-     900x600, so 113px leaves an 8px gap). */
-  .tools-panel {
-    bottom: 113px;
-  }
+.playback { grid-area: play; flex-wrap: wrap; gap: 8px; }
+#speed-buttons, .view-actions { flex: 1 1 320px; }
+#speed-buttons button, .view-actions > button, .toolbar-row button, .ff-speeds button { flex: 1; padding-inline: 5px; }
+.zoom button { min-width: 40px; padding-inline: 5px; }
+#zoom-in, #zoom-out { font-size: 17px; }
+#ff-open { color: #ffd497; }
+#ui.immersive { grid-template: 'water' 1fr / 1fr; padding: 0; }
+.immersive > :not(#viewport) { display: none; }
+.ui-restore, .notice { position: fixed; top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); }
+.notice { top: auto; bottom: max(18px, env(safe-area-inset-bottom)); max-width: 90vw; border: 1px solid var(--accent); background: #0b2531; padding: 12px; border-radius: 10px; pointer-events: none; }
+.notice:empty { display: none; }
+
+aside { grid-area: side; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; gap: 8px; }
+nav { background: var(--surface); padding: 4px; border-radius: 12px; gap: 2px; }
+nav button { flex: 1; padding: 6px 3px; border-color: transparent; background: transparent; color: var(--muted); }
+nav button.active { background: #1b424c; color: var(--accent); }
+section { overflow-y: auto; min-width: 0; overscroll-behavior: contain; }
+.panel, .hint { padding: 14px; border: 1px solid var(--line); background: var(--surface); border-radius: 14px; }
+section .panel, .hint { margin-bottom: 10px; }
+.hint { background: #0b202a; color: #b0ddd9; }
+.panel-title, .ff-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.15px; color: var(--accent); }
+.panel-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+#stat-tick { color: var(--muted); font-weight: 500; text-transform: none; letter-spacing: 0; }
+.counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
+.counts span { color: #2ce8f5; font-size: 12px; padding: 8px 10px; background: #081925; border-radius: 8px; }
+.counts span:nth-child(2) { color: #93df7f; }
+.counts span:nth-child(3) { color: #ffa3a7; }
+.counts strong { font-size: 22px; display: block; }
+.stat-grid { display: grid; grid-template-columns: 1fr auto; gap: 5px; }
+.stat-grid span:nth-child(odd), .charts label { color: var(--muted); }
+.stat-grid span:nth-child(even) { text-align: right; }
+.sparkline { display: block; background: var(--deep); width: 100%; height: 56px; }
+.charts label { min-height: 32px; }
+.roster-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; text-transform: capitalize; }
+.roster-row strong { margin-left: auto; }
+.swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; }
+.toolbar-row, .limits-panel p, .panel p { margin-block: 10px; }
+.tools-panel .toolbar-row { display: grid; grid-template-columns: 1fr 1fr; }
+.tools-panel button, .ff-head button { text-transform: capitalize; }
+#apply-limits-btn, #open-brain { width: 100%; color: var(--accent); }
+#sprite-preview, #brain-canvas { display: block; max-width: 100%; margin: 5px auto; }
+#sprite-preview { image-rendering: pixelated; }
+#ins-status, #ins-brain-tick { white-space: pre-line; font-size: 13px; }
+.energy-bar { margin: 8px 0 14px; height: 6px; background: var(--deep); }
+#energy-fill { height: 100%; background: var(--accent); }
+
+dialog { padding: 0; border: none; background: transparent; color: inherit; width: min(96vw, 1128px); max-width: 96vw; max-height: 94dvh; }
+dialog::backdrop { background: #020a12ce; }
+.ff-box { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
+.ff-head, .ff-legend { flex-wrap: wrap; gap: 10px; }
+.ff-legend { display: flex; font-size: 13px; }
+#ff-return, #brain-modal-close { margin-left: auto; }
+.ff-statline { color: var(--muted); }
+#ff-canvas { display: block; max-width: 100%; background: var(--deep); }
+.brain-modal-box { display: flex; flex-direction: column; gap: 8px; height: min(94dvh, 930px); }
+#brain-modal-title { margin-right: auto; text-transform: capitalize; }
+#brain-modal-close { margin: 0; }
+.brain-detail { flex: none; font-size: 13px; }
+#node-value { color: var(--accent); }
+#node-links { height: 3em; overflow-y: auto; color: var(--muted); }
+.brain-scroll { overflow: auto; flex: 1; background: var(--deep); border-radius: 8px; min-height: 100px; }
+.brain-graph { position: relative; height: max(100%, calc(var(--rows) * 25px)); }
+.brain-graph svg { position: absolute; width: 100%; height: 100%; pointer-events: none; stroke-width: 1.5; }
+.brain-graph.filtered svg { stroke-width: 2.5; }
+.brain-node {
+  position: absolute; transform: translate(-10px, -50%); display: flex; align-items: center;
+  gap: 5px; background: var(--deep); padding: 0 3px; border: 0; min-height: 24px;
+  font: 12px monospace; color: #c6d9e6;
+}
+.brain-node.input { transform: translate(calc(-100% + 10px), -50%); flex-direction: row-reverse; }
+.brain-node i { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 1px solid #7998ab; }
+.brain-node.input, .brain-node.output { max-width: calc(28% + 9px); }
+.brain-node span { overflow-wrap: anywhere; }
+.brain-node.focused { color: #ffce81; background: #373020; outline: 1px solid #ffce81; }
+.panel .brain-key { margin: 0; font-size: 12px; }
+.brain-key span:first-child { color: #2ce8f5; }
+.brain-key span:last-child { color: #ff7b82; }
+@media (pointer: coarse) {
+  button { min-height: 44px; }
+  .zoom button { min-width: 44px; }
+  .brain-graph { height: max(100%, calc(var(--rows) * 44px)); }
+  .brain-node { min-height: 42px; }
+}
+@media (max-width: 1000px) {
+  :root { --gap: 8px; }
+  #ui { grid-template-columns: minmax(0, 1fr) 286px; }
+  .panel, .hint { padding: 11px; }
+  .playback, #speed-buttons, .view-actions, .zoom { gap: 4px; }
+}
+@media (max-width: 620px), (max-width: 1024px) and (orientation: portrait) {
+  #ui { grid-template: 'brand' auto 'water' min(55vw, 38dvh) 'play' auto 'side' minmax(0, 1fr) / minmax(0, 1fr); }
+  h1 { font-size: 17px; gap: 6px; }
+  h1 img { width: 28px; }
+  header { gap: 6px; }
+  #live-state { display: none; }
+  .ff-speeds { order: 1; width: 100%; }
+  .ff-legend { display: grid; grid-template-columns: repeat(2, 1fr); }
+  .brain-graph { height: max(100%, calc(var(--rows) * 44px)); }
+  .brain-node { font: 11px system-ui, sans-serif; min-height: 42px; gap: 2px; }
+  .brain-node.hidden { flex-direction: column; justify-content: center; transform: translate(-50%, -50%); }
+  .brain-node.hidden span { position: absolute; top: 65%; white-space: nowrap; }
+  .brain-detail { font-size: 12px; }
+  #node-value { display: block; min-height: 3em; }
+}
+@media (max-height: 510px) and (orientation: landscape) {
+  #ui { grid-template: 'brand side' auto 'water side' minmax(0, 1fr) 'play side' auto / minmax(0, 1fr) min(42vw, 284px); }
+  :root { --gap: 4px; }
+  h1 { font-size: 15px; }
+  #live-state { display: none; }
+  button { min-height: 38px; font-size: 12px; padding: 4px; }
+  .zoom button { min-width: 34px; }
+}
+@media (max-width: 360px) {
+  button { font-size: 12px; }
+  .zoom button { min-width: 38px; }
 }

@@ -24,7 +24,7 @@ import { makeCoral } from './entities/coral';
 import { makeFish } from './entities/fish';
 import { makePlant, plantAnchorGap, plantMaxEnergy, plantMaxHeight, plantMaxNutrient } from './entities/plant';
 import { makeDragonfly, makeWorm } from './entities/food';
-import { integrateFish, SpatialHash, wrapAngle } from './physics';
+import { integrateFish, SpatialHash, StemIndex, wrapAngle } from './physics';
 import {
   ambientAdd, ambientAt, basalCost, basalMultiplier, groundAdd, groundAt, lightAt, moveCost, plantBasalCost,
 } from './energy';
@@ -236,9 +236,8 @@ const BIT_WORDS_PER = (n: number): number => ((n >>> 5) + 8);
 // Extra scratch slots beyond the config caps (UI spawns between steps can
 // push an array a little past its cap before the next step's enforceCap).
 const SCRATCH_MARGIN = 64;
-// matches the limits panel's LIMIT_MAX (src/ui/panels.ts): population caps are
-// live-editable up to this value after construction
-const PANEL_CAP_MAX = 5000;
+// Shared by the UI, save validation and spatial-query scratch buffers.
+export const PANEL_CAP_MAX = 5000;
 // Think staggering: fish brains every 2nd tick, plants/corals every 20th,
 // both staggered by entity id so every tick processes a fixed subset.
 const FISH_THINK_EVERY = 2;
@@ -352,26 +351,19 @@ export class World {
   // search, seed eating).
   private fishHash: SpatialHash;
   private fishLiveHash: SpatialHash;
-  private plantHash: SpatialHash;
+  private plantHash = new StemIndex(FLORA_CELL, PANEL_CAP_MAX + SCRATCH_MARGIN);
   private coralHash: SpatialHash;
   private foodHash: SpatialHash;
   private seedHash: SpatialHash;
   // reusable query scratch, sized from the config caps in the constructor
-  // (the live limits panel allows caps up to 5000). plantQ carries up to
-  // 1 + ceil(maxPlantHeight/64) + 1 = 5 entries per plant (one per 64px cell
-  // the stem crosses). plantCand/coralCand hold the
+  // (the live limits panel allows caps up to 5000). plantCand/coralCand hold the
   // deduped, ascending-index forms used where scan order is observable.
   private fishQ: Int32Array;
-  private plantQ: Int32Array;
   private coralQ: Int32Array;
   private foodQ: Int32Array;
   private seedQ: Int32Array;
   private plantCand: Int32Array;
   private coralCand: Int32Array;
-  // candidate bitsets for the flora queries: a plant occupies one cell per
-  // ~32px of stem, so raw hits repeat; marking bits dedups for free and
-  // ascending word/bit iteration yields ascending array-index order.
-  private plantBits: Uint32Array;
   private coralBits: Uint32Array;
   // dragonflies swallowed this tick: they stay in the array (indices stable
   // for the hash) until step 8 removes them like any energy<=0 food, but
@@ -413,7 +405,6 @@ export class World {
     this.groundScratch = new Float32Array(gcols);
     this.fishHash = new SpatialHash(SPATIAL_CELL);
     this.fishLiveHash = new SpatialHash(SPATIAL_CELL);
-    this.plantHash = new SpatialHash(FLORA_CELL);
     this.coralHash = new SpatialHash(FLORA_CELL);
     this.foodHash = new SpatialHash(FLORA_CELL);
     this.seedHash = new SpatialHash(FLORA_CELL);
@@ -422,14 +413,11 @@ export class World {
     // buffers must never truncate query results or index stamps (< 1 MB total)
     const cap = PANEL_CAP_MAX;
     this.fishQ = new Int32Array(cap + SCRATCH_MARGIN);
-    // stem multiplicity: <= 5 entries per plant inside any query region
-    this.plantQ = new Int32Array(cap * 8 + SCRATCH_MARGIN);
     this.coralQ = new Int32Array(cap + SCRATCH_MARGIN);
     this.foodQ = new Int32Array(cap + SCRATCH_MARGIN);
     this.seedQ = new Int32Array(cap + SCRATCH_MARGIN);
     this.plantCand = new Int32Array(cap + SCRATCH_MARGIN);
     this.coralCand = new Int32Array(cap + SCRATCH_MARGIN);
-    this.plantBits = new Uint32Array(BIT_WORDS_PER(cap));
     this.coralBits = new Uint32Array(BIT_WORDS_PER(cap));
     this.foodEatenStamp = new Uint32Array(cap + SCRATCH_MARGIN);
     // exactly two default vents, deterministically seated in floor valleys
@@ -633,26 +621,8 @@ export class World {
 
   // ---- spatial index helpers ----
 
-  /**
-   * Insert a plant into plantHash along its whole stem: one entry per 64px
-   * cell the stem crosses (root point, each crossed cell-boundary point,
-   * crown point). Every cell the stem spans then holds an entry — so a query
-   * near the crown (foliage center) or the root finds the plant — with the
-   * same covered-cell set as the old <=32px sampling but fewer entries;
-   * queries dedup the multi-cell hits by bitset.
-   */
   private insertPlantStem(idx: number, p: Plant): void {
-    const hash = this.plantHash;
-    hash.insert(idx, p.x, p.y);
-    if (p.height > 0) {
-      const crownY = p.y - p.height;
-      const rootCell = Math.floor(p.y / FLORA_CELL);
-      const crownCell = Math.floor(crownY / FLORA_CELL);
-      for (let b = rootCell; b > crownCell; b--) {
-        hash.insert(idx, p.x, b * FLORA_CELL);
-      }
-      if (crownCell !== rootCell) hash.insert(idx, p.x, crownY);
-    }
+    this.plantHash.insert(idx, p.x, p.y, p.height);
   }
 
   /**
@@ -663,27 +633,7 @@ export class World {
    * the index order without a sort.
    */
   private queryPlantsSorted(x: number, y: number, radius: number): number {
-    const bits = this.plantBits;
-    // clear/iterate only the words live plant indices can touch (indices are
-    // always < plants.length, including plants appended earlier in the tick)
-    const words = (this.plants.length + 31) >>> 5;
-    for (let w = 0; w < words; w++) bits[w] = 0;
-    const n = this.plantHash.queryCount(x, y, radius, this.plantQ);
-    for (let i = 0; i < n; i++) {
-      const idx = this.plantQ[i];
-      bits[idx >>> 5] |= 1 << (idx & 31);
-    }
-    const out = this.plantCand;
-    let k = 0;
-    for (let w = 0; w < words; w++) {
-      let b = bits[w];
-      while (b !== 0) {
-        const bit = b & -b;
-        out[k++] = (w << 5) | (31 - Math.clz32(bit));
-        b ^= bit;
-      }
-    }
-    return k;
+    return this.plantHash.query(x, y, radius, this.plantCand);
   }
 
   /** coralHash query deduped, ascending index order (see queryPlantsSorted). */
@@ -1283,18 +1233,9 @@ export class World {
     // 4. movement + drag + bounds every tick, using the last outputs
     //    (seek steering happens before integration; later locks win heading
     //    conflicts, so the priority order is dragonfly > prey > plant > seed)
-    // seek queries are hoisted per fish: flora/foods/seeds do not move within
-    // the movement sub-step and every seek radius is <= max(seekRange,
-    // plantSeekRange, max coral cover), so ONE query per static index serves
-    // all seek sub-steps; the exact predicates run inside each seek on the
-    // shared candidates (the round-20 plantSeekRange extension only widens the
-    // candidate pool — applySeekDragonfly/applySeekPrey still gate at
-    // seekRange, so their behavior is unchanged)
-    const seekQueryR = Math.max(
-      this.config.seekRange,
-      this.config.plantSeekRange,
-      MAX_CORAL_SIZE * 2,
-    );
+    // Hide and plant seeking share candidates. Hide alone only needs local
+    // cover, not every stem in a grazer's much larger foraging range.
+    const seekQueryR = Math.max(this.config.seekRange, this.config.plantSeekRange, MAX_FOLIAGE_RADIUS);
     for (const f of this.fish) {
       if (f.cooldown > 0) f.cooldown--; // fused from step 1 (first read: step 6/7)
       const px = f.x;
@@ -1302,16 +1243,14 @@ export class World {
       const out = f.out;
       const seekOn = out[OUT_FISH_SEEK] > 0.5 && !f.hiding;
       // gates mirror the applySeek* preconditions so no unneeded scan happens
-      const wantPlants = seekOn
-        || (out[OUT_FISH_PLANT] > 0.5 && f.genome.traits.diet < DIET_PLANT_MAX);
-      let hidePn = -1;
+      const seekPlants = out[OUT_FISH_PLANT] > 0.5 && f.genome.traits.diet < DIET_PLANT_MAX;
       let hideCn = -1;
       let dragFn = -1;
       let preyQn = -1;
       let plantPn = -1;
       let seedSn = -1;
-      if (wantPlants && plantArr.length > 0) {
-        hidePn = plantPn = this.plantHash.queryCount(f.x, f.y, seekQueryR, this.plantQ);
+      if ((seekOn || seekPlants) && plantArr.length > 0) {
+        plantPn = this.queryPlantsSorted(f.x, f.y, seekPlants ? seekQueryR : MAX_FOLIAGE_RADIUS);
       }
       if (seekOn && coralArr.length > 0) {
         hideCn = this.coralHash.queryCount(f.x, f.y, MAX_CORAL_SIZE * 2, this.coralQ);
@@ -1329,7 +1268,7 @@ export class World {
       if (out[OUT_FISH_SEED] > 0.5 && f.genome.traits.diet <= DIET_PLANT_MAX && seedArr.length > 0) {
         seedSn = this.seedHash.queryCount(f.x, f.y, this.config.seekRange, this.seedQ);
       }
-      this.applySeekHide(f, dt, hidePn, hideCn);
+      this.applySeekHide(f, dt, plantPn, hideCn);
       const lockedDragon = this.applySeekDragonfly(f, dt, dragFn);
       const lockedPrey = this.applySeekPrey(f, dt, preyQn);
       const lockedPlant = this.applySeekPlant(f, dt, plantPn);
@@ -2255,11 +2194,7 @@ export class World {
         });
       }
     }
-    this.enforceCap(this.fish, this.config.maxFish);
-    this.enforceCap(this.plants, this.config.maxPlants);
-    this.enforceCap(this.corals, this.config.maxCorals);
-    while (this.foods.length > this.config.maxFoods) this.evictOldestFood();
-    this.enforceCap(this.corpses, this.config.maxCorpses);
+    this.enforcePopulationCaps();
     // fish floor (config.minFish, live-editable), every tick, last: a mass
     // die-off must never leave fewer than that visible for more than a tick
     // (elite-derived genomes, fixed rng order, capped by maxFish)
@@ -2281,6 +2216,15 @@ export class World {
       f.genome,
       eliteScore(f.foodEnergy, f.offspring, f.distance, f.age),
     );
+  }
+
+  /** Also called after a limits edit, so paused worlds can be saved immediately. */
+  enforcePopulationCaps(): void {
+    this.enforceCap(this.fish, this.config.maxFish);
+    this.enforceCap(this.plants, this.config.maxPlants);
+    this.enforceCap(this.corals, this.config.maxCorals);
+    while (this.foods.length > this.config.maxFoods) this.evictOldestFood();
+    this.enforceCap(this.corpses, this.config.maxCorpses);
   }
 
   private enforceCap(arr: { age: number }[], cap: number): void {
@@ -2330,6 +2274,7 @@ export class World {
       const idx = this.plantCand[i];
       if (idx === selfIdx) continue;
       const o = plants[idx];
+      if (o.height < p.height) continue;
       const dx = o.x - p.x;
       const dy = o.y - p.y;
       const d2 = dx * dx + dy * dy;
@@ -2341,8 +2286,8 @@ export class World {
       // plant's crown (rel < 0: neighbor SHORTER -> no shade; rel 0: equal
       // heights -> the reduced SHADE_EQUAL_HEIGHT density shade; rel 1: much
       // taller -> full shade)
-      const rel = (o.height - p.height) / Math.max(o.height, p.height, 1);
-      const vertical = rel < 0 ? 0 : SHADE_EQUAL_HEIGHT + (1 - SHADE_EQUAL_HEIGHT) * rel;
+      const rel = (o.height - p.height) / Math.max(o.height, 1);
+      const vertical = SHADE_EQUAL_HEIGHT + (1 - SHADE_EQUAL_HEIGHT) * rel;
       // height/180: doubled with the doubled plant heights so the relative
       // crown-height term is unchanged
       shade -= (o.height / 180) * (1 - Math.sqrt(d2) / r) * config.plantShadeStrength * vertical;
@@ -2899,7 +2844,7 @@ export class World {
     let by = 0;
     const plants = this.plants;
     for (let i = 0; i < plantPn; i++) {
-      const p = plants[this.plantQ[i]];
+      const p = plants[this.plantCand[i]];
       const dx = p.x - f.x;
       const dy = p.y - p.height - f.y;
       const d2 = dx * dx + dy * dy;
@@ -3116,7 +3061,7 @@ export class World {
     let bestIdx = -1;
     const plants = this.plants;
     for (let i = 0; i < plantCn; i++) {
-      const idx = this.plantQ[i];
+      const idx = this.plantCand[i];
       const p = plants[idx];
       const fx = p.x;
       const fy = p.y - p.height; // foliage center

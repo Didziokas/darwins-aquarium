@@ -13,6 +13,68 @@ export function wrapAngle(h: number): number {
   return h;
 }
 
+/** Index vertical plant stems by column and by every row they cross. A
+ * rectangle query intersects the two sets of plant indices, so a tall plant
+ * appears only once and floating-point sums keep their original array order. */
+export class StemIndex {
+  private readonly columns: Uint32Array;
+  private readonly rows: Uint32Array;
+  private readonly stride: number;
+  private readonly lastColumn: number;
+  private readonly lastRow: number;
+  private words = 0;
+
+  constructor(private readonly cell: number, capacity: number) {
+    this.stride = Math.ceil(capacity / 32);
+    this.lastColumn = Math.floor(WORLD_W / cell);
+    this.lastRow = Math.floor(WORLD_H / cell);
+    this.columns = new Uint32Array((this.lastColumn + 1) * this.stride);
+    this.rows = new Uint32Array((this.lastRow + 1) * this.stride);
+  }
+
+  clear(): void {
+    this.columns.fill(0);
+    this.rows.fill(0);
+    this.words = 0;
+  }
+
+  insert(index: number, x: number, y: number, height: number): void {
+    const word = index >>> 5;
+    if (word >= this.stride) throw new RangeError('Plant index exceeds capacity');
+    const bit = 1 << (index & 31);
+    this.words = Math.max(this.words, word + 1);
+    const col = clamp(Math.floor(x / this.cell), 0, this.lastColumn);
+    this.columns[col * this.stride + word] |= bit;
+    const first = clamp(Math.floor((y - height) / this.cell), 0, this.lastRow);
+    const last = clamp(Math.floor(y / this.cell), 0, this.lastRow);
+    for (let r = first; r <= last; r++) this.rows[r * this.stride + word] |= bit;
+  }
+
+  query(x: number, y: number, radius: number, out: Int32Array): number {
+    const r = Math.ceil(radius / this.cell);
+    const col = clamp(Math.floor(x / this.cell), 0, this.lastColumn);
+    const row = clamp(Math.floor(y / this.cell), 0, this.lastRow);
+    const left = Math.max(0, col - r) * this.stride;
+    const right = Math.min(this.lastColumn, col + r) * this.stride;
+    const top = Math.max(0, row - r) * this.stride;
+    const bottom = Math.min(this.lastRow, row + r) * this.stride;
+    let count = 0;
+    for (let word = 0; word < this.words; word++) {
+      let rows = 0;
+      for (let i = top; i <= bottom; i += this.stride) rows |= this.rows[i + word];
+      if (!rows) continue;
+      let cols = 0;
+      for (let i = left; i <= right; i += this.stride) cols |= this.columns[i + word];
+      let hits = rows & cols;
+      while (hits) {
+        out[count++] = (word << 5) + 31 - Math.clz32(hits & -hits);
+        hits &= hits - 1;
+      }
+    }
+    return count;
+  }
+}
+
 /**
  * Flat spatial grid: one Int32Array of cell heads plus a per-slot linked-list
  * `next` array, rebuilt each tick. Zero allocation per insert/query; `out` is

@@ -23,11 +23,13 @@ import type { Genome, InnovationTracker, NodeGene } from '../sim/genome';
 import { APPEARANCE_DEFAULTS, APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } from '../sim/genome';
 import { createBrain } from '../sim/brain/brain';
 import type { Brain } from '../sim/brain/brain';
-import { SEED_NUTRIENT_ENDOW, World } from '../sim/world';
+import { PANEL_CAP_MAX, SEED_NUTRIENT_ENDOW, World } from '../sim/world';
+import { ELITE_BIN_MAX } from '../sim/elites';
 import { plantMaxHeight, plantMaxNutrient } from '../sim/entities/plant';
 
 export const SAVE_VERSION = 10;
 export const STORAGE_KEY = 'darwins-aquarium-save';
+export const AUTOSAVE_KEY = 'darwins-aquarium-autosave';
 export const AUTOSAVE_MS = 30_000;
 
 const FOOD_KINDS = ['worm', 'dragonfly', 'larva'] as const;
@@ -67,7 +69,7 @@ function finiteNum(v: unknown, what: string): number {
 
 function intNum(v: unknown, what: string): number {
   const n = finiteNum(v, what);
-  if (!Number.isInteger(n)) fail(what + ' must be an integer');
+  if (!Number.isSafeInteger(n)) fail(what + ' must be an integer');
   return n;
 }
 
@@ -146,6 +148,9 @@ export function serializeWorld(world: World): string {
     stats: { births: stats.births, deaths: stats.deaths },
     // The live counter, not max-id+1, keeps id allocation continuous after load.
     nextId: (world as unknown as { nextId: number }).nextId,
+    // Archive order affects the next immigrant's genome. Older v10 files
+    // without archives retain the constructor's starter population of elites.
+    archives: [...world.elites, world.plantElites, world.coralElites],
     vents: world.vents.map((v) => ({ ...v })),
     ambient: {
       cols: world.ambient.cols,
@@ -284,13 +289,14 @@ function padPlantBrainPrev(raw: unknown, migrated: boolean): void {
 
 /** validateGenome + round-19 plant IO migration (plants, seeds, carried seeds). */
 function validatePlantGenome(raw: unknown, what: string): { genome: Genome; migrated: boolean } {
-  const genome = validateGenome(raw, what);
+  const genome = validateGenome(raw, what, 'plant');
   return { genome, migrated: migratePlantGenomeIo(genome) };
 }
 
-function validateGenome(raw: unknown, what: string): Genome {
+function validateGenome(raw: unknown, what: string, expected: Genome['type']): Genome {
   const g = asObject(raw, what);
   const type = enumVal(g.type, GENOME_TYPES, what + '.type');
+  if (type !== expected) fail(what + '.type must be ' + expected);
   const nodesRaw = asArray(g.nodes, what + '.nodes');
   const ids = new Set<number>();
   const nodes: NodeGene[] = nodesRaw.map((n, i) => {
@@ -366,18 +372,13 @@ function validateConfig(raw: unknown): WorldConfig {
   // Clamp the population caps to the World scratch size (0..PANEL_CAP_MAX =
   // 5000): a hand-edited save with a cap above it would overflow the typed
   // scratch arrays. The floors stay <= their caps when both are present.
-  const CAP_MAX = 5000;
   const capKeys = ['maxFish', 'maxPlants', 'maxCorals', 'maxFoods', 'maxCorpses', 'maxSeeds', 'minFish', 'minPlants'] as const;
   for (const key of capKeys) {
     const v = out[key];
-    if (v !== undefined) out[key] = Math.max(0, Math.min(CAP_MAX, v));
+    if (v !== undefined) out[key] = Math.max(0, Math.min(PANEL_CAP_MAX, Math.floor(v)));
   }
-  if (out.minFish !== undefined && out.maxFish !== undefined) {
-    out.minFish = Math.min(out.minFish, out.maxFish);
-  }
-  if (out.minPlants !== undefined && out.maxPlants !== undefined) {
-    out.minPlants = Math.min(out.minPlants, out.maxPlants);
-  }
+  out.minFish = Math.min(out.minFish ?? DEFAULT_CONFIG.minFish, out.maxFish ?? DEFAULT_CONFIG.maxFish);
+  out.minPlants = Math.min(out.minPlants ?? DEFAULT_CONFIG.minPlants, out.maxPlants ?? DEFAULT_CONFIG.maxPlants);
   return out;
 }
 
@@ -498,7 +499,7 @@ function validateSeed(raw: unknown, i: number): Seed {
 
 function validateFish(raw: unknown, i: number): Fish {
   const o = asObject(raw, 'fish[' + i + ']');
-  const genome = validateGenome(o.genome, 'fish[' + i + '].genome');
+  const genome = validateGenome(o.genome, 'fish[' + i + '].genome', 'fish');
   const brain = createBrain(genome);
   // Delta-brain memory after the brain exists (old saves: absent, first
   // thought reads delta 0).
@@ -610,7 +611,7 @@ function validatePlant(raw: unknown, i: number): Plant {
 
 function validateCoral(raw: unknown, i: number): Coral {
   const o = asObject(raw, 'corals[' + i + ']');
-  const genome = validateGenome(o.genome, 'corals[' + i + '].genome');
+  const genome = validateGenome(o.genome, 'corals[' + i + '].genome', 'coral');
   const brain = createBrain(genome);
   validateBrainPrev(o.brainPrev, brain, IO.coral.inputs, 'corals[' + i + ']');
   return {
@@ -680,6 +681,10 @@ export function deserializeWorld(json: string): World {
   const cell = posNum(ambRaw.cell, 'ambient.cell');
   const valuesRaw = asArray(ambRaw.values, 'ambient.values');
   if (cols <= 0 || rows <= 0) fail('ambient grid must have positive dimensions');
+  if (cell !== (cfg.ambientCell ?? DEFAULT_CONFIG.ambientCell)
+    || cols !== Math.ceil(WORLD_W / cell) || rows !== Math.ceil(WORLD_H / cell)) {
+    fail('ambient grid dimensions inconsistent with config.ambientCell');
+  }
   if (valuesRaw.length !== cols * rows) {
     fail('ambient.values has length ' + valuesRaw.length + ', expected ' + cols * rows);
   }
@@ -696,6 +701,7 @@ export function deserializeWorld(json: string): World {
   if (groundValuesRaw.length !== gcols) {
     fail('ground.values has length ' + groundValuesRaw.length + ', expected ' + gcols);
   }
+  if (gcell !== (cfg.groundCell ?? DEFAULT_CONFIG.groundCell)) fail('ground.cell inconsistent with config.groundCell');
   const groundValues = groundValuesRaw.map((v, i) => nonNegNum(v, 'ground.values[' + i + ']'));
 
   const inn = asObject(d.innovation, 'innovation');
@@ -717,13 +723,34 @@ export function deserializeWorld(json: string): World {
   // Fallback for old saves without a serialized nextId: derived from the
   // validated arrays here (not from the world's arrays) so ordering cannot
   // matter.
-  const savedMaxId = Math.max(0, ...[fish, plants, corals, foods, corpses, seeds, vents]
-    .flat()
-    .map((e) => e.id));
+  let savedMaxId = 0;
+  const ids = new Set<number>();
+  for (const group of [fish, plants, corals, foods, corpses, seeds, vents]) {
+    for (const { id } of group) {
+      if (id < 1 || ids.has(id)) fail('invalid or duplicate entity id ' + id);
+      ids.add(id);
+      savedMaxId = Math.max(savedMaxId, id);
+    }
+  }
 
   delete (cfg as { seed?: number }).seed; // the constructor re-applies the saved seed
   const world = new World(seed, cfg);
   world.tick = tick;
+  if (d.archives !== undefined) {
+    const archives = asArray(d.archives, 'archives');
+    const bins = [...world.elites, world.plantElites, world.coralElites];
+    if (archives.length !== bins.length) fail('incorrect archive count');
+    bins.forEach((bin, i) => {
+      const entries = asArray(archives[i], 'archive');
+      if (entries.length > ELITE_BIN_MAX) fail('archive too large');
+      const type = i < world.elites.length ? 'fish' : bin === world.plantElites ? 'plant' : 'coral';
+      bin.length = 0;
+      for (const raw of entries) {
+        const entry = asObject(raw, 'archive entry');
+        bin.push({ genome: validateGenome(entry.genome, 'archive genome', type), score: finiteNum(entry.score, 'archive score') });
+      }
+    });
+  }
 
   // World.rng is readonly and the Rng interface has no setter, but makeRng(s)
   // starts exactly at counter state s, so seeding a fresh rng with the saved
@@ -737,6 +764,7 @@ export function deserializeWorld(json: string): World {
   // The live counter is serialized since Stage 5; old saves without the field
   // fall back to max(saved ids) + 1.
   priv.nextId = d.nextId === undefined ? savedMaxId + 1 : nonNegInt(d.nextId, 'nextId');
+  if (priv.nextId <= savedMaxId) fail('nextId must exceed every entity id');
   priv.births = births;
   priv.deaths = deaths;
   world.innovation = tracker;
@@ -773,9 +801,9 @@ function allCreatures(world: World): { genome: Genome }[] {
 // ---- DOM wrappers ---------------------------------------------------------
 
 /** Save to localStorage; warns (does not throw) if storage is unavailable. */
-export function saveWorld(world: World): boolean {
+export function saveWorld(world: World, key = STORAGE_KEY): boolean {
   try {
-    localStorage.setItem(STORAGE_KEY, serializeWorld(world));
+    localStorage.setItem(key, serializeWorld(world));
     return true;
   } catch (err) {
     console.warn('darwins-aquarium: save failed', err);
@@ -784,10 +812,10 @@ export function saveWorld(world: World): boolean {
 }
 
 /** Load from localStorage; null (with a console warning) if absent or corrupt. */
-export function loadWorld(): World | null {
+export function loadWorld(key = STORAGE_KEY): World | null {
   let text: string | null = null;
   try {
-    text = localStorage.getItem(STORAGE_KEY);
+    text = localStorage.getItem(key);
   } catch (err) {
     console.warn('darwins-aquarium: localStorage unavailable', err);
     return null;
@@ -802,8 +830,10 @@ export function loadWorld(): World | null {
 }
 
 /** Autosave loop; returns a stop function. */
-export function startAutosave(getWorld: () => World, intervalMs = AUTOSAVE_MS): () => void {
-  const id = window.setInterval(() => saveWorld(getWorld()), intervalMs);
+export function startAutosave(getWorld: () => World, onFailure: () => void): () => void {
+  const id = window.setInterval(() => {
+    if (!saveWorld(getWorld(), AUTOSAVE_KEY)) onFailure();
+  }, AUTOSAVE_MS);
   return () => window.clearInterval(id);
 }
 

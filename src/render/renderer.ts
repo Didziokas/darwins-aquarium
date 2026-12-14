@@ -5,6 +5,7 @@
  */
 import { WORLD_H, WORLD_W } from '../core/config';
 import type { World } from '../sim/world';
+import type { Fish, Plant, Coral } from '../core/types';
 import { coralFrame, fishFrame, plantFrame } from './animation';
 import {
   CORPSE_TONES, DRAGONFLY_BODY, DRAGONFLY_WING, LARVA_TONE, SAND_SPECKLE_DARK,
@@ -117,6 +118,8 @@ function background(seed: number, groundAt: (x: number) => number): HTMLCanvasEl
   }
 
   g.putImageData(img, 0, 0);
+  // Only one tank is displayed. Each full-size background is about 14 MiB.
+  bgCache.clear();
   bgCache.set(seed, c);
   return c;
 }
@@ -160,6 +163,18 @@ function spriteCanvas(key: string, make: () => Sprite): HTMLCanvasElement {
   }
   cache.set(key, c);
   return c;
+}
+
+/** Use the same frame and growth bucket in the tank and inspector. */
+export function creatureSprite(e: Fish | Plant | Coral, t: number): HTMLCanvasElement {
+  const step = e.kind === 'fish' ? FISH_BUCKET : PLANT_BUCKET;
+  const bucket = Math.round((e.kind === 'plant' ? e.height : e.size) / step) * step;
+  const frame = e.kind === 'plant' ? plantFrame(t, e.swayPhase)
+    : e.kind === 'coral' ? coralFrame(t, e.pulsePhase)
+    : fishFrame(t, e.id * 0.75 + Math.hypot(e.vx, e.vy) * 3);
+  const key = spriteKey(e.kind, e.genome, frame, bucket);
+  const make = e.kind === 'plant' ? plantSprite : e.kind === 'coral' ? coralSprite : fishSprite;
+  return spriteCanvas(key, () => make(e.genome, frame, bucket));
 }
 
 // ---- vents ----------------------------------------------------------------
@@ -534,18 +549,13 @@ export function render(
 
   // Plants behind fish (bottom-aligned at the root y).
   for (const p of world.plants) {
-    const bucket = Math.round(p.height / PLANT_BUCKET) * PLANT_BUCKET;
-    const key = spriteKey('plant', p.genome, plantFrame(t, p.swayPhase), bucket);
-    const c = spriteCanvas(key, () => plantSprite(p.genome, plantFrame(t, p.swayPhase), bucket));
+    const c = creatureSprite(p, t);
     ctx.drawImage(c, Math.round(p.x - c.width / 2), Math.round(p.y - c.height) + 1);
   }
 
   // Corals behind fish (bottom-aligned at y).
   for (const cc of world.corals) {
-    const bucket = Math.round(cc.size / PLANT_BUCKET) * PLANT_BUCKET;
-    const frame = coralFrame(t, cc.pulsePhase);
-    const key = spriteKey('coral', cc.genome, frame, bucket);
-    const c = spriteCanvas(key, () => coralSprite(cc.genome, frame, bucket));
+    const c = creatureSprite(cc, t);
     ctx.drawImage(c, Math.round(cc.x - c.width / 2), Math.round(cc.y - c.height) + 1);
   }
 
@@ -591,13 +601,7 @@ export function render(
   // Fish, flipped horizontally when heading points left. Hidden fish draw at
   // 60% alpha so cover is visible to the observer without hiding the fish.
   for (const f of world.fish) {
-    const frame = fishFrame(t, f.id * 0.75 + Math.hypot(f.vx, f.vy) * 3);
-    // Same quantized bucket in key and factory, so the cached canvas always
-    // matches its key exactly (mirrors the plant/coral bucketing); growing
-    // fish step through half-size buckets instead of popping to adult size.
-    const bucket = Math.round(f.size / FISH_BUCKET) * FISH_BUCKET;
-    const key = spriteKey('fish', f.genome, frame, bucket);
-    const c = spriteCanvas(key, () => fishSprite(f.genome, frame, bucket));
+    const c = creatureSprite(f, t);
     const dx = Math.round(f.x - c.width / 2);
     const dy = Math.round(f.y - c.height / 2);
     ctx.globalAlpha = f.hiding ? 0.6 : 1;

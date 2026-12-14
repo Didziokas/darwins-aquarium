@@ -44,9 +44,9 @@ export function mountFastForward(
   _root: HTMLElement, // overlay lives on document.body so hide-UI can't hide it
   cb: FastForwardCallbacks,
 ): FastForwardHandle {
-  const modal = document.createElement('div');
+  const modal = document.createElement('dialog');
+  modal.setAttribute('aria-label', 'Fast forward');
   modal.className = 'ff-modal';
-  modal.hidden = true;
   modal.innerHTML
     = '<div class="panel ff-box">'
     + '<div class="ff-head">'
@@ -126,8 +126,8 @@ export function mountFastForward(
   /** Size the backing store from the live viewport, DPR-scaled for crisp text. */
   function prepareCanvas(): void {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.max(320, Math.round(Math.min(1100, window.innerWidth * 0.92)));
-    const h = Math.max(240, Math.round(Math.min(560, window.innerHeight * 0.68)));
+    const w = Math.max(1, statLine.clientWidth);
+    const h = Math.max(130, Math.min(560, window.innerHeight - 225));
     if (scale === dpr && cssW === w && cssH === h) return;
     scale = dpr;
     cssW = w;
@@ -196,7 +196,7 @@ export function mountFastForward(
     }
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText('sample every 60 ticks \u00b7 ' + n + ' samples', x0, h - 8);
+    ctx.fillText(n + ' samples · 60 ticks apart', x0, h - 8);
 
     if (n < 2) {
       ctx.textAlign = 'center';
@@ -229,8 +229,9 @@ export function mountFastForward(
   modal.addEventListener('click', (ev: MouseEvent) => {
     if (ev.target === modal) cb.onReturn();
   });
-  window.addEventListener('keydown', (ev: KeyboardEvent) => {
-    if (ev.key === 'Escape' && open) cb.onReturn();
+  modal.addEventListener('cancel', ev => {
+    ev.preventDefault();
+    cb.onReturn();
   });
   window.addEventListener('resize', () => {
     if (!open) return;
@@ -250,14 +251,14 @@ export function mountFastForward(
     show(speed: FFSpeed): void {
       open = true;
       setSpeed(speed);
-      modal.hidden = false;
+      modal.showModal();
       prepareCanvas();
       if (lastHistory) draw(lastHistory);
       returnBtn.focus();
     },
     hide(): void {
       open = false;
-      modal.hidden = true;
+      modal.close();
     },
     setSpeed,
     update(stats: WorldStats, history: PopulationHistory, effective: number): void {
