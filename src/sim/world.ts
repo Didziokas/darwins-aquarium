@@ -24,7 +24,8 @@ import type { SpeciesRosterEntry } from './brain/species';
 import { makeCoral } from './entities/coral';
 import { makeFish } from './entities/fish';
 import {
-  makePlant, plantAnchorGap, plantMaturityRemaining, plantMaxEnergy, plantMaxHeight, plantMaxNutrient,
+  canopyShare, ediblePlantEnergy, makePlant, plantAnchorGap, plantMaturityRemaining, plantMaxEnergy, plantMaxHeight, plantMaxNutrient,
+  propagationCost, rootPressure,
   PLANT_RECOVERY_RESERVE, PLANT_STARVATION_TICKS,
 } from './entities/plant';
 import { makeDragonfly, makeWorm } from './entities/food';
@@ -158,6 +159,9 @@ const SEED_COST_MIN = 8;         // clamp(0.08 * maxEnergy, 8, 80)
 const SEED_COST_MAX = 80;
 const SEED_EATEN_SHARE = 0.25;   // instant food share; the rest rides in the gut
 const SEED_CARRIED_SHARE = 0.75; // gut share, planted whole on the next excretion
+// At the soft limit, germination consumes 60% of a typical carried seed's
+// own energy. Weaker seeds wait for space before taking root.
+const ROOTING_COST = 0.6 * SEED_COST_MAX * SEED_CARRIED_SHARE;
 // Round-19 two-resource model (nutrients are a SECOND required resource, not
 // a second energy income): ground uptake fills the plant's `nutrient` pool —
 // never its energy — and growth plus BOTH reproduction paths spend nutrient,
@@ -364,6 +368,7 @@ export class World {
   private shadeStart = new Int32Array(PANEL_CAP_MAX + SCRATCH_MARGIN + 1);
   private shadeNeighbors: number[] = [];
   private shadeFalloff: number[] = [];
+  private rootExposure: number[] = [];
   private shadeCount = -1;
   private shadeRadius = -1;
   private coralHash: SpatialHash;
@@ -1379,17 +1384,14 @@ export class World {
       // dissolves into the ground grid once the mass-scaled threshold trips
       f.excreta += this.config.excretionFrac * basal;
       if (f.excreta >= this.config.excretaPerMass * f.mass) {
-        // seed dispersal: a carried seed is planted here (fish are the
-        // gardeners); the child banks exactly the carried gut share
-        // (SEED_CARRIED_SHARE of the drop cost — see the seed-economics
-        // comment at the constants above), so parent cost = fish food + child
-        // endowment with nothing minted. At the plant cap the fish keeps
-        // carrying (no replacement, no loss).
-        if (f.carriedSeed && canSettle && this.plants.length < this.config.maxPlants) {
+        // The seed pays the current rooting cost from its own energy, so a
+        // backlog of carried seeds can't bypass competition.
+        const rootingCost = f.carriedSeed ? ROOTING_COST * rootPressure(this.plants.length) : 0;
+        if (f.carriedSeed && f.carriedSeed.energy > rootingCost && canSettle && this.plants.length < this.config.maxPlants) {
           const carried: CarriedSeed = f.carriedSeed;
           f.carriedSeed = null;
           const child = this.spawnPlant(f.x, 0, carried.genome);
-          child.energy = Math.min(child.maxEnergy, carried.energy);
+          child.energy = Math.min(child.maxEnergy, carried.energy - rootingCost);
           child.nutrient = Math.min(child.nutrientMax, carried.nutrient ?? 0);
           const parent = this.plants.find((p) => p.id === carried.parentId);
           if (parent) parent.offspring++;
@@ -1399,6 +1401,15 @@ export class World {
       }
     }
     this.prepareShade();
+    // At 180 plants, root competition consumes 0.05 nutrient/s per plant,
+    // about the surplus a fully grown 80 px plant can harvest. Overcrowded
+    // stands draw down stored reserves progressively faster above that point.
+    const pressure = rootPressure(plantArr.length);
+    const rootUpkeep = 0.05 * Math.min(1, pressure * pressure);
+    // Above the target, scale additional losses to storage capacity so big
+    // plants can't simply outlast every smaller strain on their larger tanks.
+    // At 320 this draws down about 1% of a full reserve per second.
+    const excessDrain = Math.max(0, pressure * pressure - 1) / 18000;
     for (let pi = 0; pi < plantArr.length; pi++) {
       const p = plantArr[pi];
       // fused from step 1 (first reads: step 7 repro, step 13 seeding)
@@ -1438,12 +1449,19 @@ export class World {
       // two-resource model: this fills the plant's NUTRIENT pool only — never
       // its energy — so ground nutrients gate growth/reproduction while light
       // gates metabolism (see the PLANT_NUTRIENT_* constants above)
+      // Fractional height alone favors dwarf strains: at 200 px a tall
+      // plant used to draw less than its upkeep, even in rich soil. A built
+      // canopy powers extra root uptake where the soil can actually supply it.
+      const soil = groundAt(this.ground, p.x);
+      // One full patch (16 units) can support up to a second root's worth
+      // of uptake, tapering to zero as that patch is depleted.
+      const canopy = canopyShare(p.height) * Math.min(1, soil / 16);
       const uptake = Math.min(
-        groundAt(this.ground, p.x),
+        soil,
         p.nutrientMax - p.nutrient,
         this.config.plantUptake
           * (0.5 + p.genome.appearance.bushiness)
-          * (p.height / p.maxHeight)
+          * (p.height / p.maxHeight + canopy)
           * dt,
       );
       if (uptake > 0) {
@@ -1454,7 +1472,14 @@ export class World {
       // tissue maintenance consumes ground nutrient at a fraction of the energy
       // basal coefficient — this keeps the ground flux FLOWING through the
       // stand instead of sequestering in full pools
-      p.nutrient = Math.max(0, p.nutrient - PLANT_NUTRIENT_UPKEEP * metabolicMass * dt);
+      let upkeep = PLANT_NUTRIENT_UPKEEP * metabolicMass + rootUpkeep;
+      if (excessDrain > 0) {
+        // Reuse the local root neighborhood: isolated plants fare better
+        // than those competing in a dense patch, irrespective of height.
+        const neighbors = this.shadeStart[pi + 1] - this.shadeStart[pi];
+        upkeep += excessDrain * p.nutrientMax * this.rootExposure[pi] * (0.6 + Math.min(1, neighbors / 8));
+      }
+      p.nutrient = Math.max(0, p.nutrient - upkeep * dt);
       p.energy -= cost;
     }
     for (const c of this.corals) {
@@ -1494,7 +1519,7 @@ export class World {
         const base = this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce) * 2.0
           * dietGainScale(f.genome.traits.diet);
         const transfer = Math.min(
-          target.energy,
+          target.kind === 'plant' ? ediblePlantEnergy(target) : target.energy,
           target.kind === 'plant' ? base * PLANT_GRAZE_SCALE : base,
         );
         target.energy -= transfer;
@@ -1564,7 +1589,6 @@ export class World {
       f.cooldown = REPRO_COOLDOWN;
       f.offspring += n;
     }
-    const minEndowment = SEED_NUTRIENT_ENDOW * plantMaxNutrient(plantMaxHeight(0));
     for (let i = 0, n = this.plants.length; i < n; i++) {
       const p = this.plants[i];
       if (!canSettle || this.plants.length >= this.config.maxPlants) break;
@@ -1572,47 +1596,26 @@ export class World {
       if (p.starvationTicks || p.energy <= reproThreshold(p, this.config)
         || p.cooldown !== 0 || plantMaturityRemaining(p) > 0) continue;
       const sparse = clamp(1 - this.plants.length / SPARSE_STAND_REF, 0, 1);
-      if (p.nutrient < minEndowment * (1 - SPARSE_COST_DISCOUNT * sparse)
-        && discardPlantMutation(p.genome, this.rng)) continue;
-      const g = offspringGenome(p.genome, null, this.rng, this.innovation);
-      // spore provision = plantSporeFraction * child.maxEnergy: spores born at
-      // the old cRepro*mass (~0.6% of maxEnergy) starved under the canopy
-      // before they could ever reproduce — stands then could only decline.
-      // Centralized in plant.ts (plantMaxEnergy/plantMaxHeight) so this copy
-      // cannot drift from makePlant. Round-19: the spore stays the fishless
-      // fallback and is deliberately the EXPENSIVE path (~920 E per offspring
-      // for a mid plant, provision + cRepro*mass); the fish-carried seed is
-      // the cheap high-cadence strategy (see the seed-economics comment at
-      // the SEED_* constants), so a parent with fish visitors profits far
-      // more per invested energy from seed dispersal than from sporing.
+      const share = 1 - SPARSE_COST_DISCOUNT * sparse;
+      const spore = this.fundPropagule(p, share);
+      if (!spore) continue;
+      const g = spore.genome;
+      // Sparse stands receive a recruitment subsidy. The child always gets
+      // the full provision and endowment; the parent pays its share plus
+      // the cost of reproduction and any root competition surcharge.
       const childMaxEnergy = plantMaxEnergy(plantMaxHeight(g.appearance.bushiness));
       const provision = this.config.plantSporeFraction * childMaxEnergy;
-      // round-19 two-resource model: the spore ALSO costs ground nutrient —
-      // the parent pays the child's establishment endowment (a share of the
-      // child's nutrient pool, never enough to skip uptake) from its own
-      // nutrient bank, so a nutrient-drained stand cannot spore no matter how
-      // much light it banks. This is what makes the shared ground flux (not
-      // light) set the flora's carrying capacity.
-      const endow = SEED_NUTRIENT_ENDOW * plantMaxNutrient(plantMaxHeight(g.appearance.bushiness));
-      // sparse-stand aid: the child banks the FULL provision and endowment
-      // regardless; a sparse stand pays a discounted share of both (see
-      // SPARSE_STAND_REF above) — without the nutrient discount a sparse
-      // stand (whose plants never accumulate a full endowment from the shared
-      // flux) could never bootstrap and floor-rode at minPlants (measured:
-      // seed 424242 pinned at 18 for a whole 40k fishless soak)
-      const cost = provision * (1 - SPARSE_COST_DISCOUNT * sparse)
-        + this.config.cRepro * plantMass(p);
-      const nutrientCost = endow * (1 - SPARSE_COST_DISCOUNT * sparse);
-      if (p.energy <= cost || p.nutrient < nutrientCost) continue;
+      const cost = provision * share + this.config.cRepro * plantMass(p);
+      if (p.energy <= cost) continue;
       const child = this.spawnPlant(
         clamp(p.x + this.rng.float(-SPORE_SPREAD, SPORE_SPREAD), 0, WORLD_W),
         p.y,
         g,
       );
       child.energy = provision;
-      child.nutrient = endow;
+      child.nutrient = spore.endowment;
       p.energy -= cost;
-      p.nutrient -= nutrientCost;
+      p.nutrient -= spore.cost;
       p.cooldown = REPRO_COOLDOWN;
       p.offspring++;
     }
@@ -2123,23 +2126,20 @@ export class World {
       const seedCost = Math.min(SEED_COST_MAX, Math.max(SEED_COST_MIN, 0.08 * p.maxEnergy));
       if (!p.starvationTicks && this.lastOut(p, OUT_PLANT_SEED) > 0.5 && p.seedCooldown === 0
         && this.seeds.length < this.config.maxSeeds && p.energy >= seedCost * 3
-        && plantMaturityRemaining(p) === 0
-        && !(p.nutrient < minEndowment && discardPlantMutation(p.genome, this.rng))) {
-        const seedGenome = offspringGenome(p.genome, null, this.rng, this.innovation);
-        const seedNutrient = SEED_NUTRIENT_ENDOW
-          * plantMaxNutrient(plantMaxHeight(seedGenome.appearance.bushiness));
-        if (p.nutrient >= seedNutrient) {
+        && plantMaturityRemaining(p) === 0) {
+        const seed = this.fundPropagule(p, 1);
+        if (seed) {
           p.energy -= seedCost;
-          p.nutrient -= seedNutrient;
+          p.nutrient -= seed.cost;
           p.seedsDropped++;
           p.seedCooldown = SEED_COOLDOWN;
           this.spawnSeed(
             p.x,
             p.y - p.height,
-            seedGenome,
+            seed.genome,
             seedCost,
             p.id,
-            seedNutrient,
+            seed.endowment,
           );
         }
       }
@@ -2267,6 +2267,22 @@ export class World {
     }
   }
 
+  /** Shared nutrient budget for spores and drifting seeds. Reprice each
+   * attempt so births earlier this tick already affect the next parent. */
+  private fundPropagule(p: Plant, share: number): { genome: Genome; endowment: number; cost: number } | null {
+    const establishment = propagationCost(p, this.plants.length);
+    const minimum = SEED_NUTRIENT_ENDOW * plantMaxNutrient(plantMaxHeight(0));
+    if (p.nutrient < establishment + minimum * share) {
+      // Crowded roots must fund establishment before mutation. For sparse
+      // stands retain the existing mutation stream and innovation history.
+      if (establishment > 0 || discardPlantMutation(p.genome, this.rng)) return null;
+    }
+    const genome = offspringGenome(p.genome, null, this.rng, this.innovation);
+    const endowment = SEED_NUTRIENT_ENDOW * plantMaxNutrient(plantMaxHeight(genome.appearance.bushiness));
+    const cost = endowment * share + establishment;
+    return p.nutrient >= cost ? { genome, endowment, cost } : null;
+  }
+
   /** Death-bed elite evaluation (natural deaths only — never cap removals). */
   private considerElite(f: Fish): void {
     admitFishElite(this.elites[dietBin(f.genome.traits.diet)], f);
@@ -2318,6 +2334,9 @@ export class World {
       const p = plants[i];
       this.shadeX[i] = p.x;
       this.shadeY[i] = p.y;
+      // Uneven substrate makes some root sites more exposed to competition.
+      // A stand of equal-age clones shouldn't exhaust every reserve at once.
+      this.rootExposure[i] = 0.25 + 1.5 * (hash32(this.config.seed, p.x, 0x726f) / 4294967296);
       this.shadeStart[i] = end;
       const count = this.queryPlantsSorted(p.x, p.y, r);
       for (let j = 0; j < count; j++) {
@@ -2451,7 +2470,7 @@ export class World {
       for (let i = 0; i < pn; i++) {
         const t = plants[this.plantCand[i]];
         const d2 = distToSegmentSq(f.x, f.y, t.x, t.y, t.x, t.y - t.height);
-        if (d2 <= range2 && (d2 < bestD2 || (d2 === bestD2 && t.id < bestId))) {
+        if (d2 <= range2 && (d2 < bestD2 || (d2 === bestD2 && t.id < bestId)) && ediblePlantEnergy(t) > 0) {
           bestD2 = d2;
           bestId = t.id;
           best = t;
@@ -2493,7 +2512,7 @@ export class World {
         if (cdx * cdx + cdy * cdy > t.foliageRadius * t.foliageRadius) continue;
         const d2 = distToSegmentSq(f.x, f.y, t.x, t.y, t.x, t.y - t.height);
         if (d2 > range2) continue;
-        if (d2 < overlapD2) {
+        if (d2 < overlapD2 && ediblePlantEnergy(t) > 0) {
           overlapD2 = d2;
           overlap = t;
         }
@@ -3105,7 +3124,7 @@ export class World {
           }
           if (plant && plant.energy > 0) {
             const base = this.config.cBite * f.mass * (1 + 2 * biteForce) * 2;
-            const amount = Math.min(plant.energy, base * factor);
+            const amount = Math.min(ediblePlantEnergy(plant), base * factor);
             plant.energy -= amount;
             this.gainEnergy(f, amount);
             f.foodEnergy += amount;

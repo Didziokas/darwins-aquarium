@@ -9,6 +9,33 @@ export const PLANT_STARVATION_TICKS = 10 * TICK_HZ;
 // uptake can reset the clock and be spent on growth again in the same tick.
 export const PLANT_RECOVERY_RESERVE = 1;
 
+/** Root competition ramps up over the 50 plants before the target, then
+ * continues rising. The editable population maximum is a separate limit. */
+export const PLANT_SOFT_LIMIT = 180;
+export function rootPressure(count: number): number {
+  const load = Math.max(0, 1 + (count - PLANT_SOFT_LIMIT) / 50);
+  return load * load;
+}
+
+/** Only built height earns a canopy advantage. */
+export function canopyShare(height: number): number {
+  return Math.min(1, Math.max(0, (height - 80) / 160));
+}
+
+/** A developed stem stores a small share of energy in its rootstock. This
+ * reserve still pays metabolism, but is out of reach of grazing fish. */
+export function ediblePlantEnergy(p: Plant): number {
+  return Math.max(0, p.energy - 0.04 * canopyShare(p.height) * p.maxEnergy);
+}
+
+/** Root establishment has a fixed component even for the smallest strains.
+ * These nutrients are spent by the parent, not handed to the child. */
+export function propagationCost(plant: Plant, count: number): number {
+  const pressure = rootPressure(count);
+  if (!pressure) return 0;
+  return pressure * (72 + (0.48 - 0.1 * canopyShare(plant.height)) * plant.nutrientMax);
+}
+
 /** Seconds until the first spore or seed is allowed. Stagger the initial
  * stand without consuming simulation RNG. ID and age survive save/load. */
 export function plantMaturityRemaining(p: Plant): number {

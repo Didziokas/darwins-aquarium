@@ -126,8 +126,7 @@ describe('round13 ecology: the tuned public starter sustains 4 seeds x 3000 tick
     'public fish-on 60k equilibrium: plants stay under 200, vent openings remain clear and all diets persist',
     { timeout: 1_200_000 },
     () => {
-      // With strategy-aware selection the measured tails are 128..130 and
-      // 112..113. Check that the stand and distinct strategies both persist.
+      // Check that the stand and distinct strategies both persist.
       for (const seed of [20261, 424242]) {
         const w = new World(seed, { ...PUBLIC_CONFIG });
         const founders = new Set(w.elites.flat().map(e => e.genome));

@@ -1,4 +1,5 @@
 import { PANEL_CAP_MAX, type World } from '../sim/world';
+import { PLANT_SOFT_LIMIT } from '../sim/entities/plant';
 import { fishFamily } from '../render/palette';
 
 export interface PanelCallbacks {
@@ -102,6 +103,7 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
       <div class="panel-title">Population limits</div>
       ${LIMITS.map(([key, name]) => `<label>${name}<input id="${key}" type="number" min="0" max="${PANEL_CAP_MAX}" inputmode="numeric"></label>`).join('')}
       <p>Below the plant minimum, up to 8 seedlings arrive every 10 simulated seconds. New plants mature in 30–60 seconds.</p>
+      <p>Root competition slows reproduction as the tank approaches ${PLANT_SOFT_LIMIT} plants. The plant maximum is a separate hard limit.</p>
       <p>Lowering a maximum removes the oldest excess creatures immediately.</p>
       <button id="apply-limits-btn">Apply limits</button>
     </div>
