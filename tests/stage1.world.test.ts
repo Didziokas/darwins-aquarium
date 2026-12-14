@@ -306,7 +306,7 @@ describe('stage1 world: reproduction plumbing', () => {
       - invest
       - DEFAULT_CONFIG.cRepro * parentMass;
     expect(parent.energy).toBeCloseTo(expectedParent, 6);
-    expect(parent.cooldown).toBe(600);
+    expect(parent.reproCooldown).toBe(600);
     expect(parent.offspring).toBe(1); // one child in the litter
   });
 
@@ -401,8 +401,8 @@ describe('stage1 world: ambient grid', () => {
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    // Diet-specific edge arrivals change where the fish floor feeds the grid.
-    expect(seen[2]).toBe(5.541918758004115e-22);
+    // Fish meals and shared kills change where stored energy re-enters the grid.
+    expect(seen[2]).toBe(5.541923301842929e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

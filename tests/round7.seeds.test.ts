@@ -177,7 +177,7 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     expect(plant.seedsDropped).toBe(1);
   });
 
-  it('an overlapping fish consumes a seed passively (no bite cost/cooldown) and carries the rest', () => {
+  it('an overlapping fish consumes a seed passively, recovers and carries the rest', () => {
     const w = new World(93, { ...QUIET, maxFish: 1, maxPlants: 1 });
     for (const v of [...w.vents]) w.removeVent(v.id);
     const parent = w.spawnPlant(100, WORLD_H, plantGenome());
@@ -185,7 +185,7 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     f.energy = 0.5 * f.maxEnergy;
     // a seed directly on the fish (distance 0 < size 6): the 25% eaten share
     // is food now, the 75% carried share rides in the gut; no bite output, no
-    // cooldown, no attempt cost
+    // attempt cost
     w.spawnSeed(640, 360, parent.genome, 10, parent.id);
     const e0 = f.energy;
     w.step();
@@ -194,7 +194,7 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     const carried = 7.5; // 10 * SEED_CARRIED_SHARE 0.75
     // basal only — no bite attempt cost was charged (bite output is 0)
     expect(f.energy).toBeCloseTo(e0 - basalCost(f.mass, DT, DEFAULT_CONFIG) + eaten, 9);
-    expect(f.cooldown).toBe(0); // passive consumption sets no bite cooldown
+    expect(f.cooldown).toBe(2);
     expect(f.out[2], 'the fish never bit').toBe(0);
     expect(f.foodEnergy).toBeCloseTo(eaten, 9);
     expect(f.carriedSeed).not.toBeNull();
@@ -216,6 +216,9 @@ describe('round7 seeds: dropSeed lifecycle', () => {
     const foodAfterFirst = f.foodEnergy;
     // a second seed, different parent id and energy, overlaps on the next tick
     w.spawnSeed(640, 360, parent.genome, 30, -1);
+    w.step();
+    expect(f.foodEnergy).toBe(foodAfterFirst);
+    expect(w.seeds).toHaveLength(1);
     const e1 = f.energy;
     w.step();
     expect(w.seeds).toHaveLength(0);

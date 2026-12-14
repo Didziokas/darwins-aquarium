@@ -2,11 +2,9 @@
  * Diet-gate contract (round 12): the diet gene in [0,1] partitions the FISH
  * menu. Edibility gates — plants AND corals AND drifting seeds need
  * diet < 0.67; worms/dragonflies (food) and fish prey need diet > 0.33. An
- * omnivore (0.33 < diet <= 0.67) may eat every source but gains exactly HALF
- * of every transfer, and the target loses exactly that scaled amount (energy
- * is conserved). Fish bites on FISH deal damage only for every diet (no
- * energy transfer until a full kill; the kill reward is pinned in
- * round12.feeding). Round 13: a bitten herbivore/omnivore AUTOMATICALLY
+ * omnivore gets half of non-fish transfers and 65% of fish meals. Partial
+ * meals are debited from the victim before the final carcass is shared.
+ * Round 13: a bitten herbivore/omnivore AUTOMATICALLY
  * counter-bites (its discounted cost is part of the victim ledger below);
  * see round13.defense for the full contract. Plants and corals have no diet
  * semantics at all: a diet 0 plant behaves exactly like a diet 1 plant.
@@ -177,9 +175,11 @@ function runCase(spec: CaseSpec): void {
     expect(biter.energy, `bite transfer ${label}`)
       .toBeCloseTo(start - burn - biteCost + transfer, 9);
   } else if (spec.expected === 'damage') {
-    // fish bites deal damage only: the biter gains nothing
-    expect(biter.energy, `damage-only bite ${label}`).toBeCloseTo(start - burn - biteCost, 9);
-    // the victim took exactly the contract damage and lost no energy to the bite
+    const victim = fed.victim!;
+    const before = 0.5 * victim.maxEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG);
+    const meal = Math.min(before * 0.045, biteCost * 1.35) * (biter.genome.traits.diet <= 0.67 ? 0.65 : 1);
+    expect(biter.foodEnergy, `partial feeding ${label}`).toBeCloseTo(meal, 9);
+    expect(biter.energy, `fish bite ${label}`).toBeCloseTo(start - burn - biteCost + meal, 9);
     const damage = (2 + 8 * biter.genome.traits.biteForce) * (1 + biter.size / 32);
     expect(fed.victim!.wounds, `victim wounds ${label}`).toBeCloseTo(damage, 9);
     // round 13: the victim AUTOMATICALLY counter-bites (every victim here is a
@@ -191,7 +191,7 @@ function runCase(spec: CaseSpec): void {
       .toBeCloseTo(
         0.5 * fed.victim!.maxEnergy
         - basalCost(fed.victim!.mass, DT, DEFAULT_CONFIG)
-        - defenseCost,
+        - defenseCost - meal,
         9,
       );
   } else {
@@ -250,7 +250,7 @@ describe('diet: edibility matrix (bite outcome measured against a control)', () 
   it('omnivore (diet 0.5) eats corals at exactly half the full transfer', () => {
     runCase({ biter: { diet: 0.5 }, target: 'coral', expected: 'transfer', gainScale: 0.5 });
   });
-  it('omnivore (diet 0.5) damages smaller fish prey (damage only, no transfer)', () => {
+  it('omnivore (diet 0.5) bites and feeds on smaller fish', () => {
     runCase({ biter: { diet: 0.5, size: 0.5 }, target: 'fish', preySizeGene: 0, expected: 'damage' });
   });
 
@@ -285,16 +285,12 @@ describe('diet: edibility matrix (bite outcome measured against a control)', () 
     runCase({ biter: { diet: 0.67, size: 0.5 }, target: 'fish', preySizeGene: 0, expected: 'damage' });
   });
 
-  // the biter is size gene 0.5 (size 12 + 0.5*28 = 26, prey cap 19.5) so a
-  // size gene 0 prey (size 12) fits the 0.75x prey size gate — an equal-size
-  // fish (both 26) is correctly refused by the size gate, not the diet gate
-  it('carnivore ignores prey larger than 0.75x its own size', () => {
-    // biter size gene 1 -> size 40, prey cap 30; prey gene 0.9 -> size 37.2
-    runCase({ biter: { diet: 0.9, size: 1 }, target: 'fish', preySizeGene: 0.9, expected: 'none' });
+  it('carnivores can bite equal and larger fish', () => {
+    runCase({ biter: { diet: 0.9, size: 1 }, target: 'fish', preySizeGene: 1, expected: 'damage' });
+    runCase({ biter: { diet: 0.9, size: 0.4 }, target: 'fish', preySizeGene: 1.5, expected: 'damage' });
   });
 
-  it('carnivore damages prey just inside the 0.75x size gate', () => {
-    // biter size gene 1 -> size 40, prey cap 30; prey gene 0.5 -> size 26
+  it('carnivore damages smaller prey', () => {
     runCase({ biter: { diet: 0.9, size: 1 }, target: 'fish', preySizeGene: 0.5, expected: 'damage' });
   });
 });

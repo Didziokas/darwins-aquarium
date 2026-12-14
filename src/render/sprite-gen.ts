@@ -211,6 +211,9 @@ const clampInt = (v: number, lo: number, hi: number): number => Math.max(lo, Mat
 // Fish
 // ---------------------------------------------------------------------------
 
+/** Limit source texture memory; larger bodies scale up at draw time. */
+export const FISH_RASTER_LENGTH = 160;
+
 interface FishGeo {
   L: number; depthH: number; maxHH: number;
   tailPx: number; tailTipHH: number; tailRootHH: number; notchHH: number; tailKind: number;
@@ -234,11 +237,7 @@ function fishGeometry(genome: Genome, sizePx?: number): { geo: FishGeo; rng: Rng
   const a = genome.appearance;
   const t = genome.traits;
 
-  // Body length: an explicit sizePx (clamped 6..48, caller-quantized) or the
-  // adult sim size formula.
-  const L = sizePx !== undefined
-    ? clampInt(sizePx, 6, 48)
-    : Math.max(6, Math.round(12 + t.size * 28 + t.biteForce * 8)); // body length 12..48 px, matches sim size
+  const L = clampInt(sizePx ?? (12 + t.size * 28 + t.biteForce * 8), 6, FISH_RASTER_LENGTH);
   const depthH = Math.max(3, Math.round(L * (0.4 + 0.35 * a.bodyDepth))); // 0.4..0.75 x L
   const maxHH = Math.max(1, (depthH + 1) >> 1); // half-height in rows
 

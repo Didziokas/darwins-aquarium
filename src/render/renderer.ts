@@ -12,7 +12,7 @@ import {
   CORPSE_TONES, DRAGONFLY_BODY, DRAGONFLY_WING, LARVA_TONE, SAND_TONES, SELECTION_COLOR, hexToRgba,
 } from './palette';
 import type { Rgba } from './palette';
-import { coralSprite, fishSprite, plantSprite, spriteKey } from './sprite-gen';
+import { coralSprite, FISH_RASTER_LENGTH, fishSprite, plantSprite, spriteKey } from './sprite-gen';
 import type { Sprite } from './sprite-gen';
 import { drawBackground } from './background';
 import { drawVent } from './vent';
@@ -67,7 +67,8 @@ function spriteCanvas(key: string, make: () => Sprite): HTMLCanvasElement {
 /** Use the same frame and growth bucket in the tank and inspector. */
 export function creatureSprite(e: Fish | Plant | Coral, t: number): HTMLCanvasElement {
   const step = e.kind === 'fish' ? FISH_BUCKET : PLANT_BUCKET;
-  const bucket = Math.round((e.kind === 'plant' ? e.height : e.size) / step) * step;
+  const length = e.kind === 'plant' ? e.height : e.kind === 'fish' ? Math.min(e.size, FISH_RASTER_LENGTH) : e.size;
+  const bucket = Math.round(length / step) * step;
   const frame = e.kind === 'plant' ? plantFrame(t, e.swayPhase)
     : e.kind === 'coral' ? coralFrame(t, e.pulsePhase)
     : fishFrame(t, e.id * 0.75 + Math.hypot(e.vx, e.vy) * 3);
@@ -357,17 +358,20 @@ export function render(
   // 60% alpha so cover is visible to the observer without hiding the fish.
   for (const f of world.fish) {
     const c = creatureSprite(f, t);
-    const dx = Math.round(f.x - c.width / 2);
-    const dy = Math.round(f.y - c.height / 2);
+    const scale = Math.max(1, f.size / FISH_RASTER_LENGTH);
+    const width = Math.round(c.width * scale);
+    const height = Math.round(c.height * scale);
+    const dx = Math.round(f.x - width / 2);
+    const dy = Math.round(f.y - height / 2);
     ctx.globalAlpha = f.hiding ? 0.6 : 1;
     if (Math.cos(f.heading) < 0) {
       ctx.save();
-      ctx.translate(dx + c.width, dy);
+      ctx.translate(dx + width, dy);
       ctx.scale(-1, 1);
-      ctx.drawImage(c, 0, 0);
+      ctx.drawImage(c, 0, 0, width, height);
       ctx.restore();
     } else {
-      ctx.drawImage(c, dx, dy);
+      ctx.drawImage(c, dx, dy, width, height);
     }
   }
   ctx.globalAlpha = 1;

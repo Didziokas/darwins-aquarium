@@ -84,7 +84,13 @@ export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker, sc
     // baseline (skip before the draw so their historical RNG stream is intact)
     if (k === 'mutation' && g.type !== 'fish') continue;
     if (rng.next() < prob(GENE_MUTATE_PROB)) {
-      g.traits[k] = clamp(g.traits[k] + rng.gauss(0, GENE_MUTATE_SD * s), 0, 1);
+      const delta = rng.gauss(0, GENE_MUTATE_SD * s);
+      if (k === 'size' && g.type === 'fish') {
+        // Keep mutations meaningful even after a lineage outgrows the founders.
+        g.traits.size = Math.max(0, g.traits.size + delta * Math.max(1, g.traits.size));
+      } else {
+        g.traits[k] = clamp(g.traits[k] + delta, 0, 1);
+      }
     }
   }
   for (const k of APPEARANCE_KEYS) {

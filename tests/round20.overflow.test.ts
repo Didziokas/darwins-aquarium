@@ -246,7 +246,8 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
     // overflow, and no overflow child is spawned
     const counterCost = 0.4 * victim.mass * (1 + 2 * 1) * 0.75;
     const transfer = 0.4 * victim.mass * (1 + 2 * 1) * 2 * 0.1;
-    expect(victim.energy).toBeCloseTo(victim.maxEnergy - 5 - counterCost + transfer, 9);
+    expect(hunter.foodEnergy).toBeGreaterThan(0);
+    expect(victim.energy).toBeCloseTo(victim.maxEnergy - 5 - hunter.foodEnergy - counterCost + transfer, 9);
     expect(victim.energy).toBeLessThanOrEqual(victim.maxEnergy);
     expect(w.fish).toHaveLength(2);
     expect(victim.autoReproAt).toBe(0);

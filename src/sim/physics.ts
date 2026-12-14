@@ -236,7 +236,8 @@ export function integrateFish(f: Fish, dt: number, config: WorldConfig): void {
   }
   f.x += f.vx * dt;
   f.y += f.vy * dt;
-  const half = f.size / 2;
-  f.x = clamp(f.x, half, WORLD_W - half);
-  f.y = clamp(f.y, half, WORLD_H - half);
+  const halfX = Math.min(f.size, WORLD_W) / 2;
+  const halfY = Math.min(f.size, WORLD_H) / 2;
+  f.x = clamp(f.x, halfX, WORLD_W - halfX);
+  f.y = clamp(f.y, halfY, WORLD_H - halfY);
 }

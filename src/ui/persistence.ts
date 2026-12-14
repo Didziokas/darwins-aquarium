@@ -172,11 +172,12 @@ export function serializeWorld(world: World): string {
       size: f.size, birthSize: f.birthSize, adultSize: f.adultSize,
       mass: f.mass, energy: f.energy, maxEnergy: f.maxEnergy,
       age: f.age, lifespan: f.lifespan, cooldown: f.cooldown,
+      reproCooldown: f.reproCooldown, bites: f.bites,
       autoReproAt: f.autoReproAt,
       toxicity: f.toxicity, resistance: f.resistance, hiding: f.hiding,
       parentId: f.parentId,
       lineage: [...f.lineage],
-      distance: f.distance, foodEnergy: f.foodEnergy, offspring: f.offspring,
+      distance: f.distance, foodEnergy: f.foodEnergy, preyEnergy: f.preyEnergy, offspring: f.offspring,
       carriedSeed: f.carriedSeed === null ? null : {
         genome: serializeGenome(f.carriedSeed.genome),
         energy: f.carriedSeed.energy,
@@ -343,7 +344,12 @@ function validateGenome(raw: unknown, what: string, expected: Genome['type']): G
       }
       fail(what + '.traits is missing ' + String(key));
     }
-    traits[key] = gene01(traitsRaw[key], what + '.traits.' + key);
+    if (key === 'size' && type === 'fish') {
+      traits.size = Math.max(0, finiteNum(traitsRaw.size, what + '.traits.size'));
+      if (!Number.isFinite((28 * traits.size + 20) ** 2)) fail(what + '.traits.size overflows mass');
+    } else {
+      traits[key] = gene01(traitsRaw[key], what + '.traits.' + key);
+    }
   }
   const appearance = {} as Genome['appearance'];
   for (const key of APPEARANCE_KEYS) {
@@ -518,6 +524,21 @@ function validateFish(raw: unknown, i: number): Fish {
       .map((v, j) => intNum(v, 'fish[' + i + '].lineage[' + j + ']'));
   }
   const size = nonNegNum(o.size, 'fish[' + i + '].size');
+  const cooldown = nonNegInt(o.cooldown, `fish[${i}].cooldown`);
+  // Old saves had a single timer: values over 20 could only be litter recovery.
+  const oldLitter = o.reproCooldown === undefined && cooldown > 20;
+  const wounds = nonNegNum(o.wounds, `fish[${i}].wounds`);
+  const lastBiterId = intNum(o.lastBiterId, `fish[${i}].lastBiterId`);
+  const lastBiteTick = nonNegInt(o.lastBiteTick, `fish[${i}].lastBiteTick`);
+  const bites = o.bites === undefined
+    ? (o.reproCooldown === undefined && wounds > 0 && lastBiterId > 0
+        ? [{ id: lastBiterId, tick: lastBiteTick, damage: wounds }] : undefined)
+    : asArray(o.bites, `fish[${i}].bites`).map((rawHit, j) => {
+      const key = `fish[${i}].bites[${j}]`;
+      const hit = asObject(rawHit, key);
+      return { id: nonNegInt(hit.id, key + '.id'), tick: nonNegInt(hit.tick, key + '.tick'),
+        damage: posNum(hit.damage, key + '.damage') };
+    });
   return {
     id,
     kind: 'fish',
@@ -540,7 +561,8 @@ function validateFish(raw: unknown, i: number): Fish {
     lifespan: posNum(o.lifespan, 'fish[' + i + '].lifespan'),
     genome,
     brain,
-    cooldown: nonNegInt(o.cooldown, 'fish[' + i + '].cooldown'),
+    cooldown: oldLitter ? 0 : cooldown,
+    reproCooldown: o.reproCooldown === undefined ? (oldLitter ? cooldown : 0) : nonNegInt(o.reproCooldown, `fish[${i}].reproCooldown`),
     // Round-20 overflow-birth cooldown (absolute tick); pre-round-20 saves
     // default to 0 (immediately eligible).
     autoReproAt: o.autoReproAt === undefined ? 0 : nonNegInt(o.autoReproAt, 'fish[' + i + '].autoReproAt'),
@@ -550,9 +572,7 @@ function validateFish(raw: unknown, i: number): Fish {
     lastActivationTick: nonNegInt(o.lastActivationTick, 'fish[' + i + '].lastActivationTick'),
     // Older saves predate excreta; default to an empty gut.
     excreta: o.excreta === undefined ? 0 : nonNegNum(o.excreta, 'fish[' + i + '].excreta'),
-    wounds: nonNegNum(o.wounds, 'fish[' + i + '].wounds'),
-    lastBiterId: intNum(o.lastBiterId, 'fish[' + i + '].lastBiterId'),
-    lastBiteTick: nonNegInt(o.lastBiteTick, 'fish[' + i + '].lastBiteTick'),
+    wounds, lastBiterId, lastBiteTick, bites,
     // Idle-watch fields postdate v9 saves; both start at zero on load.
     idleTime: o.idleTime === undefined ? 0 : nonNegNum(o.idleTime, 'fish[' + i + '].idleTime'),
     lastSpeed: o.lastSpeed === undefined ? 0 : nonNegNum(o.lastSpeed, 'fish[' + i + '].lastSpeed'),
@@ -560,6 +580,7 @@ function validateFish(raw: unknown, i: number): Fish {
     // Lifetime perf stats postdate v5 saves; default them to a clean slate.
     distance: o.distance === undefined ? 0 : nonNegNum(o.distance, 'fish[' + i + '].distance'),
     foodEnergy: o.foodEnergy === undefined ? 0 : nonNegNum(o.foodEnergy, 'fish[' + i + '].foodEnergy'),
+    preyEnergy: o.preyEnergy === undefined ? 0 : nonNegNum(o.preyEnergy, 'fish[' + i + '].preyEnergy'),
     offspring: o.offspring === undefined ? 0 : nonNegInt(o.offspring, 'fish[' + i + '].offspring'),
     carriedSeed: validateCarriedSeed(o.carriedSeed, 'fish[' + i + '].carriedSeed'),
     out: validateOut(o.out, IO.fish.outputs, 'fish[' + i + '].out'),

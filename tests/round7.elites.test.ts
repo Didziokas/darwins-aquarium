@@ -404,24 +404,16 @@ describe('round7 elites: performance stats accumulate', () => {
       { size: 0, diet: 0.1 }, [], { 26: -100, 27: -100, 28: -10 },
     ));
     prey.energy = 0.5 * prey.maxEnergy;
-    let preyEnergy = prey.energy;
     let died = false;
     for (let t = 0; t < 600 && !died; t++) {
       const aliveBefore = w.fish.includes(prey);
+      const mealsBefore = predator.foodEnergy;
       w.step();
       if (aliveBefore && !w.fish.includes(prey)) {
         died = true;
-        // the prey paid exactly one more basal tick on its death tick (it is
-        // pinned immobile and never bites) AND auto-defended that lethal bite
-        // (defense gene 1 in ZERO_TRAITS): exactly half the regular attempt
-        // cost, paid before step 14 books the kill reward — earlier defense
-        // costs are already inside preyEnergy (captured after each tick)
-        const defenseCost = 0.5 * DEFAULT_CONFIG.cBite * prey.mass * (1 + 2 * prey.genome.traits.biteForce);
-        const energyAtDeath = preyEnergy - basalCost(prey.mass, DT, DEFAULT_CONFIG) - defenseCost;
-        const gain = 0.5 * prey.maxEnergy + 0.5 * Math.max(0, energyAtDeath);
-        expect(predator.foodEnergy, 'the kill reward lands in foodEnergy').toBeCloseTo(gain, 9);
-      } else if (aliveBefore) {
-        preyEnergy = prey.energy;
+        const gain = 0.5 * prey.maxEnergy + 0.5 * Math.max(0, prey.energy);
+        expect(mealsBefore).toBeGreaterThan(0);
+        expect(predator.foodEnergy - mealsBefore, 'the kill reward is additional to earlier bites').toBeCloseTo(gain, 9);
       }
     }
     expect(died, 'the prey died within 600 ticks').toBe(true);

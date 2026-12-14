@@ -344,7 +344,8 @@ describe('bigworld: food energies and the doubled bite transfer', () => {
     const fertile = run(0, 3); // dummy + parent + child
     fertile.world.step();
     expect(fertile.world.fish.length, 'repro 0 reproduces at 0.5*maxEnergy').toBe(3);
-    expect(fertile.parent.cooldown).toBe(600);
+    expect(fertile.parent.reproCooldown).toBe(600);
+    expect(fertile.parent.cooldown).toBe(0);
 
     const blocked = run(1, 2); // dummy + parent, no child
     blocked.world.step();

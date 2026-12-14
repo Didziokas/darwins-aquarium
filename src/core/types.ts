@@ -4,6 +4,8 @@ import type { Genome } from '../sim/genome';
 export interface Vec2 { x: number; y: number }
 export type CreatureKind = 'fish' | 'plant' | 'coral';
 
+export interface BiteCredit { id: number; tick: number; damage: number }
+
 export interface Fish {
   id: number; kind: 'fish';
   /** Id of the fish this one was spawned from (-1 for immigrants/manual spawns). */
@@ -14,7 +16,7 @@ export interface Fish {
    */
   lineage: number[];
   x: number; y: number; vx: number; vy: number; heading: number;
-  size: number;            // body length in px (12..48 adult)
+  size: number;            // current body length in px
   /** Body length at birth (px); grows linearly to adultSize over the first 10 s. */
   birthSize: number;
   /** Adult body length (px) from the genome's size/biteForce traits. */
@@ -25,12 +27,13 @@ export interface Fish {
   genome: Genome; brain: Brain;
   /** Last think outputs, IO order (thrust, turn, bite, reproduce, seekHide). */
   out: Float32Array;
-  cooldown: number;        // ticks until next bite/reproduction allowed
+  cooldown: number;        // ticks until the next bite or meal
+  reproCooldown: number;   // independent litter recovery, in ticks
   /**
    * Earliest tick at which an overflow-eating birth is allowed again (round 20):
    * when a bite's gain would overflow maxEnergy and this cooldown has elapsed,
    * the overflow funds one mutated child instead of being wasted. Separate from
-   * `cooldown` (the shared bite/reproduction cooldown); 0 = eligible.
+   * meal and litter recovery; 0 = eligible.
    */
   autoReproAt: number;
   toxicity: number; resistance: number;
@@ -43,12 +46,16 @@ export interface Fish {
   /** Id and tick of the last fish that bit this fish (predation credit). */
   lastBiterId: number;
   lastBiteTick: number;
+  /** Recent wounds, including defensive bites. Only allocated on contact. */
+  bites?: BiteCredit[];
   // Lifetime performance stats (elite-archive selection); age stays the
   // survival clock, these track what the fish did with it.
   /** Px travelled (summed per-tick displacement). */
   distance: number;
   /** Energy gained from successful bites and predation kill rewards. */
   foodEnergy: number;
+  /** Subset of foodEnergy from offensive fish bites and shared kills. */
+  preyEnergy: number;
   /** Number of children this fish spawned. */
   offspring: number;
   /** Seed currently carried in the gut (eaten whole, planted on excretion). */

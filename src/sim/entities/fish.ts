@@ -40,6 +40,7 @@ export function makeFish(
     brain: createBrain(genome),
     out: new Float32Array(9),
     cooldown: 0,
+    reproCooldown: 0,
     autoReproAt: 0,
     // fish carry no toxin: the trait stays in the genome for plants/corals
     // but is inert for fish (no basal upkeep, no bite poisoning)
@@ -53,6 +54,7 @@ export function makeFish(
     lastBiteTick: 0,
     distance: 0,
     foodEnergy: 0,
+    preyEnergy: 0,
     offspring: 0,
     carriedSeed: null,
     idleTime: 0,

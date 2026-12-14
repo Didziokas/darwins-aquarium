@@ -156,7 +156,8 @@ describe('round12 repro: reproEnergy -> invest 20..60% of ADULT maxEnergy', () =
         - DEFAULT_CONFIG.cRepro * mass,
         6,
       );
-      expect(parent.cooldown).toBe(600);
+      expect(parent.reproCooldown).toBe(600);
+      expect(parent.cooldown).toBe(0);
     });
   }
 
@@ -170,7 +171,7 @@ describe('round12 repro: reproEnergy -> invest 20..60% of ADULT maxEnergy', () =
     w.step();
     expect(w.fish, 'no child without the full provision').toHaveLength(2);
     expect(parent.offspring).toBe(0);
-    expect(parent.cooldown, 'the blocked birth never set a cooldown').toBe(0);
+    expect(parent.reproCooldown, 'the blocked birth never set a cooldown').toBe(0);
     expect(parent.energy, 'basal only').toBeCloseTo(energyBefore - basalCost(parent.mass, DT, DEFAULT_CONFIG), 9);
   });
 });

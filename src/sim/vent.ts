@@ -42,5 +42,5 @@ export function applyVentLift(fish: Fish, vents: readonly Vent[], time: number, 
   if (!acceleration && !speed) return;
   const next = Math.min(MAX_LIFT_SPEED, speed + (acceleration - speed * 1.2) * dt);
   fish.ventLift = next < 0.001 && !acceleration ? 0 : next;
-  fish.y = Math.max(fish.size / 2, fish.y - fish.ventLift * dt);
+  fish.y = Math.max(Math.min(fish.size / 2, fish.y), fish.y - fish.ventLift * dt);
 }

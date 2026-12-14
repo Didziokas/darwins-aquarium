@@ -4,7 +4,7 @@
  *   seeds need diet < 0.67 (strict); foods (worms, dragonflies) and fish prey
  *   need diet > 0.33. Herbivore (0.1): flora + seeds only. Omnivore (0.5):
  *   every source. Carnivore (0.9): foods + fish only.
- * - The omnivore foraging penalty: exactly HALF of every transfer, and the
+ * - The omnivore foraging penalty: HALF of non-fish transfers, and the
  *   target loses exactly that scaled amount (energy is conserved). Sources
  *   covered: plant, coral, worm, dragonfly (bite path) and seed (passive
  *   overlap path, half of each half).
@@ -13,12 +13,12 @@
  *   targetless attempt (no edible target in range) pays NOTHING and sets NO
  *   cooldown — there is no whiff cost anymore.
  * - seekPrey AUTO-BITES inside the normal bite range with no bite output:
- *   full bite cost, BITE_COOLDOWN 20, contract damage, hidden prey included.
+ *   full bite cost, size-dependent recovery, contract damage, hidden prey included.
  * - Prey standing in a plant's foliage takes plant collateral energy:
  *   carnivore 0%, omnivore 25%, herbivore 50% of the regular plant-bite
  *   transfer — with NO extra omnivore penalty on the collateral itself.
  * - Kill rewards (step 14): carnivores take half the carcass value at full
- *   rate, omnivores at half; a herbivore kill pays NOTHING and the carcass
+ *   rate, omnivores at 65%; a herbivore kill pays NOTHING and the carcass
  *   takes the normal corpse path.
  */
 import { describe, expect, it } from 'vitest';
@@ -151,14 +151,14 @@ describe('round12: the three diet gates partition the sources', () => {
     expect(victim!.wounds, 'fish prey is refused (needs diet > 0.33)').toBe(0);
   });
 
-  it('an omnivore (diet 0.5) bites every source — fish wounds only, no fish energy', () => {
+  it('an omnivore (diet 0.5) eats from every source', () => {
     for (const source of ['plant', 'coral', 'worm', 'dragonfly'] as const) {
       const { biter } = biteProbe(3002, 0.5, source);
       expect(biter.foodEnergy, `${source} transfers to an omnivore`).toBeGreaterThan(0);
     }
     const { victim, biter } = biteProbe(3002, 0.5, 'fish');
     expect(victim!.wounds, 'fish prey is bitten (damaged)').toBeGreaterThan(0);
-    expect(biter.foodEnergy, 'fish bites never transfer energy').toBe(0);
+    expect(biter.foodEnergy, 'fish bites yield a partial meal').toBeGreaterThan(0);
   });
 
   it('a carnivore (diet 0.9) bites worms, dragonflies and fish — never plants, corals or seeds', () => {
@@ -168,7 +168,7 @@ describe('round12: the three diet gates partition the sources', () => {
     }
     const { victim, biter } = biteProbe(3003, 0.9, 'fish');
     expect(victim!.wounds, 'fish prey is bitten (damaged)').toBeGreaterThan(0);
-    expect(biter.foodEnergy, 'fish bites never transfer energy').toBe(0);
+    expect(biter.foodEnergy, 'fish bites yield a partial meal').toBeGreaterThan(0);
     for (const source of ['plant', 'coral'] as const) {
       const { biter: b2 } = biteProbe(3003, 0.9, source);
       expect(b2.foodEnergy, `${source} is refused (flora needs diet < 0.67)`).toBe(0);
@@ -268,13 +268,14 @@ describe('round12: the bite attempt costs the full formula only when a target is
     expect(biter.foodEnergy).toBe(0);
   });
 
-  it('an omnivore biting fish prey (damage only) pays the full attempt cost', () => {
+  it('an omnivore biting fish prey pays the full attempt cost before feeding', () => {
     const biter = costCase(3020, 0.5, 'fish');
     const expected = 0.5 * biter.maxEnergy
       - basalCost(biter.mass, DT, DEFAULT_CONFIG)
       - attemptCost(biter);
-    expect(biter.energy).toBeCloseTo(expected, 9);
-    expect(biter.cooldown).toBe(20);
+    expect(biter.foodEnergy).toBeGreaterThan(0);
+    expect(biter.energy).toBeCloseTo(expected + biter.foodEnergy, 9);
+    expect(biter.cooldown).toBeGreaterThan(0);
   });
 
   it('a carnivore next to an inedible plant pays NOTHING: no cost, no cooldown', () => {
@@ -288,7 +289,7 @@ describe('round12: the bite attempt costs the full formula only when a target is
 });
 
 describe('round12: seekPrey auto-bite — cost, cooldown, damage, no bite output', () => {
-  it('an in-range lock auto-bites: full cost, cooldown 20, contract damage, zero food energy', () => {
+  it('an in-range lock auto-bites: full cost, recovery, contract damage and a partial meal', () => {
     const w = new World(3030, { ...QUIET, maxFish: 2 });
     // seeker size trait 0.5 -> size 26: the prey (size 12) passes the 0.75x
     // gate (cap 19.5) and the bite range is 24.8
@@ -301,12 +302,12 @@ describe('round12: seekPrey auto-bite — cost, cooldown, damage, no bite output
     const start = 0.5 * seeker.maxEnergy;
     w.step();
     expect(seeker.out[2], 'the bite output never fired').toBeLessThan(0.5);
-    expect(seeker.cooldown, 'the auto-bite engaged the standard cooldown').toBe(20);
+    expect(seeker.cooldown, 'short recovery on smaller prey').toBe(3);
     const damage = (2 + 8 * seeker.genome.traits.biteForce) * (1 + seeker.size / 32);
     expect(prey.wounds, 'contract damage (one heal tick already applied)').toBeCloseTo(damage, 2);
-    expect(seeker.foodEnergy, 'fish bites transfer no energy').toBe(0);
+    expect(seeker.foodEnergy).toBeCloseTo(0.045 * 0.5 * prey.maxEnergy, 9);
     // ledger: bite cost in movement, then basal + displacement-billed move
-    const expected = start
+    const expected = start + seeker.foodEnergy
       - attemptCost(seeker)
       - (basalCost(seeker.mass, DT, DEFAULT_CONFIG) + moveCost(seeker, DT, DEFAULT_CONFIG));
     expect(seeker.energy).toBeCloseTo(expected, 9);
@@ -349,7 +350,7 @@ describe('round12: hidden prey — the bite path refuses it, seekPrey auto-bite 
     const { predator, prey } = hiddenWorld(SEEK_PREY_BIAS, SEEK_PREY_OUT);
     expect(prey.hiding, 'the prey really is hidden').toBe(true);
     expect(prey.wounds, 'the hidden prey IS auto-bitten').toBeGreaterThan(0);
-    expect(predator.cooldown).toBe(20);
+    expect(predator.cooldown).toBe(2);
     expect(predator.out[2], 'still no bite output').toBeLessThan(0.5);
   });
 });
@@ -391,24 +392,16 @@ describe('round12: plant collateral from the seekPrey auto-bite (0% / 25% / 50%,
       const loss = bare - plant.energy;
       expect(loss, `diet ${diet}: collateral = ${factor} of the regular plant-bite transfer`)
         .toBeCloseTo(base * factor, 9);
-      expect(seeker.foodEnergy, `diet ${diet}: the biter banks exactly the collateral`)
-        .toBeCloseTo(base * factor, 9);
+      const meal = 0.045 * 0.5 * prey.maxEnergy * (diet > 0.67 ? 1 : diet > 0.33 ? 0.65 : 0);
+      expect(seeker.foodEnergy, `diet ${diet}: collateral plus fish meal`).toBeCloseTo(base * factor + meal, 9);
     }
   });
 });
 
-describe('round12: kill rewards — carnivore full, omnivore half, herbivore nothing (corpse path)', () => {
+describe('round12: kill rewards — carnivore full, omnivore 65%, herbivore nothing (corpse path)', () => {
   /**
    * Chase a stationary prey with seekPrey auto-bite until it dies; return the
-   * killer, the prey's maxEnergy, the reconstructed carcass energy at death
-   * and the corpse count. The prey's last-tick metabolism (basal + its own
-   * move cost) is reconstructed from its live state the tick before the fatal
-   * step, mirroring step 5 before the step-14 death resolution. Round 13: the
-   * prey also AUTOMATICALLY COUNTER-BITES every auto-bite, including the fatal
-   * one — the two bite cooldowns engage on the same tick and drain one
-   * per tick each, so the prey is always off cooldown when a bite lands, and
-   * its last-tick ledger includes exactly one defensive cost (it is a diet-0
-   * herbivore: half the regular attempt cost, no defensive gain).
+    * killer, earlier meals and remaining energy after independent counters.
    * Round-13 auto-bite gating: a herbivore only auto-bites HIDDEN prey, so the
    * herbivore run stands its prey inside a large coral's cover (corals are not
    * plants — no plant collateral can pay the killer either).
@@ -416,6 +409,7 @@ describe('round12: kill rewards — carnivore full, omnivore half, herbivore not
   function killRun(seed: number, diet: number, hidden = false): {
     killer: ReturnType<World['spawnFish']>;
     preyMaxEnergy: number;
+    meals: number;
     carcassEnergy: number;
     corpsesAfter: number;
   } {
@@ -435,26 +429,18 @@ describe('round12: kill rewards — carnivore full, omnivore half, herbivore not
       killer.x = 300;
       killer.y = prey.y;
     }
-    let recorded = prey.energy;
+    let meals = 0;
     for (let t = 0; t < 900; t++) {
       if (!w.fish.includes(prey)) break;
-      recorded = prey.energy;
+      meals = killer.foodEnergy;
       w.step();
     }
     expect(w.fish.includes(prey), 'the prey died inside the window').toBe(false);
-    // the prey is stationary (zero outputs), but reconstruct exactly anyway;
-    // the fatal tick also carries the prey's own defensive counter cost
-    // (round 13: it counter-bites every auto-bite, fatal one included)
-    const defenseCost = 0.5 * DEFAULT_CONFIG.cBite * prey.mass
-      * (1 + 2 * prey.genome.traits.biteForce);
-    const finalEnergy = recorded
-      - basalCost(prey.mass, DT, DEFAULT_CONFIG)
-      - moveCost(prey, DT, DEFAULT_CONFIG)
-      - defenseCost;
     return {
       killer,
+      meals,
       preyMaxEnergy: prey.maxEnergy,
-      carcassEnergy: Math.max(0, finalEnergy),
+      carcassEnergy: Math.max(0, prey.energy),
       corpsesAfter: w.corpses.length,
     };
   }
@@ -469,15 +455,15 @@ describe('round12: kill rewards — carnivore full, omnivore half, herbivore not
   });
 
   it('a carnivore kill rewards the full carcass formula: half maxEnergy + half remaining, no corpse', () => {
-    const { killer, preyMaxEnergy, carcassEnergy, corpsesAfter } = killRun(3061, 0.9);
-    const expected = (0.5 * preyMaxEnergy + 0.5 * carcassEnergy) * 1;
+    const { killer, meals, preyMaxEnergy, carcassEnergy, corpsesAfter } = killRun(3061, 0.9);
+    const expected = meals + (0.5 * preyMaxEnergy + 0.5 * carcassEnergy);
     expect(killer.foodEnergy).toBeCloseTo(expected, 9);
     expect(corpsesAfter, 'a predation kill dissolves (no corpse)').toBe(0);
   });
 
-  it('an omnivore kill rewards exactly half of the carnivore formula, no corpse', () => {
-    const { killer, preyMaxEnergy, carcassEnergy, corpsesAfter } = killRun(3062, 0.5);
-    const expected = (0.5 * preyMaxEnergy + 0.5 * carcassEnergy) * 0.5;
+  it('an omnivore assimilates 65% of the carnivore formula, no corpse', () => {
+    const { killer, meals, preyMaxEnergy, carcassEnergy, corpsesAfter } = killRun(3062, 0.5);
+    const expected = meals + (0.5 * preyMaxEnergy + 0.5 * carcassEnergy) * 0.65;
     expect(killer.foodEnergy).toBeCloseTo(expected, 9);
     expect(corpsesAfter).toBe(0);
   });

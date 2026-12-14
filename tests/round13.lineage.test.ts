@@ -260,11 +260,11 @@ describe('round13 kin rule: related fish-eater kills', () => {
     expect(killer.foodEnergy).toBeLessThan(oldReward - 0.49 * victim.maxEnergy);
   });
 
-  it('an UNRELATED omnivore kill pays HALF the reward (dietGainScale 0.5), no corpse', () => {
+  it('an unrelated omnivore kill pays 65% of the reward, no corpse', () => {
     const { w, killer, victim } = killRig(3422, { diet: 0.5 }, false);
     expect(relatedWithin(killer, victim), 'rig sanity: unrelated').toBe(false);
     expect(w.fish.includes(victim)).toBe(false);
-    const gain = (0.5 * victim.maxEnergy + 0.5 * victimEnergyAtDeath(victim)) * 0.5;
+    const gain = (0.5 * victim.maxEnergy + 0.5 * victimEnergyAtDeath(victim)) * 0.65;
     expect(killer.foodEnergy).toBeCloseTo(gain, 9);
     expect(killer.energy)
       .toBeCloseTo(

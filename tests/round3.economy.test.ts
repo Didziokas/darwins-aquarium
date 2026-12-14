@@ -319,8 +319,8 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     // = burn - 0.2*cost
     expect(run(0, true).delta, 'bf 0 connected ledger').toBeCloseTo(burn0 - 0.2 * cost0, 12);
     expect(run(1, true).delta, 'bf 1 connected ledger').toBeCloseTo(burn1 - 0.2 * cost1, 12);
-    expect(run(0, true).cooldown, 'a connected bite engages the cooldown').toBe(20);
-    expect(run(1, true).cooldown).toBe(20);
+    expect(run(0, true).cooldown, 'a connected bite engages the cooldown').toBe(9);
+    expect(run(1, true).cooldown).toBe(18);
     // without a target: basal only, no cooldown
     expect(run(0, false).delta, 'bf 0 whiff is free').toBeCloseTo(burn0, 12);
     expect(run(1, false).delta, 'bf 1 whiff is free').toBeCloseTo(burn1, 12);
@@ -328,7 +328,7 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     expect(run(1, false).cooldown).toBe(0);
   });
 
-  it('a fish bite deals exactly (2 + 8*bf) * (1 + size/32) damage and transfers no energy', () => {
+  it('a fish bite deals contract damage and takes a small meal from the victim', () => {
     const w = new World(603, { ...ISOLATED, maxFish: 3 }); // dummy + biter + victim
     noVents(w);
     spawnParityDummy(w); // biter id 4 -> thinks on step 1
@@ -344,18 +344,16 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     w.step();
     const damage = (2 + 8 * 0.5) * (1 + biter.size / 32);
     expect(victim.wounds).toBeCloseTo(damage, 12);
-    // no energy moved in either direction (beyond each fish's own basal cost)
-    // and the victim's automatic defense: it counter-bites (defense gene 1 in
-    // ZERO_TRAITS) and pays exactly HALF the regular attempt cost — a
-    // herbivore (diet 0) defender, no transfer either way
+    const meal = 0.045 * (victimEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG));
+    expect(biter.foodEnergy).toBeCloseTo(meal, 12);
     const victimDefenseCost = 0.5 * DEFAULT_CONFIG.cBite * victim.mass * (1 + 2 * victim.genome.traits.biteForce);
     expect(victim.energy).toBeCloseTo(
-      victimEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG) - victimDefenseCost,
+      victimEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG) - victimDefenseCost - meal,
       12,
     );
     expect(biter.energy).toBeCloseTo(
       biterEnergy - basalCost(biter.mass, DT, DEFAULT_CONFIG)
-      - DEFAULT_CONFIG.cBite * biter.mass * (1 + 2 * 0.5),
+      - DEFAULT_CONFIG.cBite * biter.mass * (1 + 2 * 0.5) + meal,
       12,
     );
     expect(w.corpses).toHaveLength(0); // one bite is not lethal here

@@ -261,9 +261,10 @@ describe('behaviour: plant eating (herbivory)', () => {
     let bites = 0;
     for (let t = 0; t < TICKS; t++) {
       const before = fed.fish!.energy;
+      const foodBefore = fed.fish!.foodEnergy;
       fed.world.step();
       bare.world.step();
-      if (fed.fish!.cooldown === 20) {
+      if (fed.fish!.foodEnergy > foodBefore) {
         // a bite attempt happened this tick: connected bites are net-positive
         bites++;
         if (fed.fish!.energy > before) netPositiveBites++;

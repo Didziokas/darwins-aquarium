@@ -20,6 +20,9 @@ The **Sunlit Lagoon** background is generated from the world seed. Pixelated sun
 ## How evolution works
 
 - **Brains:** NEAT-style networks turn sensory inputs into actions. Offspring can inherit different weights, connections and nodes. Larger networks cost more energy to run.
+- **Size:** Fish can evolve beyond the founders’ 48-pixel maximum. Mass and adult energy capacity scale with the square of body length. Bigger fish pay more to move, bite and reproduce.
+- **Hunting:** Carnivores and omnivores can attack fish of any size. Nonlethal bites transfer a small meal from the prey’s reserves. Surviving, unrelated fish eaters split the final reward in proportion to damage dealt in the last five simulated seconds. Omnivores assimilate 65% of their fish meals. The inspector shows how much food came from fish prey.
+- **Feeding rhythm:** Small fish recover faster between comparable bites. Stronger bites take longer, while a meal a quarter of the eater’s length or smaller allows another bite on the next tick. Reproduction has its own recovery timer.
 - **Ecology:** Plants compete for light and ground nutrients. Corals feed from the water. Waste and decay return nutrients to the tank, and fish can disperse seeds. Vent plumes gently lift passing fish without spending their energy. Plants and corals settle clear of vent openings.
 - **Arrivals:** Herbivore immigrants enter in the bottom third of the tank, carnivores in the top third and omnivores at any depth. New plants take 30–60 simulated seconds to mature before releasing spores or seeds. Below the plant minimum, the tank adds up to eight seedlings every 10 simulated seconds.
 - **Nutrient starvation:** A plant that runs out of nutrients stops photosynthesizing, growing and reproducing. It has 10 simulated seconds to rebuild one nutrient unit before it dies. Select a plant to see its reserves and recovery countdown.

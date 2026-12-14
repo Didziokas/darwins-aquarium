@@ -4,7 +4,7 @@ import type { CreatureKind } from '../core/types';
 export interface NodeGene { id: number; type: 'input' | 'hidden' | 'output'; bias: number }
 export interface ConnGene { innovation: number; from: number; to: number; weight: number; enabled: boolean }
 export interface TraitGenes {
-  size: number;        // 0..1 gene -> px length 6..40
+  size: number;        // founders 0..1; fish can evolve above 1
   /** Legacy heritable gene: no longer mutated/read; kept optional so old saves parse. */
   efficiency?: number;
   toxicity: number;    // 0..1
