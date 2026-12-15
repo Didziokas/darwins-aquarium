@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { makeRng } from '../src/core/rng';
 import { makeFish } from '../src/sim/entities/fish';
-import { admitFishElite, broodScore, dietBin, eliteScore, ELITE_BIN_MAX, fishStrategy, pickFishParent, travelCredit, type EliteEntry } from '../src/sim/elites';
+import { admitBroodElite, admitFishElite, broodScore, dietBin, eliteAdmit, eliteScore, ELITE_BIN_MAX, fishStrategy, pickFishParent, travelCredit, type EliteEntry } from '../src/sim/elites';
+import { offspringGenome } from '../src/sim/genetics';
 import { createWorld } from '../src/sim/start';
 import { World } from '../src/sim/world';
 import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
@@ -16,6 +17,81 @@ function contender(output: number) {
   fish.foodEnergy = fish.maxEnergy;
   return fish;
 }
+
+describe('single-elite descent', () => {
+  it('lets a distant descendant improve the current score by a fraction after reloading', () => {
+    const w = new World(45);
+    w.elites[1].push({ genome: contender(32).genome, score: 29.999 });
+    let f = w.spawnImmigrantFish(1);
+    for (let i = 0; i < 15; i++) {
+      f = w.spawnFish(80, 90, offspringGenome(f.genome, null, w.rng, w.innovation), f.id);
+    }
+    const copy = deserializeWorld(serializeWorld(w));
+    const bin = copy.elites[1];
+    const descendant = copy.fish[copy.fish.length - 1];
+    descendant.genome.traits.diet = 0.5;
+    descendant.age = 120;
+    descendant.foodEnergy = descendant.maxEnergy;
+    expect(admitFishElite(bin, descendant)).toBe(true);
+    expect(bin).toHaveLength(1);
+    expect(bin[0].genome).toBe(descendant.genome);
+    expect(bin[0].score).toBe(30);
+    expect(admitFishElite(bin, descendant)).toBe(false);
+    const sibling = copy.fish[0];
+    sibling.age = 120.01;
+    sibling.foodEnergy = sibling.maxEnergy;
+    expect(admitFishElite(bin, sibling)).toBe(true);
+    expect(bin[0].genome).toBe(sibling.genome);
+    expect(bin[0].score).toBeGreaterThan(30);
+    expect(bin[0].score).toBeLessThan(30.01);
+  });
+
+  it('stops preferential replacement at a crossover or unrelated slot turnover', () => {
+    const w = new World(46);
+    const bin = w.elites[1];
+    bin.push({ genome: contender(32).genome, score: 29.99 });
+    const child = w.spawnImmigrantFish(1);
+    child.genome.traits.mutation = 0.5;
+    const mixed = offspringGenome(child.genome, contender(32).genome, w.rng, w.innovation);
+    expect(child.genome.eliteOrigin).toBeDefined();
+    expect(mixed.eliteOrigin).toBeUndefined();
+    // Same wiring and numeric slot, but no longer the same source.
+    bin[0] = { genome: child.genome, score: 29.99 };
+    child.age = 120;
+    child.foodEnergy = child.maxEnergy;
+    expect(admitFishElite(bin, child)).toBe(false);
+    expect(bin[0].score).toBe(29.99);
+  });
+
+  it('uses the correct brood archive after the parent dies and the save is restored', () => {
+    const w = new World(47);
+    w.broodElites[1].push({ genome: contender(32).genome, score: 1 });
+    const parent = w.spawnImmigrantFish(1);
+    const child = w.spawnFish(80, 90, contender(32).genome, parent.id);
+    const brood = { born: 2, survivors: 1, fed: 1, firstAge: 4, pending: [{ id: child.id, age: 6 }], genome: parent.genome };
+    w.broods.set(parent.id, brood);
+    w.fish.shift();
+    w.broodElites[1][0].score = broodScore(brood) - 0.001;
+    const copy = deserializeWorld(serializeWorld(w));
+    const restored = copy.broods.get(parent.id)!;
+    restored.pending.length = 0;
+    expect(admitBroodElite(copy.broodElites[1], restored)).toBe(true);
+    expect(copy.broodElites[1]).toHaveLength(1);
+    expect(copy.broodElites[1][0].genome).toBe(restored.genome);
+  });
+
+  it('upgrades the source plant or coral even when its wiring is identical', () => {
+    const w = new World(48);
+    w.plantElites.push({ genome: w.spawnPlant(20, 0).genome, score: 50 });
+    w.coralElites.push({ genome: w.spawnCoral(80, 0).genome, score: 50 });
+    for (const [bin, child] of [[w.plantElites, w.spawnPlant(100, 0)], [w.coralElites, w.spawnCoral(150, 0)]] as const) {
+      child.genome.connections = bin[0].genome.connections;
+      expect(eliteAdmit(bin, child.genome, 50.001)).toBe(true);
+      expect(bin).toHaveLength(1);
+      expect(bin[0].genome).toBe(child.genome);
+    }
+  });
+});
 
 describe('fish archive competition', () => {
   it('waits for all three diets, then refreshes their bottom three on the next tenth immigrant across a save', () => {
@@ -34,7 +110,7 @@ describe('fish archive competition', () => {
       return [...bin];
     });
     const broods = w.broodElites.map((bin, i) => {
-      bin.push(...before[i].slice(0, 10));
+      bin.push(...before[i].slice(0, 10).map(entry => ({ ...entry })));
       return [...bin];
     });
     const last = w.elites[2].pop()!;
@@ -59,6 +135,8 @@ describe('fish archive competition', () => {
       const brood = w.broodElites[i];
       expect(brood.filter((entry, slot) => entry === broods[i][slot])).toHaveLength(9);
       expect(brood[2].score).toBe(0);
+      expect(brood[2].lineId).toBeUndefined();
+      expect(bin[2].lineId).toBeUndefined();
       expect(brood[2].genome.traits.size).toBeLessThanOrEqual(1);
       expect(bin[2].genome.traits.size).toBeLessThanOrEqual(1);
       expect(before[i][2].genome.traits.size).toBe(50);

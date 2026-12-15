@@ -121,6 +121,7 @@ function serializeGenome(g: Genome): unknown {
     traits: { ...g.traits },
     appearance: { ...g.appearance },
     speciesId: g.speciesId,
+    eliteOrigin: g.eliteOrigin,
   };
 }
 
@@ -374,7 +375,15 @@ function validateGenome(raw: unknown, what: string, expected: Genome['type']): G
     }
     appearance[key] = gene01(appearanceRaw[key], what + '.appearance.' + key);
   }
-  return { type, nodes, connections, traits, appearance, speciesId: 0 };
+  const eliteOrigin = optionalLineId(g.eliteOrigin, what + '.eliteOrigin');
+  return { type, nodes, connections, traits, appearance, speciesId: 0, eliteOrigin };
+}
+
+function optionalLineId(raw: unknown, what: string): number | undefined {
+  if (raw === undefined) return undefined;
+  const id = intNum(raw, what);
+  if (!Number.isSafeInteger(id) || id < 1) fail(what + ' must be a positive safe integer');
+  return id;
 }
 
 function validateConfig(raw: unknown): WorldConfig {
@@ -820,6 +829,7 @@ export function deserializeWorld(json: string): World {
         if (legacy && type === 'fish') addBodyOutput(genome);
         bin.push({
           genome,
+          lineId: optionalLineId(entry.lineId, 'archive lineId'),
           score: type === 'fish' && d.fishScoreVersion === undefined ? legacyFishScore(score) : score,
         });
       }
@@ -853,13 +863,19 @@ export function deserializeWorld(json: string): World {
         const genome = validateGenome(entry.genome, 'brood genome', 'fish');
         const score = nonNegNum(entry.score, 'brood score');
         if (score > 100 || dietBin(genome.traits.diet) !== i) fail('invalid brood archive entry');
-        world.broodElites[i].push({ genome, score });
+        world.broodElites[i].push({ genome, score, lineId: optionalLineId(entry.lineId, 'brood lineId') });
       }
     });
   }
-  // Older saves could repeatedly amplify a score-zero variant.
-  for (const bin of [...world.elites, ...world.broodElites]) {
-    for (const entry of bin) if (entry.score === 0) limitRefreshSize(entry.genome);
+  const lines = new Set<number>();
+  for (const bin of [...world.elites, ...world.broodElites, world.plantElites, world.coralElites]) {
+    for (const entry of bin) {
+      // Older saves could repeatedly amplify a score-zero variant.
+      if (entry.score === 0) limitRefreshSize(entry.genome);
+      if (entry.lineId === undefined) continue;
+      if (entry.lineId >= priv.nextId || lines.has(entry.lineId)) fail('invalid or duplicate archive lineId');
+      lines.add(entry.lineId);
+    }
   }
   if (d.broods !== undefined) {
     const living = new Map(fish.map(f => [f.id, f]));

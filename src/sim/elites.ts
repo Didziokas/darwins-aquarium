@@ -15,6 +15,18 @@ import { compatibilityDistance } from './brain/species';
 export interface EliteEntry {
   genome: Genome;
   score: number;
+  /** Stable across direct upgrades, retired on unrelated replacement or refresh. */
+  lineId?: number;
+}
+
+/** Compare only within the original archive (including diet and score type).
+ * A line can have multiple generations alive: always beat its CURRENT score. */
+function upgradeAncestor(bin: EliteEntry[], genome: Genome, score: number): boolean {
+  if (genome.eliteOrigin === undefined) return false;
+  const index = bin.findIndex(entry => entry.lineId === genome.eliteOrigin);
+  if (index < 0 || score <= bin[index].score) return false;
+  bin[index] = { genome, score, lineId: genome.eliteOrigin };
+  return true;
 }
 
 /** Diet bins match the population counters and fish-eating gate. */
@@ -152,6 +164,7 @@ export function admitBroodElite(bin: EliteEntry[], b: Brood): boolean {
 }
 
 function admitRankedFish(bin: EliteEntry[], genome: Genome, score: number, capacity: number): boolean {
+  if (upgradeAncestor(bin, genome, score)) return true;
   const strategy = fishStrategy(genome);
   const counts = new Uint8Array(STRATEGY_COUNT);
   const relatives = new Set<number>();
@@ -222,6 +235,7 @@ function mutateSlot(bin: EliteEntry[], slot: number, diet: number, rng: Rng, tra
   const peers = bin.filter((_, i) => i !== slot);
   for (let attempt = 0; ; attempt++) {
     const genome = cloneGenome(source);
+    delete genome.eliteOrigin; // a refreshed slot starts a new competition
     mutateGenome(genome, rng, tracker, 4);
     genome.speciesId = 0;
     genome.traits.toxicity = 0;
@@ -317,6 +331,7 @@ export function eliteAdmit(
   candidate: Genome,
   score: number,
 ): boolean {
+  if (upgradeAncestor(bin, candidate, score)) return true;
   if (!eliteIsDiverse(candidate, bin)) return false;
   if (bin.length < FLORA_BIN_MAX) {
     bin.push({ genome: candidate, score });

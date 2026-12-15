@@ -630,6 +630,10 @@ export class World {
       child = crossoverGenomes(fitter, other, this.rng, this.innovation);
     } else {
       child = cloneGenome(bin[first].genome);
+      // The next entity is this spawn. Its unique ID names the line on its
+      // first solo draw, even when the plant pool was sorted before selection.
+      bin[first].lineId ??= this.nextId;
+      child.eliteOrigin = bin[first].lineId;
     }
     child.speciesId = 0;
     mutateGenome(child, this.rng, this.innovation);

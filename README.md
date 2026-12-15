@@ -53,6 +53,8 @@ Every 10 fish immigrants, the simulation checks whether **all three lifetime arc
 
 The 4× variants and fish spawned directly from them stay within the founder size range (48 px maximum). Loading a save also corrects oversized unranked slots. Ordinary reproduction can still evolve larger fish.
 
+**Direct descendants:** A spawn from one elite can take over that elite’s slot with any strictly higher qualifying score, even a fraction of a point. Cloned and mutated descendants keep this right across generations and saves. They compete against the current score in that same archive. Crossing two parents ends the direct line; mixed offspring compete normally. An unrelated replacement or 4× refresh starts a new line. Older saves start tracking from the next single-elite spawn.
+
 Select a fish to see its current score. All deaths, including predation and removals above the population cap, qualify for consideration if the fish lived at least 10 simulated seconds and either ate a quarter of its energy capacity or both fed and funded offspring. The score gives up to 40 points for food relative to capacity, 30 for energy delivered to newborns, 20 for survival and 10 for size-adjusted travel. Each contribution has diminishing returns.
 
 Both ordinary litters and overflow births count only energy the young actually receive. A total of 120 E earns 15 points regardless of how many young share it. For travel, every pixel is weighted by the fish’s current length divided by 30. A 60 px fish swimming 500 px earns the same credit as a 30 px fish swimming 1,000 px. Later growth never increases credit for earlier swims. Older saves approximate past travel using saved size; offspring energy starts counting when the save is upgraded.

@@ -247,7 +247,10 @@ describe('round7 elites: genome-less spawns are elite-derived children (round-21
         expect(inn, `spawn ${i} edge innovation`).toBeGreaterThanOrEqual(SHARED);
       }
       if (signs.size === 1) clones++;        // single-parent clone+mutate child
-      else if (signs.size === 2) crossovers++; // carries both parents' edges
+      else if (signs.size === 2) {
+        crossovers++; // carries both parents' edges
+        expect(f.genome.eliteOrigin).toBeUndefined();
+      }
       else throw new Error(`spawn ${i}: no shared-innovation edges survived`);
       // mutation always fired: never byte-identical to a parent
       expect(genomeJson(f.genome), `spawn ${i} mutated`).not.toBe(genomeJson(w.elites[0][0].genome));

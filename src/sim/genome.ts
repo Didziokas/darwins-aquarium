@@ -57,6 +57,8 @@ export interface Genome {
   traits: TraitGenes;
   appearance: AppearanceGenes;
   speciesId: number;   // 0 until the species registry assigns one
+  /** Source archive line, inherited by cloning but never by crossover. */
+  eliteOrigin?: number;
 }
 export interface InnovationTracker { next: number; byKey: Map<string, number> }
 
@@ -239,6 +241,7 @@ export function cloneGenome(g: Genome): Genome {
     traits: { ...g.traits },
     appearance: { ...g.appearance },
     speciesId: g.speciesId,
+    eliteOrigin: g.eliteOrigin,
   };
 }
 
