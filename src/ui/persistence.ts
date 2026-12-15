@@ -24,6 +24,7 @@ import type { Genome, InnovationTracker, NodeGene } from '../sim/genome';
 import { APPEARANCE_DEFAULTS, APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } from '../sim/genome';
 import { createBrain } from '../sim/brain/brain';
 import type { Brain } from '../sim/brain/brain';
+import { limitRefreshSize } from '../sim/brain/mutation';
 import { PANEL_CAP_MAX, SEED_NUTRIENT_ENDOW, World } from '../sim/world';
 import { ADULT_SECONDS, BROOD_BIN_MAX, dietBin, diversifyLegacyBin, ELITE_BIN_MAX, FISH_SCORE_VERSION, FLORA_BIN_MAX, legacyFishScore, travelCredit } from '../sim/elites';
 import { MAX_LIFT_SPEED } from '../sim/vent';
@@ -855,6 +856,10 @@ export function deserializeWorld(json: string): World {
         world.broodElites[i].push({ genome, score });
       }
     });
+  }
+  // Older saves could repeatedly amplify a score-zero variant.
+  for (const bin of [...world.elites, ...world.broodElites]) {
+    for (const entry of bin) if (entry.score === 0) limitRefreshSize(entry.genome);
   }
   if (d.broods !== undefined) {
     const living = new Map(fish.map(f => [f.id, f]));

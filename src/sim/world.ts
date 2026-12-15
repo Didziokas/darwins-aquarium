@@ -19,7 +19,7 @@ import {
 } from './elites';
 import type { Brood, EliteEntry } from './elites';
 import { SpeciesRegistry } from './brain/species';
-import { discardPlantMutation } from './brain/mutation';
+import { discardPlantMutation, limitRefreshSize } from './brain/mutation';
 import type { SpeciesRosterEntry } from './brain/species';
 import { makeCoral } from './entities/coral';
 import { makeFish } from './entities/fish';
@@ -617,8 +617,11 @@ export class World {
    *  speciesId 0 so the registry re-clusters the child either way. */
   private recombineElitePair(bin: EliteEntry[], first: number): Genome {
     let child: Genome;
+    // Earned fish scores are positive. Zero marks an unproven 4× variant.
+    let refreshed = bin[first].score === 0;
     if (bin.length >= 2 && this.rng.float(0, 1) < 0.5) {
       const second = this.pickRankBiased(bin, first);
+      refreshed ||= bin[second].score === 0;
       // crossoverGenomes treats its first argument as the fitter parent
       const [fitter, other] = bin[first].score >= bin[second].score
         ? [bin[first].genome, bin[second].genome]
@@ -629,6 +632,7 @@ export class World {
     }
     child.speciesId = 0;
     mutateGenome(child, this.rng, this.innovation);
+    if (refreshed) limitRefreshSize(child);
     return child;
   }
 

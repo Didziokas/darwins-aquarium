@@ -64,6 +64,12 @@ export function discardPlantMutation(parent: Genome, rng: Rng): boolean {
   return true;
 }
 
+/** Refreshed slots can be mutated repeatedly without surviving a single tick.
+ * Keep their size in the founder range: 12 + 28 × size + 8 × biteForce ≤ 48 px. */
+export function limitRefreshSize(g: Genome): void {
+  if (g.type === 'fish') g.traits.size = Math.min(1, g.traits.size);
+}
+
 /** Structural mutation: perturb weights/toggles, add connection, add node, add/remove delta input, remove connection/node, genes.
  *  `scale` is the parent's evolvable mutation level: 1 = the historical rates,
  *  0 = no mutation at all (the caller returns a clone), 2 = double rates/SDs.
@@ -100,6 +106,8 @@ export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker, sc
       }
     }
   }
+  // Also catch oversized sources when this pass did not roll a size change.
+  if (s === 4) limitRefreshSize(g);
   for (const k of APPEARANCE_KEYS) {
     if (rng.next() < prob(GENE_MUTATE_PROB)) {
       // the optional anchor gene (pre-round-19 hand-built genomes) mutates

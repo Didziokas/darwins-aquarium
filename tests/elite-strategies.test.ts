@@ -27,6 +27,7 @@ describe('fish archive competition', () => {
     const before = w.elites.map((bin, i) => {
       for (let j = 0; j < 20; j++) {
         const genome = w.fish[i * 20 + j].genome;
+        if (j === 2) genome.traits.size = 50;
         genome.traits.diet = [0.1, 0.5, 0.9][i];
         bin.push({ genome, score: ([3, 5, 1, 4, 2][j] ?? j + 1) + i * 20 });
       }
@@ -58,10 +59,30 @@ describe('fish archive competition', () => {
       const brood = w.broodElites[i];
       expect(brood.filter((entry, slot) => entry === broods[i][slot])).toHaveLength(9);
       expect(brood[2].score).toBe(0);
+      expect(brood[2].genome.traits.size).toBeLessThanOrEqual(1);
+      expect(bin[2].genome.traits.size).toBeLessThanOrEqual(1);
+      expect(before[i][2].genome.traits.size).toBe(50);
       expect(dietBin(brood[2].genome.traits.diet)).toBe(i);
       expect(brood[2].genome).not.toEqual(broods[i][2].genome);
       expect(copy.broodElites[i][2]).toEqual(brood[2]);
     }
+  });
+
+  it('repairs oversized unranked slots and bounds their arrivals without shrinking proven fish', () => {
+    const w = new World(41);
+    const g = contender(26).genome;
+    g.traits.size = 10;
+    g.traits.biteForce = 1;
+    const giant = w.spawnFish(300, 400, g);
+    w.elites[1].push({ genome: g, score: 0 }, { genome: g, score: 65 });
+    w.broodElites[1].push({ genome: g, score: 0 });
+    const loaded = deserializeWorld(serializeWorld(w));
+    expect(loaded.fish[0].adultSize).toBe(giant.adultSize);
+    expect(loaded.elites[1][1].genome.traits.size).toBe(10);
+    expect(loaded.elites[1][0].genome.traits.size).toBe(1);
+    expect(loaded.broodElites[1][0].genome.traits.size).toBe(1);
+    loaded.elites[1].pop();
+    for (let i = 0; i < 200; i++) expect(loaded.spawnImmigrantFish(1).adultSize).toBeLessThanOrEqual(48);
   });
 
   it('rewards early survivors, successful feeding and better survival odds, never raw births', () => {
