@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeRng } from '../src/core/rng';
 import { makeFish } from '../src/sim/entities/fish';
-import { admitFishElite, dietBin, eliteScore, ELITE_BIN_MAX, fishStrategy, pickFishParent, travelCredit, type EliteEntry } from '../src/sim/elites';
+import { admitFishElite, broodScore, dietBin, eliteScore, ELITE_BIN_MAX, fishStrategy, pickFishParent, travelCredit, type EliteEntry } from '../src/sim/elites';
 import { createWorld } from '../src/sim/start';
 import { World } from '../src/sim/world';
 import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
@@ -32,14 +32,20 @@ describe('fish archive competition', () => {
       }
       return [...bin];
     });
+    const broods = w.broodElites.map((bin, i) => {
+      bin.push(...before[i].slice(0, 10));
+      return [...bin];
+    });
     const last = w.elites[2].pop()!;
     for (let i = 0; i < 10; i++) w.spawnImmigrantFish();
     w.elites[2].push(last);
     expect(w.elites).toEqual(before);
+    expect(w.broodElites).toEqual(broods);
     for (let i = 0; i < 9; i++) w.spawnImmigrantFish();
     expect(w.elites).toEqual(before);
     const copy = deserializeWorld(serializeWorld(w));
     expect(copy.immigrantCount).toBe(19);
+    expect(w.broodElites).toEqual(broods);
     w.spawnImmigrantFish(); copy.spawnImmigrantFish();
     for (const [i, bin] of w.elites.entries()) {
       for (const slot of [0, 2, 4]) {
@@ -49,7 +55,36 @@ describe('fish archive competition', () => {
         expect(copy.elites[i][slot]).toEqual(bin[slot]);
       }
       expect(bin.filter((entry, slot) => entry === before[i][slot])).toHaveLength(17);
+      const brood = w.broodElites[i];
+      expect(brood.filter((entry, slot) => entry === broods[i][slot])).toHaveLength(9);
+      expect(brood[2].score).toBe(0);
+      expect(dietBin(brood[2].genome.traits.diet)).toBe(i);
+      expect(brood[2].genome).not.toEqual(broods[i][2].genome);
+      expect(copy.broodElites[i][2]).toEqual(brood[2]);
     }
+  });
+
+  it('rewards early survivors, successful feeding and better survival odds, never raw births', () => {
+    const b = { born: 3, survivors: 2, fed: 1, firstAge: 4, pending: [], genome: null };
+    expect(broodScore(b)).toBeGreaterThan(broodScore({ ...b, firstAge: 60 }));
+    expect(broodScore(b)).toBeGreaterThan(broodScore({ ...b, fed: 0 }));
+    expect(broodScore(b)).toBeGreaterThan(broodScore({ ...b, born: 10 }));
+    expect(broodScore({ ...b, survivors: 0, fed: 0, firstAge: null })).toBe(0);
+  });
+
+  it('can seed a diet entirely from its brood archive and rejects oversized brood saves', () => {
+    const w = new World(93);
+    const g = contender(26).genome;
+    w.broodElites[1].push({ genome: g, score: 50 });
+    // Both paths apply normal immigrant mutation to their chosen genome.
+    const regular = new World(93);
+    regular.elites[1].push({ genome: g, score: 50 });
+    expect(w.spawnImmigrantFish(1).genome).toEqual(regular.spawnImmigrantFish(1).genome);
+    const doc = JSON.parse(serializeWorld(w));
+    doc.broodElites[1] = Array(11).fill(doc.broodElites[1][0]);
+    expect(() => deserializeWorld(JSON.stringify(doc))).toThrow(/brood archive too large/);
+    delete doc.broodElites; delete doc.broods;
+    expect(deserializeWorld(JSON.stringify(doc)).broodElites).toEqual([[], [], []]);
   });
 
   it('handles sparse archives and keeps 50 earned slots in each diet through a save', () => {

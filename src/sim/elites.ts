@@ -20,7 +20,9 @@ export interface EliteEntry {
 /** Diet bins match the population counters and fish-eating gate. */
 export const DIET_BIN_EDGES = [0.33, 0.67] as const;
 export const REFRESH_IMMIGRANTS = 10;
-export const ELITE_BIN_MAX = 50;       // fish genomes kept per diet
+export const ELITE_BIN_MAX = 50;       // lifetime performance slots per diet
+export const BROOD_BIN_MAX = 10;       // additional offspring-success slots
+export const ADULT_SECONDS = 10;
 export const FLORA_BIN_MAX = 20;
 /** Structural diversity required for flora and same-strategy fish peers. */
 export const ELITE_MIN_DISTANCE = 1.0;
@@ -55,6 +57,27 @@ export function eliteScore(f: Pick<Fish, 'foodEnergy' | 'maxEnergy' | 'offspring
     + 30 * (f.offspringEnergy / (f.offspringEnergy + 120))
     + 20 * (f.age / (f.age + 120))
     + 10 * (f.weightedDistance / (f.weightedDistance + WORLD_W));
+}
+
+/** One record per spawning parent. Only keep its genome after death, while
+ * the last juveniles are still growing. Birth ages are the parent's. */
+export interface Brood {
+  born: number;
+  survivors: number;
+  fed: number;
+  firstAge: number | null;
+  pending: { id: number; age: number }[];
+  genome: Genome | null;
+}
+
+/** Count successful young, not births or time alive. The modest speed bonus
+ * depends on when a survivor was born, never on when its parent died. */
+export function broodScore(b: Brood): number {
+  if (!b.survivors || b.firstAge === null) return 0;
+  return 50 * b.survivors / (b.survivors + 2)
+    + 25 * b.survivors / b.born
+    + 15 * b.fed / (b.fed + 1)
+    + 10 * 30 / (30 + b.firstAge);
 }
 
 /** Old save scores lack individual measurements. Preserve ranking
@@ -121,15 +144,22 @@ function extendFamily(bin: EliteEntry[], relatives: Set<number>): void {
  * variant has to beat its own peer by a meaningful margin. */
 export function admitFishElite(bin: EliteEntry[], f: Fish): boolean {
   if (!eligibleFish(f)) return false;
-  const score = eliteScore(f);
-  const strategy = fishStrategy(f.genome);
+  return admitRankedFish(bin, f.genome, eliteScore(f), ELITE_BIN_MAX);
+}
+
+export function admitBroodElite(bin: EliteEntry[], b: Brood): boolean {
+  return b.genome !== null && b.survivors > 0 && admitRankedFish(bin, b.genome, broodScore(b), BROOD_BIN_MAX);
+}
+
+function admitRankedFish(bin: EliteEntry[], genome: Genome, score: number, capacity: number): boolean {
+  const strategy = fishStrategy(genome);
   const counts = new Uint8Array(STRATEGY_COUNT);
   const relatives = new Set<number>();
   let peer = -1;
   for (let i = 0; i < bin.length; i++) {
     const other = fishStrategy(bin[i].genome);
     counts[other]++;
-    const distance = compatibilityDistance(f.genome, bin[i].genome);
+    const distance = compatibilityDistance(genome, bin[i].genome);
     if (distance <= FAMILY_DISTANCE) relatives.add(i);
     if (other === strategy && distance <= ELITE_MIN_DISTANCE
       && (peer < 0 || bin[i].score < bin[peer].score)) peer = i;
@@ -139,8 +169,8 @@ export function admitFishElite(bin: EliteEntry[], f: Fish): boolean {
   if (relatives.size > MAX_PER_FAMILY) return false;
   const crowdedFamily = relatives.size >= MAX_PER_FAMILY;
   const crowdedStrategy = counts[strategy] >= MAX_PER_STRATEGY;
-  if (peer < 0 && !crowdedFamily && !crowdedStrategy && bin.length < ELITE_BIN_MAX) {
-    bin.push({ genome: f.genome, score });
+  if (peer < 0 && !crowdedFamily && !crowdedStrategy && bin.length < capacity) {
+    bin.push({ genome, score });
     return true;
   }
   let replace = -1;
@@ -149,7 +179,9 @@ export function admitFishElite(bin: EliteEntry[], f: Fish): boolean {
     if (peer >= 0 && i !== peer) continue;
     if (crowdedFamily && !relatives.has(i)) continue;
     if (crowdedStrategy && other !== strategy) continue;
-    if (other !== strategy && counts[other] === 1) continue;
+    // A ten-slot archive can easily fill with ten unique strategies. Allow
+    // a new strategy to trade places with a singleton without losing variety.
+    if (other !== strategy && counts[other] === 1 && (capacity === ELITE_BIN_MAX || counts[strategy] > 0)) continue;
     if (replace < 0 || bin[i].score < bin[replace].score) replace = i;
   }
   if (replace < 0) return false;
@@ -157,7 +189,7 @@ export function admitFishElite(bin: EliteEntry[], f: Fish): boolean {
   // Novel strategies get a lower hurdle than another variation on a winner.
   const margin = counts[strategy] === 0 && !crowdedFamily ? 1 : 4;
   if (score < incumbent.score + margin) return false;
-  bin[replace] = { genome: f.genome, score };
+  bin[replace] = { genome, score };
   return true;
 }
 
@@ -172,13 +204,16 @@ function fitsFamily(bin: EliteEntry[], genome: Genome): boolean {
 
 /** Wait for all three diets. Rank before changing scores so one slot cannot
  * be picked three times. Rotate ties on successive immigrant milestones. */
-export function refreshWeakestFish(bins: EliteEntry[][], round: number, rng: Rng, tracker: InnovationTracker): void {
+export function refreshWeakestFish(bins: EliteEntry[][], round: number, rng: Rng, tracker: InnovationTracker, broods: EliteEntry[][]): void {
   if (bins.length !== DIET_BIN_CENTERS.length || bins.some(bin => bin.length < REFRESH_MIN_PER_DIET)) return;
-  for (const [diet, bin] of bins.entries()) {
-    const offset = (round * REFRESH_COUNT) % bin.length;
+  for (const [diet, bin] of bins.entries()) refresh(bin, diet, REFRESH_COUNT);
+  for (const [diet, bin] of broods.entries()) if (bin.length) refresh(bin, diet, 1);
+
+  function refresh(bin: EliteEntry[], diet: number, count: number): void {
+    const offset = (round * count) % bin.length;
     const slots = bin.map((_, i) => (i + offset) % bin.length);
     slots.sort((a, b) => bin[a].score - bin[b].score);
-    for (const slot of slots.slice(0, REFRESH_COUNT)) mutateSlot(bin, slot, diet, rng, tracker);
+    for (const slot of slots.slice(0, count)) mutateSlot(bin, slot, diet, rng, tracker);
   }
 }
 

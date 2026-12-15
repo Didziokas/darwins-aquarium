@@ -4,7 +4,7 @@ import { TICK_HZ } from '../core/config';
 import { plantAnchorGap, plantMaturityRemaining, PLANT_STARVATION_TICKS } from '../sim/entities/plant';
 import { IO } from '../sim/genome';
 import { TISSUE_CAP } from '../sim/feeding';
-import { eligibleFish, eliteScore } from '../sim/elites';
+import { broodScore, eligibleFish, eliteScore } from '../sim/elites';
 import type { World } from '../sim/world';
 import { mountBrainView } from './brain-view';
 
@@ -129,6 +129,8 @@ export function mountInspector(root: HTMLElement, onClear: () => void): Inspecto
           `Hiding: ${e.hiding ? 'yes' : 'no'} · Carrying seed: ${e.carriedSeed ? 'yes' : 'no'}`,
           `Excreta ${e.excreta.toFixed(2)} E · Wounds ${e.wounds.toFixed(2)}`);
         const out = effectiveFishOutput(e);
+        const brood = world.broods.get(e.id);
+        if (brood) lines.push(`Brood score ${broodScore(brood).toFixed(1)} / 100 · ${brood.survivors}/${brood.born} reached 10 s · ${brood.fed} fed · ${brood.pending.length} growing`);
         effective.textContent = `Thrust ${out.thrust.toFixed(2)} · Turn ${out.turn.toFixed(2)}${out.overridden ? ' · Seek override' : ''}`;
       } else if (e.kind === 'plant') {
         const nutrients = e.nutrient > 0 && e.nutrient < 0.01 ? '<0.01' : e.nutrient.toFixed(2);

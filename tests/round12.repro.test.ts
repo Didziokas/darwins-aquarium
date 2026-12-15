@@ -31,6 +31,7 @@ import type { Genome, TraitGenes, AppearanceGenes } from '../src/sim/genome';
 import { makeFish } from '../src/sim/entities/fish';
 import { makeRng } from '../src/core/rng';
 import type { Fish } from '../src/core/types';
+import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
@@ -76,6 +77,46 @@ function reproWorld(seed: number, maxFish: number): { w: World; spawnParent: (tr
 }
 
 describe('round12 repro: young gene -> litter 2..4', () => {
+  it('scores a short-lived parent once after its surviving young mature, even across a save', () => {
+    const { w, spawnParent } = reproWorld(313, 4);
+    const parent = spawnParent({ mutation: 0 });
+    parent.energy = 0.9 * parent.maxEnergy;
+    parent.foodEnergy = 12;
+    w.step();
+    const [survivor, lost] = w.fish.filter(f => f.parentId === parent.id);
+    parent.energy = lost.energy = 0;
+    survivor.foodEnergy = 1;
+    survivor.energy = survivor.maxEnergy;
+    survivor.reproCooldown = 2000;
+    w.step();
+    expect(w.elites.flat()).toHaveLength(0);
+    expect(w.broods.get(parent.id)?.pending).toHaveLength(1);
+    const copy = deserializeWorld(serializeWorld(w));
+    for (const tank of [w, copy]) {
+      while (tank.tick < 600) tank.step();
+      expect(tank.broodElites.flat()).toHaveLength(0);
+      tank.step();
+      expect(tank.broodElites[0]).toHaveLength(1);
+      expect(tank.broodElites[0][0].genome.nodes).toEqual(parent.genome.nodes);
+      expect(tank.broodElites[0][0].score).toBeGreaterThan(46);
+      expect(tank.broods.has(parent.id)).toBe(false);
+    }
+    // Compare after both fixture genomes have gone through save normalization.
+    expect(copy.broodElites).toEqual(deserializeWorld(serializeWorld(w)).broodElites);
+  });
+
+  it('discards a failed brood when the last juvenile is removed by a cap edit', () => {
+    const { w, spawnParent } = reproWorld(314, 4);
+    const parent = spawnParent({});
+    parent.energy = 0.9 * parent.maxEnergy;
+    parent.foodEnergy = 12;
+    w.step();
+    expect(w.broods.get(parent.id)?.pending).toHaveLength(2);
+    w.config.maxFish = 0;
+    w.enforcePopulationCaps();
+    expect(w.broods.size).toBe(0);
+    expect(w.broodElites.flat()).toHaveLength(0);
+  });
   // litter = 2 + Math.round(clamp(young, 0, 1) * 2)
   const CASES: [young: number, litter: number][] = [
     [0, 2], [0.2, 2], [0.4, 3], [0.6, 3], [1, 4],

@@ -13,10 +13,11 @@ import {
   bootstrapGenome, cloneGenome, crossoverGenomes, mutateGenome, offspringGenome, relatedWithin,
 } from './genetics';
 import {
+  ADULT_SECONDS, BROOD_BIN_MAX, ELITE_BIN_MAX, admitBroodElite,
   DIET_BIN_CENTERS, admitFishElite, coralEliteScore, dietBin, eliteAdmit, pickFishParent, plantEliteScore,
   REFRESH_IMMIGRANTS, refreshWeakestFish, travelCredit,
 } from './elites';
-import type { EliteEntry } from './elites';
+import type { Brood, EliteEntry } from './elites';
 import { SpeciesRegistry } from './brain/species';
 import { discardPlantMutation } from './brain/mutation';
 import type { SpeciesRosterEntry } from './brain/species';
@@ -332,6 +333,8 @@ export class World {
   readonly species = new SpeciesRegistry();
   /** Elite archive, one bin per diet class (herbivore/omnivore/carnivore). */
   readonly elites: EliteEntry[][] = [[], [], []];
+  readonly broodElites: EliteEntry[][] = [[], [], []];
+  readonly broods = new Map<number, Brood>();
   /** Scheduled arrivals and diet top-ups only. Persisted for archive rotation. */
   immigrantCount = 0;
   /** Flora elite archives (stable, diverse stands / reef builders). */
@@ -560,16 +563,24 @@ export class World {
     if (!this.config.eliteSpawning || !this.config.eliteFish) {
       return bootstrapGenome('fish', this.rng, this.innovation);
     }
-    if (diet !== undefined) {
-      const bin = this.elites[diet];
-      return bin.length ? this.recombineElitePair(bin, pickFishParent(bin, this.rng.next()))
-        : bootstrapGenome('fish', this.rng, this.innovation);
+    let pick: number;
+    if (diet === undefined) {
+      const diets = [0, 1, 2].filter(i => this.elites[i].length || this.broodElites[i].length);
+      if (!diets.length) return bootstrapGenome('fish', this.rng, this.innovation);
+      pick = this.rng.next() * diets.length;
+      diet = diets[Math.floor(pick)];
+      pick %= 1;
+    } else {
+      if (!this.elites[diet].length && !this.broodElites[diet].length) return bootstrapGenome('fish', this.rng, this.innovation);
+      pick = this.rng.next();
     }
-    const bins = this.elites.filter(b => b.length > 0);
-    if (!bins.length) return bootstrapGenome('fish', this.rng, this.innovation);
-    const pick = this.rng.next() * bins.length;
-    const bin = bins[Math.floor(pick)];
-    return this.recombineElitePair(bin, pickFishParent(bin, pick % 1));
+    // Keep scores comparable within a pairing. Reserve one in six draws for
+    // offspring success once both tracks have candidates in the chosen diet.
+    const regular = this.elites[diet], brood = this.broodElites[diet];
+    const share = BROOD_BIN_MAX / (ELITE_BIN_MAX + BROOD_BIN_MAX);
+    const bin = !regular.length || (brood.length && pick < share) ? brood : regular;
+    if (regular.length && brood.length) pick = bin === brood ? pick / share : (pick - share) / (1 - share);
+    return this.recombineElitePair(bin, pickFishParent(bin, pick));
   }
 
   /**
@@ -833,7 +844,7 @@ export class World {
     f.vy = Math.sin(f.heading) * speed;
     this.immigrantCount++;
     if (this.immigrantCount % REFRESH_IMMIGRANTS === 0 && this.config.eliteSpawning && this.config.eliteFish) {
-      refreshWeakestFish(this.elites, this.immigrantCount / REFRESH_IMMIGRANTS - 1, this.rng, this.innovation);
+      refreshWeakestFish(this.elites, this.immigrantCount / REFRESH_IMMIGRANTS - 1, this.rng, this.innovation, this.broodElites);
     }
     return f;
   }
@@ -924,11 +935,10 @@ export class World {
     );
     f.energy = Math.min(f.maxEnergy, Math.max(0, f.energy + gain - childE));
     child.energy = childE;
-    f.offspringEnergy += child.energy;
+    this.recordBirth(f, child);
     // A child born with a full pool must not overflow-spawn again in the same
     // tick from a later eating site; give it the standard cooldown up front.
     child.autoReproAt = this.tick + AUTO_REPRO_COOLDOWN;
-    f.offspring++;
     f.autoReproAt = this.tick + AUTO_REPRO_COOLDOWN;
   }
 
@@ -999,6 +1009,10 @@ export class World {
     };
     mix(this.tick);
     mix(this.immigrantCount);
+    for (const [id, b] of this.broods) {
+      mix(id); mix(b.born); mix(b.survivors); mix(b.fed); mix(b.firstAge ?? -1);
+      for (const child of b.pending) { mix(child.id); mix(child.age); }
+    }
     for (const f of this.fish) {
       mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.ventLift); mix(f.heading); mix(f.energy);
       mix(f.autoReproAt); // round-20: overflow-repro cooldown state is sim state
@@ -1230,8 +1244,8 @@ export class World {
       // growth: fish younger than 10 s grow linearly from birthSize to
       // adultSize (deterministic in age; maxEnergy stays the adult capacity);
       // recomputed mass feeds the basal cost below
-      if (f.age < 10 + dt) {
-        const t = Math.min(1, f.age / 10);
+      if (f.age < ADULT_SECONDS + dt) {
+        const t = Math.min(1, f.age / ADULT_SECONDS);
         const s = f.birthSize + (f.adultSize - f.birthSize) * t;
         if (s !== f.size) {
           f.size = s;
@@ -1445,11 +1459,10 @@ export class World {
           : offspringGenome(f.genome, mate ? mate.genome : null, this.rng, this.innovation);
         const child = this.spawnFish(f.x, f.y, g, f.id, 0.5 * f.size);
         child.energy = Math.min(child.maxEnergy, endowment);
-        f.offspringEnergy += child.energy;
+        this.recordBirth(f, child);
       }
       f.energy -= cost;
       f.reproCooldown = REPRO_COOLDOWN;
-      f.offspring += n;
     }
     for (let i = 0, n = this.plants.length; i < n; i++) {
       const p = this.plants[i];
@@ -2085,6 +2098,11 @@ export class World {
       }
     }
     this.enforcePopulationCaps();
+    // A fatal bite, starvation or cap removal on the maturity tick counts as
+    // a loss. Resolve only young still alive after all of those checks.
+    if (this.broods.size) for (const f of this.fish) {
+      if (f.parentId >= 0 && f.age >= ADULT_SECONDS && f.age < ADULT_SECONDS + dt) this.resolveYoung(f, true);
+    }
     this.refillFishDiets();
     // continuous immigration stream: 1 immigrant per IMMIGRANT_INTERVAL ticks
     // (1 per 10 s at 60 Hz), independent of diet floors — additional to the floor
@@ -2135,9 +2153,48 @@ export class World {
     return p.nutrient >= cost ? { genome, endowment, cost } : null;
   }
 
+  private recordBirth(parent: Fish, child: Fish): void {
+    parent.offspring++;
+    parent.offspringEnergy += child.energy;
+    let b = this.broods.get(parent.id);
+    if (!b) {
+      b = { born: 0, survivors: 0, fed: 0, firstAge: null, pending: [], genome: null };
+      this.broods.set(parent.id, b);
+    }
+    b.born++;
+    b.pending.push({ id: child.id, age: parent.age });
+  }
+
+  private resolveYoung(child: Fish, survived: boolean): void {
+    const b = this.broods.get(child.parentId);
+    if (!b) return;
+    const index = b.pending.findIndex(p => p.id === child.id);
+    if (index < 0) return; // already resolved, or born before tracking began
+    const [birth] = b.pending.splice(index, 1);
+    if (survived) {
+      b.survivors++;
+      if (child.foodEnergy > 0) b.fed++;
+      b.firstAge ??= birth.age;
+    }
+    if (b.genome && !b.pending.length) this.finishBrood(child.parentId, b);
+  }
+
+  private finishBrood(id: number, b: Brood): void {
+    if (b.genome && b.survivors) admitBroodElite(this.broodElites[dietBin(b.genome.traits.diet)], b);
+    this.broods.delete(id);
+  }
+
   /** Use the same qualification and competition rules on every exit. */
   private considerElite(f: Fish): void {
     admitFishElite(this.elites[dietBin(f.genome.traits.diet)], f);
+    if (f.parentId >= 0) this.resolveYoung(f, false);
+    const b = this.broods.get(f.id);
+    if (!b) return;
+    // The parent must have eaten, but may die before adulthood. Its own
+    // lifespan and inherited starting energy never add to the brood score.
+    if (f.foodEnergy <= 0) { this.broods.delete(f.id); return; }
+    b.genome = f.genome;
+    if (!b.pending.length) this.finishBrood(f.id, b);
   }
 
   /** Also called after a limits edit, so paused worlds can be saved immediately. */

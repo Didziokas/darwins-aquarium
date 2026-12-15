@@ -25,7 +25,7 @@ import { APPEARANCE_DEFAULTS, APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } 
 import { createBrain } from '../sim/brain/brain';
 import type { Brain } from '../sim/brain/brain';
 import { PANEL_CAP_MAX, SEED_NUTRIENT_ENDOW, World } from '../sim/world';
-import { diversifyLegacyBin, ELITE_BIN_MAX, FISH_SCORE_VERSION, FLORA_BIN_MAX, legacyFishScore, travelCredit } from '../sim/elites';
+import { ADULT_SECONDS, BROOD_BIN_MAX, dietBin, diversifyLegacyBin, ELITE_BIN_MAX, FISH_SCORE_VERSION, FLORA_BIN_MAX, legacyFishScore, travelCredit } from '../sim/elites';
 import { MAX_LIFT_SPEED } from '../sim/vent';
 import { plantMaxHeight, plantMaxNutrient } from '../sim/entities/plant';
 
@@ -156,6 +156,8 @@ export function serializeWorld(world: World): string {
     fishOutputs: IO.fish.outputs,
     dragonflyVersion: 2,
     archives: [...world.elites, world.plantElites, world.coralElites],
+    broodElites: world.broodElites,
+    broods: Array.from(world.broods, ([id, b]) => ({ id, ...b })),
     vents: world.vents.map((v) => ({ ...v })),
     ambient: {
       cols: world.ambient.cols,
@@ -837,6 +839,48 @@ export function deserializeWorld(json: string): World {
   // fall back to max(saved ids) + 1.
   priv.nextId = d.nextId === undefined ? savedMaxId + 1 : nonNegInt(d.nextId, 'nextId');
   if (priv.nextId <= savedMaxId) fail('nextId must exceed every entity id');
+  // Pre-tracking saves start both collections empty. Older births have no
+  // reliable outcome history, so never infer successes or losses for them.
+  if (d.broodElites !== undefined) {
+    const bins = asArray(d.broodElites, 'broodElites');
+    if (bins.length !== world.broodElites.length) fail('incorrect brood archive count');
+    bins.forEach((raw, i) => {
+      const entries = asArray(raw, 'brood archive');
+      if (entries.length > BROOD_BIN_MAX) fail('brood archive too large');
+      for (const value of entries) {
+        const entry = asObject(value, 'brood archive entry');
+        const genome = validateGenome(entry.genome, 'brood genome', 'fish');
+        const score = nonNegNum(entry.score, 'brood score');
+        if (score > 100 || dietBin(genome.traits.diet) !== i) fail('invalid brood archive entry');
+        world.broodElites[i].push({ genome, score });
+      }
+    });
+  }
+  if (d.broods !== undefined) {
+    const living = new Map(fish.map(f => [f.id, f]));
+    const tracked = new Set<number>();
+    for (const raw of asArray(d.broods, 'broods')) {
+      const b = asObject(raw, 'brood');
+      const id = nonNegInt(b.id, 'brood.id');
+      const born = nonNegInt(b.born, 'brood.born');
+      const survivors = nonNegInt(b.survivors, 'brood.survivors');
+      const fed = nonNegInt(b.fed, 'brood.fed');
+      const firstAge = b.firstAge === null ? null : nonNegNum(b.firstAge, 'brood.firstAge');
+      const genome = b.genome === null ? null : validateGenome(b.genome, 'brood parent', 'fish');
+      if (!id || id >= priv.nextId || world.broods.has(id) || (genome ? ids.has(id) : !living.has(id))) fail('invalid brood parent');
+      const pending = asArray(b.pending, 'brood.pending').map(value => {
+        const birth = asObject(value, 'brood birth');
+        const childId = nonNegInt(birth.id, 'brood child');
+        const child = living.get(childId);
+        if (!child || child.parentId !== id || childId <= id || child.age >= ADULT_SECONDS || tracked.has(childId)) fail('invalid brood child');
+        tracked.add(childId);
+        return { id: childId, age: nonNegNum(birth.age, 'brood birth age') };
+      });
+      if (!born || fed > survivors || survivors + pending.length > born || (firstAge === null) !== (survivors === 0)
+        || (genome && !pending.length)) fail('invalid brood outcomes');
+      world.broods.set(id, { born, survivors, fed, firstAge, pending, genome });
+    }
+  }
   priv.births = births;
   priv.deaths = deaths;
   world.innovation = tracker;

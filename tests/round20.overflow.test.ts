@@ -103,6 +103,7 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
     expect(f.energy).toBe(before);
     expect(f.energy + f.tissueEnergy + child.energy).toBeCloseTo(before + gain, 9);
     expect(f.offspring).toBe(1);
+    expect(w.broods.get(f.id)?.pending.map(p => p.id)).toEqual([child.id]);
     // both parent and child carry the standard cooldown from the birth tick
     expect(f.autoReproAt).toBe(child.autoReproAt);
     expect(f.autoReproAt).toBe(w.tick + 600);

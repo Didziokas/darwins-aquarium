@@ -38,15 +38,23 @@ The **Sunlit Lagoon** background is generated from the world seed. Pixelated sun
 
 ## What makes a fish an elite?
 
-New tanks start with 120 random fish, 48 plants and 24 corals. All five archives start empty. Creatures can earn a place at death, and their genomes can then supply future arrivals. Loading an existing save keeps its recorded archives.
+New tanks start with 120 random fish, 48 plants and 24 corals. All archives start empty. Creatures can earn a place at death, and their genomes can then supply future arrivals. Loading an existing save keeps its recorded archives.
 
-Every 10 fish immigrants, the simulation checks whether **all three fish archives have at least 20 entries each**. If so, and elite fish spawning is enabled, the three lowest scorers in each diet get a mutation pass at four times the normal rate. Otherwise the entire round is skipped. New variants start unranked in the same diet. Ties rotate, and the archive keeps its family and strategy limits. Only scheduled arrivals and diet top-ups count; the starting school, manual placements and offspring do not. Saves remember the count.
+Each diet has **50 lifetime slots and 10 additional brood slots**. When both tracks have entries, one in six elite arrivals draws from the brood track. Both parents come from the chosen track. If only one track has entries, it supplies all elite arrivals for that diet.
+
+**Brood score:** A parent that ate and raised at least one young to adult size (10 simulated seconds) can qualify even if it died earlier. Both litters and overflow births count for the parent that funded them. The simulation waits until the parent has died and each young has either died or reached 10 seconds. A save preserves pending outcomes; older saves begin tracking at the next birth.
+
+- Up to 50 points for survivors (25 for two), plus 25 times the fraction of all young that survived.
+- Up to 15 points for survivors that ate by adulthood (7.5 for one). Inherited energy is not a meal.
+- Up to 10 points for early reproduction (5 if the parent was 30 seconds old when its first survivor was born). Dying early earns no bonus.
+
+Every 10 fish immigrants, the simulation checks whether **all three lifetime archives have at least 20 entries each**. If so, and elite fish spawning is enabled, the three lowest lifetime scorers and the lowest brood scorer (if available) in each diet get a mutation pass at four times the normal rate. Otherwise the entire round is skipped. New variants start unranked in the same diet and track. Ties rotate, and each track keeps its family and strategy limits. Only scheduled arrivals and diet top-ups count; the starting school, manual placements and offspring do not. Saves remember the count.
 
 Select a fish to see its current score. All deaths, including predation and removals above the population cap, qualify for consideration if the fish lived at least 10 simulated seconds and either ate a quarter of its energy capacity or both fed and funded offspring. The score gives up to 40 points for food relative to capacity, 30 for energy delivered to newborns, 20 for survival and 10 for size-adjusted travel. Each contribution has diminishing returns.
 
 Both ordinary litters and overflow births count only energy the young actually receive. A total of 120 E earns 15 points regardless of how many young share it. For travel, every pixel is weighted by the fish’s current length divided by 30. A 60 px fish swimming 500 px earns the same credit as a 30 px fish swimming 1,000 px. Later growth never increases credit for earlier swims. Older saves approximate past travel using saved size; offspring energy starts counting when the save is upgraded.
 
-Each diet has up to 50 archive slots. The simulation tests a copy of the fish’s brain in five situations, checking whether it actively bites visible food or seeks cover, dragonflies, prey, plants, seeds or bodies. Up to three entries can share a strategy, and up to three can belong to a closely related brain family. A new strategy from an uncrowded family needs a one-point lead to replace an incumbent; other replacements need four points. During admission, a different strategy cannot evict the last representative of another. Each strategy has an equal chance to supply the first parent for an elite arrival, with higher scores favored within that strategy.
+The simulation tests a copy of the fish’s brain in five situations, checking whether it actively bites visible food or seeks cover, dragonflies, prey, plants, seeds or bodies. Up to three entries can share a strategy, and up to three can belong to a closely related brain family. A new strategy from an uncrowded family needs a one-point lead to replace an incumbent; other replacements need four points. Lifetime slots protect the last representative of each strategy. In the smaller brood archive a new strategy may replace a singleton. Each strategy has an equal chance to supply the first parent for an elite arrival, with higher scores favored within that strategy.
 
 When loading a nine-output save, the simulation adds `seekBodies` and keeps the strongest distinct archive entries that fit these limits. Vacant slots fill as fish qualify.
 
