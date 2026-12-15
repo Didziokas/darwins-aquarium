@@ -68,6 +68,32 @@ describe('independent diet floors', () => {
 });
 
 describe('round14 immigration stream (1 fish per 600 ticks)', () => {
+  it('combines diet top-ups and scheduled arrivals across a save to introduce a seedling above the floor', () => {
+    const w = new World(42, { ...QUIET, minFish: 9, maxFish: 40, minPlants: 0, maxPlants: 2, eliteSpawning: false });
+    w.step();
+    expect(w.immigrantCount).toBe(9);
+    w.spawnFish(80, 90);
+    expect(w.plants).toHaveLength(0);
+    w.tick = 599;
+    const loaded = deserializeWorld(serializeWorld(w));
+    for (const tank of [w, loaded]) {
+      tank.step();
+      expect(tank.immigrantCount).toBe(10);
+      expect(tank.plants).toHaveLength(1);
+      const plant = tank.plants[0];
+      expect(plant.y).toBe(tank.groundY(plant.x));
+      expect(tank.ventAtAnchor(plant.x)).toBe(false);
+      for (let i = 0; i < 9; i++) tank.spawnImmigrantFish();
+      expect(tank.plants).toHaveLength(1);
+      tank.spawnImmigrantFish();
+      expect(tank.plants).toHaveLength(2);
+      for (let i = 0; i < 10; i++) tank.spawnImmigrantFish();
+      expect(tank.plants).toHaveLength(2);
+      expect(tank.plants[0]).toBe(plant);
+    }
+    expect(loaded.stateHash()).toBe(w.stateHash());
+  });
+
   it('admits carnivores across all depths, including the seabed, and herbivores in the bottom third', () => {
     const w = world(240, 240);
     w.step();

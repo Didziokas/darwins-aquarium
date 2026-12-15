@@ -394,8 +394,8 @@ describe('stage1 world: ambient grid', () => {
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    // The initial floor fish now come from empty archives.
-    expect(seen[2]).toBe(5.544763705972704e-22);
+    // Every tenth floor fish now brings a seedling, shifting the long tail.
+    expect(seen[2]).toBe(5.541966720747152e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

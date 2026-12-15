@@ -119,8 +119,8 @@ describe('stage2 world: anti-extinction reseeding', { timeout: 120_000 }, () => 
   it('fish count >= 5 (plants >= 3, corals >= 2) at every tick-600 checkpoint in a sterile world', () => {
     // Sterile start: everything is set to die immediately. The per-tick fish
     // floor rebuilds the fish population on the very first step (up to
-    // maxFish); plants and corals are still rebuilt only by the maintenance
-    // pass at tick % 600 === 0. The extra vents keep the whole sea floor
+    // maxFish), bringing a seedling per ten arrivals. The regular plant and
+    // coral top-ups run at tick % 600 === 0. The extra vents keep the whole sea floor
     // above coralWaterMin so the water-gated coral reseed has viable habitat
     // from the first maintenance tick on (fixture habitat, not a population).
     const w = new World(31, { ...CFG, light: 0.05 });
@@ -139,7 +139,7 @@ describe('stage2 world: anti-extinction reseeding', { timeout: 120_000 }, () => 
     c.energy = 0;
     w.step();
     expect(w.fish.length, 'fish floor refilled the sterile fish instantly').toBe(CFG.maxFish);
-    expect(w.plants.length).toBe(0);
+    expect(w.plants.length, 'seedlings from the initial fish top-up').toBe(2);
     expect(w.corals.length).toBe(0);
 
     for (let t = w.tick + 1; t <= 3000; t++) {

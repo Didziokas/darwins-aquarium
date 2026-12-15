@@ -221,6 +221,7 @@ const SPARSE_COST_DISCOUNT = 0.75;
 // tank. Tick-modulo cadence (like the maintenance interval), so it needs no
 // extra save state and replays identically; cap-bounded by maxFish.
 const IMMIGRANT_INTERVAL = 600;
+const FISH_PER_PLANT_IMMIGRANT = 10;
 const MIN_CORALS = 6;  // doubled from 3 (round 11)
 // Default vents: two deterministic valley sites at least this far apart.
 const VENT_SAMPLE_STEP = 4;
@@ -761,7 +762,7 @@ export class World {
     // plants root on the sea floor; the y parameter is kept for API compatibility
     const p = makePlant(this.nextId++, ax, this.groundY(ax), g, this.rng);
     if (seedling) {
-      // maintenance-floor spawns are seedlings: a small sprout holding ~1% of
+      // Maintenance and immigrant seedlings start as small sprouts holding ~1% of
       // its energy pool. The floor is an extinction valve, not an energy
       // faucet — with seedling energy and the per-pass rate cap the injection
       // is bounded (<= FLOOR_TOPUP_PER_PASS * 0.01 * maxEnergy / 10 s), and a
@@ -849,6 +850,11 @@ export class World {
     this.immigrantCount++;
     if (this.immigrantCount % REFRESH_IMMIGRANTS === 0 && this.config.eliteSpawning && this.config.eliteFish) {
       refreshWeakestFish(this.elites, this.immigrantCount / REFRESH_IMMIGRANTS - 1, this.rng, this.innovation, this.broodElites);
+    }
+    // Both scheduled arrivals and diet top-ups count, even with empty archives.
+    if (this.immigrantCount % FISH_PER_PLANT_IMMIGRANT === 0
+      && this.plants.length < this.config.maxPlants && this.hasFloraHabitat()) {
+      this.spawnPlant(this.rng.float(0, WORLD_W), WORLD_H, undefined, true);
     }
     return f;
   }
