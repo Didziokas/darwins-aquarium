@@ -22,10 +22,13 @@ export function canopyShare(height: number): number {
   return Math.min(1, Math.max(0, (height - 80) / 160));
 }
 
-/** A developed stem stores a small share of energy in its rootstock. This
- * reserve still pays metabolism, but is out of reach of grazing fish. */
-export function ediblePlantEnergy(p: Plant): number {
-  return Math.max(0, p.energy - 0.04 * canopyShare(p.height) * p.maxEnergy);
+/** Graze exposed energy first. Tough roots can fill only a tenth of the
+ * remaining mouthful, but even the last bit of rootstock can be eaten. */
+export function plantBiteEnergy(p: Plant, mouthful: number): number {
+  if (p.energy <= 0) return 0;
+  const exposed = Math.max(0, p.energy - 0.04 * canopyShare(p.height) * p.maxEnergy);
+  if (exposed >= mouthful) return mouthful;
+  return Math.min(p.energy, exposed + 0.1 * (mouthful - exposed));
 }
 
 /** Root establishment has a fixed component even for the smallest strains.

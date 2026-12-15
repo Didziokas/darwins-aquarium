@@ -88,7 +88,7 @@ describe('plant root competition', () => {
     expect(parent.nutrientMax - parent.nutrient).toBeGreaterThan(w.seeds[0].nutrient * 2);
   });
 
-  it('protects stored root energy from grazing but still spends it on metabolism', () => {
+  it('fills only a tenth of a partial bite from tall roots and can finish the last roots', () => {
     const w = new World(7, { minFish: 0, light: 0, plantBasal: 0 });
     const plant = w.spawnPlant(640, 0, makeGenome('plant', {
       inputs: 8, outputs: 4, conns: [], appearance: { bushiness: 1 },
@@ -100,11 +100,18 @@ describe('plant root competition', () => {
       inputs: 25, outputs: 9, conns: [], biases: { 28: 5 }, traits: { diet: 0 },
     }));
     fish.out[2] = 1;
+    w.config.cBite = 10 / (fish.mass * (1 + 2 * fish.genome.traits.biteForce));
     w.step();
-    expect(plant.energy).toBeCloseTo(reserve);
-    expect(fish.foodEnergy).toBeCloseTo(0.1);
-    w.config.plantBasal = 1;
+    expect(plant.energy).toBeCloseTo(reserve - 1.19);
+    expect(fish.foodEnergy).toBeCloseTo(1.29);
+    plant.energy = 1.5;
+    fish.cooldown = 0;
     w.step();
-    expect(plant.energy).toBeLessThan(reserve);
+    expect(plant.energy).toBeCloseTo(0.3);
+    fish.cooldown = 0;
+    w.step();
+    expect(plant.energy).toBe(0);
+    expect(w.plants).not.toContain(plant);
+    expect(fish.foodEnergy).toBeCloseTo(2.79);
   });
 });

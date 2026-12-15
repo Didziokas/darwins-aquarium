@@ -24,7 +24,7 @@ import type { SpeciesRosterEntry } from './brain/species';
 import { makeCoral } from './entities/coral';
 import { makeFish } from './entities/fish';
 import {
-  canopyShare, ediblePlantEnergy, makePlant, plantAnchorGap, plantMaturityRemaining, plantMaxEnergy, plantMaxHeight, plantMaxNutrient,
+  canopyShare, makePlant, plantAnchorGap, plantBiteEnergy, plantMaturityRemaining, plantMaxEnergy, plantMaxHeight, plantMaxNutrient,
   propagationCost, rootPressure,
   PLANT_RECOVERY_RESERVE, PLANT_STARVATION_TICKS,
 } from './entities/plant';
@@ -1410,7 +1410,7 @@ export class World {
         // Both grazing effort and toxin exposure use the actual transfer.
         const scale = target.kind === 'plant' ? PLANT_GRAZE_SCALE : dietGainScale(f.genome.traits.diet);
         const full = attempt * 2 * scale;
-        const transfer = Math.min(target.kind === 'plant' ? ediblePlantEnergy(target) : target.energy, full);
+        const transfer = target.kind === 'plant' ? plantBiteEnergy(target, full) : Math.min(target.energy, full);
         const cost = target.kind === 'plant'
           ? grazingCost(f, attempt) * (transfer < full ? transfer / full : 1)
           : attempt;
@@ -2485,7 +2485,7 @@ export class World {
       for (let i = 0; i < pn; i++) {
         const t = plants[this.plantCand[i]];
         const d2 = distToSegmentSq(f.x, f.y, t.x, t.y, t.x, t.y - t.height);
-        if (d2 <= range2 && (d2 < bestD2 || (d2 === bestD2 && t.id < bestId)) && ediblePlantEnergy(t) > 0) {
+        if (d2 <= range2 && (d2 < bestD2 || (d2 === bestD2 && t.id < bestId)) && t.energy > 0) {
           bestD2 = d2;
           bestId = t.id;
           best = t;
@@ -2527,7 +2527,7 @@ export class World {
         if (cdx * cdx + cdy * cdy > t.foliageRadius * t.foliageRadius) continue;
         const d2 = distToSegmentSq(f.x, f.y, t.x, t.y, t.x, t.y - t.height);
         if (d2 > range2) continue;
-        if (d2 < overlapD2 && ediblePlantEnergy(t) > 0) {
+        if (d2 < overlapD2 && t.energy > 0) {
           overlapD2 = d2;
           overlap = t;
         }
@@ -3210,7 +3210,7 @@ export class World {
     }
     if (plant && plant.energy > 0) {
       const base = this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce) * 2;
-      const amount = Math.min(ediblePlantEnergy(plant), base * PLANT_COLLATERAL);
+      const amount = plantBiteEnergy(plant, base * PLANT_COLLATERAL);
       plant.energy -= amount;
       const toxin = plant.toxicity * (1 - f.resistance) * amount;
       f.energy -= toxin;

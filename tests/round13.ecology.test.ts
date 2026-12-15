@@ -130,9 +130,9 @@ describe('round13 ecology: the tuned public starter sustains 4 seeds x 3000 tick
           expect(new Set(earned.map(e => fishStrategy(e.genome))).size, `seed ${seed} diet ${i} earned strategies`)
             .toBeGreaterThanOrEqual(5);
         }
-        // With direct-line upgrades the two tail ranges are 81..86 and 95..105.
-        expect(Math.min(...tail), `seed ${seed} tail plants`).toBeGreaterThanOrEqual(80);
-        expect(Math.max(...tail), `seed ${seed} tail plants`).toBeLessThanOrEqual(110);
+        // With limited root grazing the two tail ranges are 79..85 and 78..85.
+        expect(Math.min(...tail), `seed ${seed} tail plants`).toBeGreaterThanOrEqual(75);
+        expect(Math.max(...tail), `seed ${seed} tail plants`).toBeLessThanOrEqual(90);
         for (const e of [...w.plants, ...w.corals]) expect(w.ventAtAnchor(e.x)).toBe(false);
         expect(w.fish.length, `seed ${seed} fish above the floor`).toBeGreaterThan(30);
         const mix = dietMix(w);
