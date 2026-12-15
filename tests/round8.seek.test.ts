@@ -334,10 +334,19 @@ describe('round12: seekPrey — chase, auto-bite, kill (no bite output)', () => 
 describe('round9: elite spawn toggles', () => {
   const S = 5151;
 
+  function withArchives(overrides: Partial<typeof DEFAULT_CONFIG>) {
+    const w = new World(S, overrides);
+    const source = new World(77);
+    w.elites[0].push({ genome: source.spawnImmigrantFish(0).genome, score: 60 });
+    w.plantElites.push({ genome: source.spawnPlant(100, WORLD_H).genome, score: 40 });
+    w.coralElites.push({ genome: source.spawnCoral(200, WORLD_H).genome, score: 50 });
+    return w;
+  }
+
   function spawnSet(overrides: Partial<typeof DEFAULT_CONFIG>): {
     fish: Genome[]; plants: Genome[]; corals: Genome[];
   } {
-    const w = new World(S, overrides);
+    const w = withArchives(overrides);
     const fish: Genome[] = [];
     const plants: Genome[] = [];
     const corals: Genome[] = [];
@@ -354,8 +363,8 @@ describe('round9: elite spawn toggles', () => {
 
   it('all-on: genome-less spawns of every kind are recombinants, not clones of any archive member', () => {
     const archive = (g: Genome): string => genomeJson(g);
-    const fishArchive = allOn === undefined ? [] : (new World(S)).elites.flat().map((e) => archive(e.genome));
-    const floraWorld = new World(S);
+    const floraWorld = withArchives({});
+    const fishArchive = floraWorld.elites.flat().map((e) => archive(e.genome));
     const plantArchive = floraWorld.plantElites.map((e) => archive(e.genome));
     const coralArchive = floraWorld.coralElites.map((e) => archive(e.genome));
     for (const g of allOn.fish) expect(fishArchive).not.toContain(archive(g));

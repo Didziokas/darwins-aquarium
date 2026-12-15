@@ -91,6 +91,7 @@ describe('round12 repro: young gene -> litter 2..4', () => {
       expect(parent.offspring, 'offspring increments by the litter').toBe(litter);
       const children = w.fish.filter((f) => f.parentId === parent.id);
       expect(children).toHaveLength(litter);
+      expect(parent.offspringEnergy).toBeCloseTo(children.reduce((sum, child) => sum + child.energy, 0), 9);
       for (const c of children) {
         expect(c.parentId).toBe(parent.id);
         expect(c.id, 'children are distinct fish').not.toBe(parent.id);
@@ -125,6 +126,7 @@ describe('round12 repro: young gene -> litter 2..4', () => {
     w.step();
     expect(w.fish).toHaveLength(4); // the cap holds
     expect(parent.offspring, 'offspring increments by the SPAWNED children').toBe(2);
+    expect(parent.offspringEnergy).toBeCloseTo(0.36 * parent.maxEnergy, 9);
     expect(w.fish.filter((f) => f.parentId === parent.id)).toHaveLength(2);
   });
 });

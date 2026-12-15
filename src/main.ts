@@ -4,8 +4,9 @@
  * The simulation itself lives in src/sim and stays deterministic; all wall
  * clock handling happens here.
  */
-import { PUBLIC_CONFIG, TICK_HZ, WORLD_H, WORLD_W } from './core/config';
-import { World } from './sim/world';
+import { TICK_HZ, WORLD_H, WORLD_W } from './core/config';
+import { createWorld } from './sim/start';
+import type { World } from './sim/world';
 import type { Genome } from './sim/genome';
 import { render } from './render/renderer';
 import { mountPanels } from './ui/panels';
@@ -37,10 +38,6 @@ const FF_BUDGET_MS = 40;            // yield frequently for touch input and Retu
 const FF_MAX_STEPS_PER_FRAME = 512; // hard per-frame cap; the budget usually binds first
 const FF_UPDATE_MS = 100;           // overlay refresh ~10 Hz
 const FF_WINDOW_MS = 1000;          // effective-speed measurement window
-// 4x the old 30/12/6 starter, matching the 4x tank area of the 2560x1440 world.
-const INITIAL_FISH = 120;
-const INITIAL_PLANTS = 48;
-const INITIAL_CORALS = 24;
 
 const canvas = document.querySelector<HTMLCanvasElement>('#tank');
 if (!canvas) throw new Error('missing #tank canvas');
@@ -91,26 +88,6 @@ let nextFfUpdateAt = 0;
 
 function randomSeed(): number {
   return Math.floor(Math.random() * 0x7fffffff);
-}
-
-/** Fresh world at the public (GitHub/live) limits, with a starter population. */
-function createWorld(seed: number): World {
-  const w = new World(seed, PUBLIC_CONFIG);
-  populateInitial(w);
-  return w;
-}
-
-/** Seed a fresh world with a starter population (the sim spawns none itself). */
-function populateInitial(w: World): void {
-  for (let i = 0; i < INITIAL_FISH; i++) {
-    w.spawnFish(w.rng.float(40, WORLD_W - 40), w.rng.float(40, WORLD_H - 60));
-  }
-  for (let i = 0; i < INITIAL_PLANTS; i++) {
-    w.spawnPlant(w.rng.float(20, WORLD_W - 20), WORLD_H);
-  }
-  for (let i = 0; i < INITIAL_CORALS; i++) {
-    w.spawnCoral(w.rng.float(20, WORLD_W - 20), WORLD_H);
-  }
 }
 
 function replaceWorld(next: World): void {

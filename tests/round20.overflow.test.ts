@@ -99,6 +99,7 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
     expect(child.tissueEnergy).toBe(0);
     expect(f.tissueEnergy).toBeCloseTo(gain * 0.2, 9);
     expect(child.energy).toBeCloseTo(gain * 0.8, 9);
+    expect(f.offspringEnergy).toBe(child.energy);
     expect(f.energy).toBe(before);
     expect(f.energy + f.tissueEnergy + child.energy).toBeCloseTo(before + gain, 9);
     expect(f.offspring).toBe(1);
@@ -120,6 +121,7 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
     expect(w.fish).toHaveLength(2);
     const child = w.fish.find((x) => x !== f)!;
     expect(child.energy).toBeCloseTo(0.15 * child.maxEnergy, 9);
+    expect(f.offspringEnergy).toBe(child.energy);
     // the parent pays the top-up out of its own pool: exact conservation
     expect(f.energy + f.tissueEnergy + child.energy).toBeCloseTo(before + 0.1, 9);
     expect(f.energy).toBeLessThan(before);

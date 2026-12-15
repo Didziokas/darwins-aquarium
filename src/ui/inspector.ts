@@ -122,6 +122,7 @@ export function mountInspector(root: HTMLElement, onClear: () => void): Inspecto
       if (e.kind === 'fish') {
         lines.push(`Length ${e.size.toFixed(1)} px · ${e.cooldown ? `Feeding in ${(e.cooldown / TICK_HZ).toFixed(2)} s` : 'Ready to feed'}`,
           `Distance ${Math.round(e.distance)} px · Food ${Math.round(e.foodEnergy)} E`,
+          `Travel credit ${Math.round(e.weightedDistance)} px · Given to young ${e.offspringEnergy.toFixed(1)} E`,
           `From fish prey: ${e.preyEnergy.toFixed(1)} E · Scavenged: ${e.scavengedEnergy.toFixed(1)} E`,
           `Body tissue: ${e.tissueEnergy.toFixed(2)} / ${(TISSUE_CAP * e.maxEnergy).toFixed(2)} E`,
           `Elite score ${eliteScore(e).toFixed(1)} / 100 · ${eligibleFish(e) ? 'Eligible' : 'Not yet eligible'}`,

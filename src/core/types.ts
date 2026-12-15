@@ -52,6 +52,8 @@ export interface Fish {
   // survival clock, these track what the fish did with it.
   /** Px travelled (summed per-tick displacement). */
   distance: number;
+  /** Distance credited at the body length on each movement tick. */
+  weightedDistance: number;
   /** Energy gained from successful bites and predation kill rewards. */
   foodEnergy: number;
   /** Subset of foodEnergy from offensive fish bites and shared kills. */
@@ -62,6 +64,8 @@ export interface Fish {
   tissueEnergy: number;
   /** Number of children this fish spawned. */
   offspring: number;
+  /** Energy actually delivered to newborns, including overflow births. */
+  offspringEnergy: number;
   /** Seed currently carried in the gut (eaten whole, planted on excretion). */
   carriedSeed: CarriedSeed | null;
   /** Seconds spent below idleSpeedThreshold while not hiding; at idleDeathSeconds the fish dies. */

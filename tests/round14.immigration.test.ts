@@ -34,6 +34,8 @@ describe('independent diet floors', () => {
     expect(w.stats()).toMatchObject({ fish: 12, fishHerbivore: 8, fishOmnivore: 3, fishCarnivore: 1 });
     const copy = deserializeWorld(serializeWorld(w));
     for (const tank of [w, copy]) {
+      // Isolate replenishment from the newly arrived fish's own reproduction.
+      for (const f of tank.fish) f.reproCooldown = 50;
       tank.fish[8].genome.traits.diet = 0.67;
       tank.fish.find(f => f.genome.traits.diet > 0.67)!.energy = 0;
       tank.step();

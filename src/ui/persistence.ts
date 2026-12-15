@@ -25,7 +25,7 @@ import { APPEARANCE_DEFAULTS, APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } 
 import { createBrain } from '../sim/brain/brain';
 import type { Brain } from '../sim/brain/brain';
 import { PANEL_CAP_MAX, SEED_NUTRIENT_ENDOW, World } from '../sim/world';
-import { diversifyLegacyBin, ELITE_BIN_MAX, FISH_SCORE_VERSION, legacyFishScore } from '../sim/elites';
+import { diversifyLegacyBin, ELITE_BIN_MAX, FISH_SCORE_VERSION, FLORA_BIN_MAX, legacyFishScore, travelCredit } from '../sim/elites';
 import { MAX_LIFT_SPEED } from '../sim/vent';
 import { plantMaxHeight, plantMaxNutrient } from '../sim/entities/plant';
 
@@ -151,8 +151,7 @@ export function serializeWorld(world: World): string {
     stats: { births: stats.births, deaths: stats.deaths },
     // The live counter, not max-id+1, keeps id allocation continuous after load.
     nextId: (world as unknown as { nextId: number }).nextId,
-    // Archive order affects the next immigrant's genome. Older v10 files
-    // without archives retain the constructor's starter population of elites.
+    // Archive order affects the next immigrant's genome. Missing archives start empty.
     fishScoreVersion: FISH_SCORE_VERSION,
     fishOutputs: IO.fish.outputs,
     dragonflyVersion: 2,
@@ -183,7 +182,7 @@ export function serializeWorld(world: World): string {
       lineage: [...f.lineage],
       distance: f.distance, foodEnergy: f.foodEnergy, preyEnergy: f.preyEnergy, scavengedEnergy: f.scavengedEnergy,
       tissueEnergy: f.tissueEnergy,
-      offspring: f.offspring,
+      offspring: f.offspring, offspringEnergy: f.offspringEnergy, weightedDistance: f.weightedDistance,
       carriedSeed: f.carriedSeed === null ? null : {
         genome: serializeGenome(f.carriedSeed.genome),
         energy: f.carriedSeed.energy,
@@ -544,6 +543,7 @@ function validateFish(raw: unknown, i: number, legacy: boolean): Fish {
       .map((v, j) => intNum(v, 'fish[' + i + '].lineage[' + j + ']'));
   }
   const size = nonNegNum(o.size, 'fish[' + i + '].size');
+  const distance = o.distance === undefined ? 0 : nonNegNum(o.distance, `fish[${i}].distance`);
   const maxEnergy = posNum(o.maxEnergy, `fish[${i}].maxEnergy`);
   // Past meals have already been spent or credited. Never backfill tissue.
   const tissueEnergy = o.tissueEnergy === undefined ? 0 : nonNegNum(o.tissueEnergy, `fish[${i}].tissueEnergy`);
@@ -603,7 +603,10 @@ function validateFish(raw: unknown, i: number, legacy: boolean): Fish {
     surfaceChase: false, // recomputed from live targets before each movement bill
     ventLift: o.ventLift === undefined ? 0 : Math.min(MAX_LIFT_SPEED, nonNegNum(o.ventLift, 'fish[' + i + '].ventLift')),
     // Lifetime perf stats postdate v5 saves; default them to a clean slate.
-    distance: o.distance === undefined ? 0 : nonNegNum(o.distance, 'fish[' + i + '].distance'),
+    distance,
+    // Old saves have raw distance but no record of energy delivered at past births.
+    weightedDistance: o.weightedDistance === undefined ? travelCredit(distance, size) : nonNegNum(o.weightedDistance, `fish[${i}].weightedDistance`),
+    offspringEnergy: o.offspringEnergy === undefined ? 0 : nonNegNum(o.offspringEnergy, `fish[${i}].offspringEnergy`),
     foodEnergy: o.foodEnergy === undefined ? 0 : nonNegNum(o.foodEnergy, 'fish[' + i + '].foodEnergy'),
     preyEnergy: o.preyEnergy === undefined ? 0 : nonNegNum(o.preyEnergy, 'fish[' + i + '].preyEnergy'),
     scavengedEnergy: o.scavengedEnergy === undefined ? 0 : nonNegNum(o.scavengedEnergy, `fish[${i}].scavengedEnergy`),
@@ -796,14 +799,16 @@ export function deserializeWorld(json: string): World {
   world.tick = tick;
   world.immigrantCount = d.immigrantCount === undefined ? 0 : nonNegInt(d.immigrantCount, 'immigrantCount');
   if (d.archives !== undefined) {
-    if (d.fishScoreVersion !== undefined && d.fishScoreVersion !== FISH_SCORE_VERSION) fail('unsupported fish score version');
+    // Version 2 already used the 100-point scale. Keep its saved rankings;
+    // only living fish have enough data to calculate new scores.
+    if (d.fishScoreVersion !== undefined && d.fishScoreVersion !== 2 && d.fishScoreVersion !== FISH_SCORE_VERSION) fail('unsupported fish score version');
     const archives = asArray(d.archives, 'archives');
     const bins = [...world.elites, world.plantElites, world.coralElites];
     if (archives.length !== bins.length) fail('incorrect archive count');
     bins.forEach((bin, i) => {
       const entries = asArray(archives[i], 'archive');
-      if (entries.length > ELITE_BIN_MAX) fail('archive too large');
       const type = i < world.elites.length ? 'fish' : bin === world.plantElites ? 'plant' : 'coral';
+      if (entries.length > (type === 'fish' ? ELITE_BIN_MAX : FLORA_BIN_MAX)) fail('archive too large');
       bin.length = 0;
       for (const raw of entries) {
         const entry = asObject(raw, 'archive entry');

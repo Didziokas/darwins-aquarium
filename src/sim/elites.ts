@@ -19,37 +19,45 @@ export interface EliteEntry {
 
 /** Diet bins match the population counters and fish-eating gate. */
 export const DIET_BIN_EDGES = [0.33, 0.67] as const;
-export const ELITE_BINS = 3;
-export const ELITE_BIN_MAX = 20;       // genomes kept per bin
-export const ELITE_PREPOPULATE = 10;   // seeded candidates per bin at construction
-/** Structural diversity required when seeding archives and admitting flora. */
+export const REFRESH_IMMIGRANTS = 10;
+export const ELITE_BIN_MAX = 50;       // fish genomes kept per diet
+export const FLORA_BIN_MAX = 20;
+/** Structural diversity required for flora and same-strategy fish peers. */
 export const ELITE_MIN_DISTANCE = 1.0;
 
-/** Bin centers used for prepopulated candidates (mid-diet of each class). */
+/** Mid-diet values for immigrants and mutations that cross a bin boundary. */
 export const DIET_BIN_CENTERS = [0.15, 0.5, 0.85] as const;
 
 export function dietBin(diet: number): number {
   return diet <= DIET_BIN_EDGES[0] ? 0 : diet <= DIET_BIN_EDGES[1] ? 1 : 2;
 }
 
-export const FISH_SCORE_VERSION = 2;
+export const FISH_SCORE_VERSION = 3;
 // Small weight mutations can flip a seek bit without changing the underlying
 // controller. Bound both the family of related networks and the seek pattern.
 const MAX_PER_FAMILY = 3;
 const MAX_PER_STRATEGY = 3;
+const STRATEGY_COUNT = 128;
+const REFRESH_COUNT = 3;
+const REFRESH_MIN_PER_DIET = 20;
 const FAMILY_DISTANCE = 0.75;
 
-/** Diminishing returns keep any one metric from dominating. Half credit at
- * one full energy store eaten, one two-fish litter, two minutes alive and
- * one tank width travelled. The four components total at most 100. */
-export function eliteScore(f: Pick<Fish, 'foodEnergy' | 'maxEnergy' | 'offspring' | 'distance' | 'age'>): number {
-  return 40 * (f.foodEnergy / (f.foodEnergy + f.maxEnergy))
-    + 30 * (f.offspring / (f.offspring + 2))
-    + 20 * (f.age / (f.age + 120))
-    + 10 * (f.distance / (f.distance + WORLD_W));
+/** Movement cost scales as mass × speed², and mass as length². At equal
+ * effort over equal time, length × distance gives equal travel credit. */
+export function travelCredit(distance: number, size: number): number {
+  return distance * (size / 30);
 }
 
-/** Baked and old save scores lack individual measurements. Preserve ranking
+/** Half credit at one store eaten, 120 E delivered to young (about a
+ * typical 30 px fish's litter), two minutes alive and one adjusted width. */
+export function eliteScore(f: Pick<Fish, 'foodEnergy' | 'maxEnergy' | 'offspringEnergy' | 'weightedDistance' | 'age'>): number {
+  return 40 * (f.foodEnergy / (f.foodEnergy + f.maxEnergy))
+    + 30 * (f.offspringEnergy / (f.offspringEnergy + 120))
+    + 20 * (f.age / (f.age + 120))
+    + 10 * (f.weightedDistance / (f.weightedDistance + WORLD_W));
+}
+
+/** Old save scores lack individual measurements. Preserve ranking
  * on a conservative scale, leaving room for proven fish from this tank. */
 export function legacyFishScore(score: number): number {
   return score <= 0 ? 0 : 60 * (score / (score + 4000));
@@ -69,8 +77,8 @@ const encounters = sensorSamples.map(sensors => Float32Array.from(IO.fish.inputN
 // Archived genomes never mutate in place. Recompute lazily after save/load.
 const strategies = new WeakMap<Genome, number>();
 
-/** Bit set of usable seek actions (cover, dragonfly, prey, plant, seed, bodies).
- * These are response probes, not a count of connections or a color bonus. */
+/** Usable seek actions plus whether the fish actively bites visible food.
+ * Four usable seek bits alone limit a specialist diet to 16 × 3 = 48 slots. */
 export function fishStrategy(genome: Genome): number {
   const cached = strategies.get(genome);
   if (cached !== undefined) return cached;
@@ -86,6 +94,7 @@ export function fishStrategy(genome: Genome): number {
     if (out[7] > 0.5 && diet < DIET_BIN_EDGES[1]) mask |= 8;
     if (out[8] > 0.5 && diet < DIET_BIN_EDGES[1]) mask |= 16;
     if (out[9] > 0.5 && diet > DIET_BIN_EDGES[0]) mask |= 32;
+    if (out[2] > 0.5 && inputs[0] > 0.5) mask |= 64;
   }
   strategies.set(genome, mask);
   return mask;
@@ -94,7 +103,7 @@ export function fishStrategy(genome: Genome): number {
 /** Require 10 seconds of observation and either a quarter-store of food or
  * both feeding and reproduction. A newborn's inherited energy isn't a meal. */
 export function eligibleFish(f: Fish): boolean {
-  return f.age >= 10 && f.foodEnergy > 0 && (f.offspring > 0 || f.foodEnergy >= 0.25 * f.maxEnergy);
+  return f.age >= 10 && f.foodEnergy > 0 && (f.offspringEnergy > 0 || f.foodEnergy >= 0.25 * f.maxEnergy);
 }
 
 /** Follow chains of minor mutations too: a grandchild can be outside the
@@ -114,7 +123,7 @@ export function admitFishElite(bin: EliteEntry[], f: Fish): boolean {
   if (!eligibleFish(f)) return false;
   const score = eliteScore(f);
   const strategy = fishStrategy(f.genome);
-  const counts = new Uint8Array(64);
+  const counts = new Uint8Array(STRATEGY_COUNT);
   const relatives = new Set<number>();
   let peer = -1;
   for (let i = 0; i < bin.length; i++) {
@@ -152,13 +161,6 @@ export function admitFishElite(bin: EliteEntry[], f: Fish): boolean {
   return true;
 }
 
-/** Starter genomes already pass the stricter pairwise wiring gate. */
-export function admitFishFounder(bin: EliteEntry[], genome: Genome, score: number): boolean {
-  const strategy = fishStrategy(genome);
-  if (bin.filter(e => fishStrategy(e.genome) === strategy).length >= MAX_PER_STRATEGY) return false;
-  return eliteAdmit(bin, genome, score);
-}
-
 function fitsFamily(bin: EliteEntry[], genome: Genome): boolean {
   const family = new Set<number>();
   for (let i = 0; i < bin.length; i++) {
@@ -168,21 +170,19 @@ function fitsFamily(bin: EliteEntry[], genome: Genome): boolean {
   return family.size < MAX_PER_FAMILY;
 }
 
-/** Rotate ties across all three diets. Mutate a copy: an archive entry can
- * share its genome with the species registry or a saved founder. */
+/** Wait for all three diets. Rank before changing scores so one slot cannot
+ * be picked three times. Rotate ties on successive immigrant milestones. */
 export function refreshWeakestFish(bins: EliteEntry[][], round: number, rng: Rng, tracker: InnovationTracker): void {
-  const tied: { bin: EliteEntry[]; slot: number; diet: number }[] = [];
-  let lowest = Infinity;
+  if (bins.length !== DIET_BIN_CENTERS.length || bins.some(bin => bin.length < REFRESH_MIN_PER_DIET)) return;
   for (const [diet, bin] of bins.entries()) {
-    for (const [slot, entry] of bin.entries()) {
-      if (entry.score > lowest) continue;
-      if (entry.score < lowest) tied.length = 0;
-      lowest = entry.score;
-      tied.push({ bin, slot, diet });
-    }
+    const offset = (round * REFRESH_COUNT) % bin.length;
+    const slots = bin.map((_, i) => (i + offset) % bin.length);
+    slots.sort((a, b) => bin[a].score - bin[b].score);
+    for (const slot of slots.slice(0, REFRESH_COUNT)) mutateSlot(bin, slot, diet, rng, tracker);
   }
-  if (!tied.length) return;
-  const { bin, slot, diet } = tied[round % tied.length];
+}
+
+function mutateSlot(bin: EliteEntry[], slot: number, diet: number, rng: Rng, tracker: InnovationTracker): void {
   const source = bin[slot].genome;
   const peers = bin.filter((_, i) => i !== slot);
   for (let attempt = 0; ; attempt++) {
@@ -212,7 +212,7 @@ export function refreshWeakestFish(bins: EliteEntry[][], round: number, rng: Rng
  * Retain original slot order for the survivors. */
 export function diversifyLegacyBin(bin: EliteEntry[]): void {
   const kept: EliteEntry[] = [];
-  const counts = new Uint8Array(64);
+  const counts = new Uint8Array(STRATEGY_COUNT);
   for (const entry of [...bin].sort((a, b) => b.score - a.score)) {
     const strategy = fishStrategy(entry.genome);
     if (counts[strategy] >= MAX_PER_STRATEGY) continue;
@@ -273,7 +273,7 @@ export function eliteIsDiverse(candidate: Genome, bin: readonly EliteEntry[]): b
 }
 
 /**
- * Starter and flora admission: full bins swap out their lowest-scoring member, but only
+ * Flora admission: full bins swap out their lowest-scoring member, but only
  * when the newcomer both outscores it and clears the diversity gate against
  * every current member (including the one it would replace).
  */
@@ -283,7 +283,7 @@ export function eliteAdmit(
   score: number,
 ): boolean {
   if (!eliteIsDiverse(candidate, bin)) return false;
-  if (bin.length < ELITE_BIN_MAX) {
+  if (bin.length < FLORA_BIN_MAX) {
     bin.push({ genome: candidate, score });
     return true;
   }

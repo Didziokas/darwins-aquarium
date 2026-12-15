@@ -1,13 +1,11 @@
 /**
  * Round-7 elite archives and cap-safe reproduction:
  *
- * - Every default world prepopulates 12 diverse fish elites per diet bin (herbivore /
- *   omnivore / carnivore) plus 10 plant and 10 coral elites; bin members are
- *   pairwise farther apart than the ELITE_MIN_DISTANCE diversity gate.
- * - eliteAdmit enforces the diversity gate (> 1.0 from every member) and the
- *   20-per-bin cap (full bins swap out their lowest score only for a higher,
+ * - Diet and flora archives begin empty and fill from natural deaths.
+ * - eliteAdmit enforces the flora diversity gate (> 1.0 from every member) and the
+ *   20-per-bin flora cap (full bins swap out their lowest score only for a higher,
  *   still-diverse newcomer).
- * - A genome-less spawn (manual clicks, immigrants, maintenance floors) is a
+ * - With an available archive, a genome-less spawn is a
  *   mutated elite-derived child: round-21 makes it EITHER a single-parent
  *   clone+mutate of one archive elite OR a two-parent crossover+mutate child
  *   (50/50), never a fresh bootstrap and never an unmutated clone.
@@ -20,11 +18,10 @@
  *   children split 0.9 * invest (invest = reproEnergy-mapped fraction of the
  *   ADULT maxEnergy) and are born at half the parent's current size.
  * - Lifetime performance stats accumulate (fish distance/foodEnergy/offspring,
- *   plant maxHeightReached/seedsDropped, coral maxSize) and natural deaths
- *   enter the archive with the documented score formulas while cap removals
- *   never do.
+ *   plant maxHeightReached/seedsDropped, coral maxSize). All fish exits
+ *   compete for admission on their lifetime performance.
  * - A 10k-tick soak keeps the population inside the caps, touches all three
- *   diet bins, sustains >= 10 plants and leaves every archive <= 20 entries.
+ *   diet bins, sustains >= 5 plants and respects the archive caps.
  */
 import { describe, expect, it } from 'vitest';
 import { DT, DEFAULT_CONFIG, WORLD_H } from '../src/core/config';
@@ -32,10 +29,9 @@ import { World } from '../src/sim/world';
 import { ambientAdd, ambientAt, basalCost } from '../src/sim/energy';
 import { IO, cloneGenome, makeInnovationTracker, randomGenome } from '../src/sim/genome';
 import type { Genome, TraitGenes, AppearanceGenes } from '../src/sim/genome';
-import { compatibilityDistance } from '../src/sim/brain/species';
 import { mutateGenome } from '../src/sim/brain/mutation';
 import {
-  DIET_BIN_CENTERS, ELITE_BIN_MAX, ELITE_MIN_DISTANCE, dietBin, eliteAdmit, eliteIsDiverse,
+  DIET_BIN_CENTERS, ELITE_BIN_MAX, FLORA_BIN_MAX, dietBin, eliteAdmit, eliteIsDiverse,
   eliteScore,
 } from '../src/sim/elites';
 import { makeRng } from '../src/core/rng';
@@ -89,8 +85,7 @@ function floraGenome(kind: 'plant' | 'coral', outputBias: Record<number, number>
   };
 }
 
-/** A fresh random fish genome that clears the diversity gate against `bin`
- *  (the same mutate-until-diverse fallback the sim's own prepopulation uses). */
+/** A fresh random fish genome that clears the diversity gate against `bin`. */
 function diverseGenome(bin: readonly { genome: Genome; score: number }[], rngSeed: number): Genome {
   const tracker = makeInnovationTracker();
   for (let seed = 0; seed < 500; seed++) {
@@ -100,50 +95,33 @@ function diverseGenome(bin: readonly { genome: Genome; score: number }[], rngSee
   throw new Error(`no diverse genome within 500 draws (seed base ${rngSeed})`);
 }
 
-describe('round7 elites: archive prepopulation', () => {
-  it('default worlds start with 12 diverse fish elites per diet bin plus 10 plant and 10 coral elites', () => {
-    const w = new World(55);
-    expect(w.elites.map((b) => b.length)).toEqual([12, 12, 12]);
-    expect(w.plantElites).toHaveLength(10);
-    expect(w.coralElites).toHaveLength(10);
-    for (let bin = 0; bin < 3; bin++) {
-      for (const e of w.elites[bin]) {
-        expect(e.genome.type).toBe('fish');
-        expect(e.genome.traits.toxicity).toBe(0); // fish carry no toxin
-        expect(dietBin(e.genome.traits.diet), `bin ${bin} member diet ${e.genome.traits.diet}`).toBe(bin);
-        // prepopulated candidates carry the visFood->thrust prior edge so the
-        // derived spawns swim from tick one
-        expect(e.genome.connections.some((c) => c.from === 1 && c.to === IO.fish.inputs + 1)).toBe(true);
-      }
-      // the diversity gate held at construction: every pair is farther apart
-      // than ELITE_MIN_DISTANCE
-      for (let i = 0; i < w.elites[bin].length; i++) {
-        for (let j = i + 1; j < w.elites[bin].length; j++) {
-          expect(
-            compatibilityDistance(w.elites[bin][i].genome, w.elites[bin][j].genome),
-            `bin ${bin} members ${i}/${j}`,
-          ).toBeGreaterThan(ELITE_MIN_DISTANCE);
-        }
-      }
-    }
-    for (const e of w.plantElites) expect(e.genome.type).toBe('plant');
-    for (const e of w.coralElites) expect(e.genome.type).toBe('coral');
+describe('round7 elites: empty archives', () => {
+  it.each([true, false])('does not seed even fallback archives (eliteSpawning %s)', eliteSpawning => {
+    const w = new World(55, { eliteSpawning });
+    expect(w.elites).toEqual([[], [], []]);
+    expect(w.plantElites).toEqual([]);
+    expect(w.coralElites).toEqual([]);
+    w.spawnPlant(100, WORLD_H).age = 1e5;
+    w.spawnCoral(200, WORLD_H).age = 1e5;
+    w.step();
+    expect(w.plantElites).toHaveLength(1);
+    expect(w.coralElites).toHaveLength(1);
   });
 });
 
 describe('round7 elites: admission gate and cap', () => {
   it('eliteAdmit rejects clones (diversity gate) and accepts a diverse newcomer under the cap', () => {
     const w = new World(56);
-    const bin = w.elites[0].map((e) => ({ ...e }));
+    const bin = [{ genome: w.spawnImmigrantFish(0).genome, score: 42 }];
     // a genome copy of an existing member is not diverse
     const clone = cloneGenome(bin[0].genome);
     expect(eliteIsDiverse(clone, bin)).toBe(false);
     expect(eliteAdmit(bin, clone, 999)).toBe(false);
-    expect(bin).toHaveLength(12);
+    expect(bin).toHaveLength(1);
     // a fresh random genome far enough from every member is admitted
     const newcomer = diverseGenome(bin, 1000);
     expect(eliteAdmit(bin, newcomer, 100)).toBe(true);
-    expect(bin).toHaveLength(13);
+    expect(bin).toHaveLength(2);
     expect(bin[bin.length - 1].genome).toBe(newcomer);
     expect(bin[bin.length - 1].score).toBe(100);
   });
@@ -154,7 +132,7 @@ describe('round7 elites: admission gate and cap', () => {
     // random genomes sit inside the diversity distance of each other, so each
     // slot mutates until it clears the gate (the sim's own prepopulation
     // fallback for its flora archives)
-    for (let slot = 0; slot < ELITE_BIN_MAX; slot++) {
+    for (let slot = 0; slot < FLORA_BIN_MAX; slot++) {
       const tracker = makeInnovationTracker();
       for (let attempt = 0; attempt < 100; attempt++) {
         const g = randomGenome('fish', makeRng(2000 + slot * 100 + attempt), tracker);
@@ -165,19 +143,19 @@ describe('round7 elites: admission gate and cap', () => {
         }
       }
     }
-    expect(bin, 'the bin filled to the cap').toHaveLength(ELITE_BIN_MAX);
+    expect(bin, 'the bin filled to the cap').toHaveLength(FLORA_BIN_MAX);
     const worst = Math.min(...bin.map((e) => e.score));
     const worstGenome = genomeJson(bin.find((e) => e.score === worst)!.genome);
     // a diverse newcomer that outscores the worst replaces it
     const up = diverseGenome(bin, 5000);
     expect(eliteAdmit(bin, up, worst + 1)).toBe(true);
-    expect(bin).toHaveLength(ELITE_BIN_MAX);
+    expect(bin).toHaveLength(FLORA_BIN_MAX);
     expect(bin.some((e) => genomeJson(e.genome) === worstGenome)).toBe(false);
     expect(bin.some((e) => e.score === worst + 1)).toBe(true);
     // a diverse newcomer that does NOT outscore the worst is refused
     const down = diverseGenome(bin, 8000);
     expect(eliteAdmit(bin, down, 0)).toBe(false);
-    expect(bin).toHaveLength(ELITE_BIN_MAX);
+    expect(bin).toHaveLength(FLORA_BIN_MAX);
     expect(bin.some((e) => genomeJson(e.genome) === genomeJson(down))).toBe(false);
   });
 });
@@ -185,6 +163,9 @@ describe('round7 elites: admission gate and cap', () => {
 describe('round7 elites: genome-less spawns are elite-derived children (round-21: clone OR crossover)', () => {
   it('a genome-less fish spawn derives from an archive member and lands its diet near a bin center', () => {
     const w = new World(57);
+    for (const [i, diet] of DIET_BIN_CENTERS.entries()) {
+      w.elites[i].push({ genome: fishGenome({ diet }, [[1, 26, 1]]), score: 40 });
+    }
     const memberJsons = w.elites.flat().map((e) => genomeJson(e.genome));
     for (let i = 0; i < 8; i++) {
       const f = w.spawnFish(100 + i * 30, 100);
@@ -279,6 +260,8 @@ describe('round7 elites: genome-less spawns are elite-derived children (round-21
 
   it('genome-less plant and coral spawns derive from the flora archives, not fresh bootstraps', () => {
     const w = new World(58);
+    w.plantElites.push({ genome: floraGenome('plant'), score: 25 });
+    w.coralElites.push({ genome: floraGenome('coral'), score: 30 });
     const plantJsons = w.plantElites.map((e) => genomeJson(e.genome));
     const coralJsons = w.coralElites.map((e) => genomeJson(e.genome));
     for (let i = 0; i < 4; i++) {
@@ -340,23 +323,32 @@ describe('round7 elites: cap-safe reproduction', () => {
     expect(coral.offspring).toBe(0);
   });
 
-  it('a cap removal is an enforceCap eviction, never an elite admission', () => {
+  it('a forced cap removal still evaluates the fish’s lifetime performance', () => {
     const w = new World(62, { ...QUIET, maxFish: 2, maxPlants: 2, maxCorals: 2 });
-    // a doomed over-cap fish with a huge would-be elite score and a genome
-    // diverse enough that any (wrong) death-bed admission would grow the bin
     const doomedGenome = diverseGenome(w.elites[1], 77_000);
     doomedGenome.traits.diet = 0.5; // bin 1
     const f = w.spawnFish(320, 180, doomedGenome);
-    f.distance = 9999;
+    f.age = 120;
+    f.weightedDistance = 9999;
     f.foodEnergy = 9999;
     f.offspring = 9;
+    f.offspringEnergy = 340;
     w.spawnFish(400, 180);
     w.spawnFish(440, 180); // three fish -> over maxFish 2
     expect(w.fish.length).toBe(3);
-    const binSizeBefore = w.elites[1].length;
-    w.step();
+    w.enforcePopulationCaps();
     expect(w.fish.length, 'back at the cap').toBe(2);
-    expect(w.elites[1].length, 'the cap removal never entered the archive').toBe(binSizeBefore);
+    expect(w.elites[1]).toEqual([{ genome: f.genome, score: eliteScore(f) }]);
+  });
+
+  it('a lethally wounded high scorer competes for admission in its diet', () => {
+    const w = new World(62, { ...QUIET, minFish: 0 });
+    const f = w.spawnFish(320, 180, fishGenome({diet: 0.1}));
+    f.age = 120;
+    f.foodEnergy = 5 * f.maxEnergy;
+    f.wounds = 1e4;
+    w.step();
+    expect(w.elites[0]).toEqual([{ genome: f.genome, score: eliteScore(f) }]);
   });
 });
 
@@ -367,13 +359,18 @@ describe('round7 elites: performance stats accumulate', () => {
     const f = w.spawnFish(640, 360, fishGenome({}, [], { 26: 5, 27: -100 })); // thrust pinned high
     f.energy = f.maxEnergy;
     let travelled = 0;
+    let adjusted = 0;
     for (let t = 0; t < 10; t++) {
       const px = f.x;
       const py = f.y;
+      const length = f.size;
       w.step();
-      travelled += Math.sqrt((f.x - px) * (f.x - px) + (f.y - py) * (f.y - py));
+      const dx = Math.hypot(f.x - px, f.y - py);
+      travelled += dx;
+      adjusted += dx * length / 30;
     }
     expect(f.distance, 'distance is the summed per-tick displacement').toBeCloseTo(travelled, 9);
+    expect(f.weightedDistance).toBeCloseTo(adjusted, 9);
     expect(f.distance).toBeGreaterThan(0);
   });
 
@@ -477,6 +474,7 @@ describe('round7 elites: natural death enters the archive with the documented sc
     const f = w.spawnFish(320, 180, genome);
     f.foodEnergy = 5;
     f.offspring = 1;
+    f.offspringEnergy = 80;
     f.distance = 100;
     f.age = 10;
     f.energy = 0; // starves on the next step
@@ -495,7 +493,7 @@ describe('round7 elites: natural death enters the archive with the documented sc
 });
 
 describe('round7 elites: 10k-tick diversity soak (seed 4242)', () => {
-  it('the population stays inside the caps, touches all three diet bins, keeps plants >= 5 and archives <= 20', { timeout: 300_000 }, () => {
+  it('the population stays inside the caps, touches all three diet bins and keeps plants >= 5', { timeout: 300_000 }, () => {
     const w = new World(4242, { maxFish: 60 });
     const binSeen = [false, false, false];
     for (let ticks = 0; ticks < 10_000; ticks++) {
@@ -510,8 +508,8 @@ describe('round7 elites: 10k-tick diversity soak (seed 4242)', () => {
     // round3.stability, not here
     expect(w.plants.length, 'the flora sustains under grazing').toBeGreaterThanOrEqual(5);
     for (const b of w.elites) expect(b.length, 'fish archive within the cap').toBeLessThanOrEqual(ELITE_BIN_MAX);
-    expect(w.plantElites.length).toBeLessThanOrEqual(ELITE_BIN_MAX);
-    expect(w.coralElites.length).toBeLessThanOrEqual(ELITE_BIN_MAX);
+    expect(w.plantElites.length).toBeLessThanOrEqual(FLORA_BIN_MAX);
+    expect(w.coralElites.length).toBeLessThanOrEqual(FLORA_BIN_MAX);
     for (const e of [...w.fish, ...w.plants, ...w.corals, ...w.seeds]) {
       expect(Number.isFinite(e.x) && Number.isFinite(e.energy), `${e.kind} ${e.id}`).toBe(true);
     }

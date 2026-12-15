@@ -21,14 +21,30 @@ describe('aquarium sessions', () => {
 
   it('keeps evolved archives and still accepts older files without them', () => {
     const world = new World(8);
-    world.elites[0][0].score = 123456;
-    world.plantElites.reverse();
+    world.elites[0].push({ genome: world.spawnImmigrantFish(0).genome, score: 123456 });
+    world.plantElites.push({ genome: world.spawnPlant(100, 0).genome, score: 77 });
     const doc = JSON.parse(serializeWorld(world));
     const restored = deserializeWorld(JSON.stringify(doc));
     expect(restored.elites[0][0].score).toBe(123456);
     expect(restored.plantElites.map(e => e.score)).toEqual(world.plantElites.map(e => e.score));
     delete doc.archives;
-    expect(deserializeWorld(JSON.stringify(doc)).plantElites.length).toBeGreaterThan(0);
+    expect(deserializeWorld(JSON.stringify(doc)).plantElites).toHaveLength(0);
+  });
+
+  it('persists new fish metrics and loads v2 saves without inventing reproductive energy', () => {
+    const w = new World(11);
+    const f = w.spawnFish(125, 225);
+    f.offspring = 10; f.offspringEnergy = 83.5; f.distance = 300; f.weightedDistance = 498.25;
+    const json = serializeWorld(w);
+    expect(deserializeWorld(json).fish[0]).toMatchObject({ offspringEnergy: 83.5, weightedDistance: 498.25 });
+    const old = JSON.parse(json);
+    old.fishScoreVersion = 2;
+    delete old.fish[0].offspringEnergy;
+    delete old.fish[0].weightedDistance;
+    const restored = deserializeWorld(JSON.stringify(old)).fish[0];
+    expect(restored.offspring).toBe(10);
+    expect(restored.offspringEnergy).toBe(0);
+    expect(restored.weightedDistance).toBeCloseTo(10 * f.size);
   });
 
   it('allows a paused world to be reloaded immediately after shrinking caps', () => {

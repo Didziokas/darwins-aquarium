@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { makeRng } from '../src/core/rng';
 import { makeFish } from '../src/sim/entities/fish';
-import { admitFishElite, eliteScore, ELITE_BIN_MAX, fishStrategy, pickFishParent, type EliteEntry } from '../src/sim/elites';
-import { SEED_ELITES } from '../src/sim/seed-elites';
+import { admitFishElite, dietBin, eliteScore, ELITE_BIN_MAX, fishStrategy, pickFishParent, travelCredit, type EliteEntry } from '../src/sim/elites';
+import { createWorld } from '../src/sim/start';
 import { World } from '../src/sim/world';
 import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
 import { makeGenome } from './stage2.helpers';
@@ -18,24 +18,73 @@ function contender(output: number) {
 }
 
 describe('fish archive competition', () => {
-  it('only immigrants advance the 50-arrival refresh, including across a save', () => {
+  it('waits for all three diets, then refreshes their bottom three on the next tenth immigrant across a save', () => {
     const w = new World(98);
     const parent = w.spawnFish(80, 90);
     for (let i = 0; i < 50; i++) w.spawnFish(160, 90, undefined, parent.id);
     for (let i = 0; i < 50; i++) w.spawnFish(180, 90);
     expect(w.immigrantCount).toBe(0);
-    for (const entry of w.elites.flat()) entry.score = 50;
-    const weakest = w.elites[1][3];
-    weakest.score = 1;
-    for (let i = 0; i < 49; i++) w.spawnImmigrantFish();
-    expect(w.elites[1][3]).toBe(weakest);
+    const before = w.elites.map((bin, i) => {
+      for (let j = 0; j < 20; j++) {
+        const genome = w.fish[i * 20 + j].genome;
+        genome.traits.diet = [0.1, 0.5, 0.9][i];
+        bin.push({ genome, score: ([3, 5, 1, 4, 2][j] ?? j + 1) + i * 20 });
+      }
+      return [...bin];
+    });
+    const last = w.elites[2].pop()!;
+    for (let i = 0; i < 10; i++) w.spawnImmigrantFish();
+    w.elites[2].push(last);
+    expect(w.elites).toEqual(before);
+    for (let i = 0; i < 9; i++) w.spawnImmigrantFish();
+    expect(w.elites).toEqual(before);
     const copy = deserializeWorld(serializeWorld(w));
-    expect(copy.immigrantCount).toBe(49);
+    expect(copy.immigrantCount).toBe(19);
     w.spawnImmigrantFish(); copy.spawnImmigrantFish();
-    expect(w.elites[1][3].genome.connections).not.toEqual(weakest.genome.connections);
-    expect(w.elites[1][3].score).toBe(0);
-    expect(w.elites.flat().filter(e => e.score !== 50)).toHaveLength(1);
-    expect(copy.elites).toEqual(w.elites);
+    for (const [i, bin] of w.elites.entries()) {
+      for (const slot of [0, 2, 4]) {
+        expect(bin[slot].genome.connections).not.toEqual(before[i][slot].genome.connections);
+        expect(bin[slot].score).toBe(0);
+        expect(dietBin(bin[slot].genome.traits.diet)).toBe(i);
+        expect(copy.elites[i][slot]).toEqual(bin[slot]);
+      }
+      expect(bin.filter((entry, slot) => entry === before[i][slot])).toHaveLength(17);
+    }
+  });
+
+  it('handles sparse archives and keeps 50 earned slots in each diet through a save', () => {
+    const w = new World(38);
+    w.elites[0].push({ genome: w.spawnImmigrantFish(0).genome, score: 9 });
+    for (let i = 1; i < 10; i++) w.spawnImmigrantFish();
+    expect(w.elites[0][0].score).toBe(9);
+    expect(w.elites.slice(1)).toEqual([[], []]);
+    for (const [diet, bin] of w.elites.entries()) {
+      bin.length = 0;
+      const actions = diet === 2 ? [30, 31, 32, 35, 28] : [30, 32, 33, 34, 28];
+      for (let i = 0; i < 50; i++) {
+        const f = contender(26);
+        f.genome.traits.diet = [0.1, 0.5, 0.9][diet];
+        actions.forEach((id, bit) => { if (i & (1 << bit)) f.genome.nodes[id - 1].bias = 3; });
+        f.genome.connections.push({ from: 1 + i % 25, to: i < 25 ? 26 : 27, enabled: true, weight: 1, innovation: i });
+        expect(admitFishElite(bin, f)).toBe(true);
+      }
+    }
+    expect(ELITE_BIN_MAX).toBe(50);
+    expect(deserializeWorld(serializeWorld(w)).elites.map(bin => bin.length)).toEqual([50, 50, 50]);
+  });
+
+  it('rewards equal energy equally regardless of litter count, and equal swimming effort across sizes', () => {
+    const a = contender(31);
+    const b = contender(31);
+    a.offspring = 8; b.offspring = 1;
+    a.offspringEnergy = b.offspringEnergy = 120;
+    a.weightedDistance = travelCredit(1000, 30);
+    b.weightedDistance = travelCredit(500, 60);
+    expect(eliteScore(a)).toBeCloseTo(eliteScore(b));
+    a.offspringEnergy = 0;
+    expect(eliteScore(b) - eliteScore(a)).toBeCloseTo(15);
+    b.weightedDistance = travelCredit(1000, 60);
+    expect(eliteScore(b) - eliteScore(a)).toBeGreaterThan(15);
   });
 
   it('compares intake relative to capacity and limits the benefit of a single huge meal', () => {
@@ -43,7 +92,7 @@ describe('fish archive competition', () => {
     const large = { ...fish, maxEnergy: 5 * fish.maxEnergy, foodEnergy: 5 * fish.foodEnergy };
     expect(eliteScore(large)).toBeCloseTo(eliteScore(fish));
     const glutton = { ...fish, age: 10, foodEnergy: 1e9 };
-    expect(eliteScore({ ...fish, offspring: 3, distance: 3000 })).toBeGreaterThan(eliteScore(glutton));
+    expect(eliteScore({ ...fish, offspringEnergy: 180, weightedDistance: 3000 })).toBeGreaterThan(eliteScore(glutton));
     fish.foodEnergy = 0;
     fish.offspring = 3;
     expect(admitFishElite([], fish)).toBe(false);
@@ -56,6 +105,7 @@ describe('fish archive competition', () => {
     expect(admitFishElite(bin, contender(32))).toBe(false);
     const better = contender(32);
     better.offspring = 3;
+    better.offspringEnergy = 150;
     expect(admitFishElite(bin, better)).toBe(true);
     expect(bin).toHaveLength(1);
     expect(bin[0].genome).toBe(better.genome);
@@ -71,10 +121,10 @@ describe('fish archive competition', () => {
     while (bin.length < ELITE_BIN_MAX) {
       const { genome } = contender(32);
       const mask = Math.floor(bin.length / 2);
-      for (const [bit, id] of [30, 31, 33, 34].entries()) {
+      for (const [bit, id] of [30, 31, 33, 34, 28].entries()) {
         if (mask & (1 << bit)) genome.nodes.find(n => n.id === id)!.bias = 3;
       }
-      genome.connections.push({ innovation: bin.length, from: bin.length, to: 26, weight: 1, enabled: true });
+      genome.connections.push({ innovation: bin.length, from: 1 + bin.length % 25, to: bin.length < 25 ? 26 : 27, weight: 1, enabled: true });
       bin.push({ genome, score: bin.length });
     }
     const newcomer = contender(35);
@@ -112,33 +162,27 @@ describe('fish archive competition', () => {
   });
 });
 
-describe('founder looks and saved rankings', () => {
-  it('varies every baked founder by seed and preserves the source brains, traits and growth genes', () => {
-    const entries = (w: World) => [...w.elites.flat(), ...w.plantElites, ...w.coralElites];
-    const baked = [...SEED_ELITES.fish.flat(), ...SEED_ELITES.plants, ...SEED_ELITES.corals];
-    const original = JSON.stringify(baked);
-    const first = entries(new World(91));
-    const next = entries(new World(92));
-    expect(entries(new World(91))).toEqual(first);
-    expect(first).toHaveLength(56);
-    for (const [i, { genome: g }] of first.entries()) {
-      const source = baked[i].genome;
-      expect(g.appearance).not.toEqual(next[i].genome.appearance);
-      expect(g.nodes).toEqual(source.nodes);
-      expect(g.connections).toEqual(source.connections);
-      expect(g.traits).toEqual(source.traits);
-      for (const key of ['bushiness', 'surface', 'anchor'] as const) {
-        expect(g.appearance[key]).toBe(source.appearance[key]);
-      }
+describe('random starts and saved rankings', () => {
+  it('starts from random reproducible genomes with no archive or immigration history', () => {
+    const first = createWorld(91);
+    const second = createWorld(92);
+    expect(first.stats()).toMatchObject({ tick: 0, fish: 120, plants: 48, corals: 24 });
+    expect(first.immigrantCount).toBe(0);
+    expect([...first.elites, first.plantElites, first.coralElites].flat()).toHaveLength(0);
+    expect(serializeWorld(createWorld(91))).toBe(serializeWorld(first));
+    for (const kind of ['fish', 'plants', 'corals'] as const) {
+      expect(first[kind][0].genome.connections).not.toEqual(second[kind][0].genome.connections);
+      expect(first[kind][0].genome.traits).not.toEqual(second[kind][0].genome.traits);
     }
-    expect(JSON.stringify(baked)).toBe(original);
   });
 
   it('rescales old fish scores once, retaining saved looks and flora scores', () => {
-    const doc = JSON.parse(serializeWorld(new World(81)));
+    const w = new World(81);
+    w.elites[0].push({ genome: w.spawnImmigrantFish(0).genome, score: 50000 },
+      { genome: w.spawnImmigrantFish(0).genome, score: 10000 });
+    w.plantElites.push({ genome: w.spawnPlant(80, 0).genome, score: 600 });
+    const doc = JSON.parse(serializeWorld(w));
     delete doc.fishScoreVersion;
-    doc.archives[0][0].score = 50000;
-    doc.archives[0][1].score = 10000;
     doc.archives[0][0].genome.appearance.hue = 0.732;
     const loaded = deserializeWorld(JSON.stringify(doc));
     const [a, b] = loaded.elites[0];

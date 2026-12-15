@@ -6,19 +6,17 @@ import type {
 import { hash32, makeRng } from '../core/rng';
 import type { Rng } from '../core/rng';
 import {
-  IO, innovationFor, makeInnovationTracker,
+  IO, makeInnovationTracker,
 } from './genome';
 import type { AppearanceGenes, Genome, InnovationTracker } from './genome';
 import {
   bootstrapGenome, cloneGenome, crossoverGenomes, mutateGenome, offspringGenome, relatedWithin,
 } from './genetics';
 import {
-  DIET_BIN_CENTERS, ELITE_BINS, ELITE_PREPOPULATE,
-  admitFishElite, admitFishFounder, coralEliteScore, dietBin, eliteAdmit, legacyFishScore, pickFishParent, plantEliteScore,
-  refreshWeakestFish,
+  DIET_BIN_CENTERS, admitFishElite, coralEliteScore, dietBin, eliteAdmit, pickFishParent, plantEliteScore,
+  REFRESH_IMMIGRANTS, refreshWeakestFish, travelCredit,
 } from './elites';
 import type { EliteEntry } from './elites';
-import { SEED_ELITES, seededFounder } from './seed-elites';
 import { SpeciesRegistry } from './brain/species';
 import { discardPlantMutation } from './brain/mutation';
 import type { SpeciesRosterEntry } from './brain/species';
@@ -439,142 +437,6 @@ export class World {
     // exactly two default vents, deterministically seated in floor valleys
     const sites = this.defaultVentSites();
     for (const x of sites) this.addVent(x);
-    this.prepopulateElites();
-  }
-
-  /**
-   * Seed every archive with the offline-evolved designed elites baked into
-   * `seed-elites.json` (round 21), then top up any shortfall with the original
-   * random instinct-carrying candidates. Baked genomes came out of 100k-tick
-   * observation worlds. Saved archives replace these initial copies on load,
-   * preserving their looks and ranking. The random fallback keeps its dedicated
-   * seed-derived RNG streams and only fills toward ELITE_PREPOPULATE.
-   */
-  private prepopulateElites(): void {
-    // Baked elites feed only runs where the existing elite-spawning option is
-    // enabled (master UI switch + the per-type switches). With the option off
-    // the archives fall back to the historical random prepopulation, exactly
-    // as before, and elite-derived spawns are disabled by the same switches.
-    const bakedOn = this.config.eliteSpawning;
-
-    // 1. baked designed/evolved elites, matching archive by diet bin/type
-    if (bakedOn && this.config.eliteFish) {
-      for (let bin = 0; bin < ELITE_BINS; bin++) {
-        for (const [slot, entry] of SEED_ELITES.fish[bin].entries()) {
-          const g = seededFounder(entry.genome, this.config.seed, bin, slot);
-          if (g.type !== 'fish') continue;
-          if (dietBin(g.traits.diet) !== bin) continue; // defensive: never mis-bin
-          g.speciesId = 0;
-          g.traits.toxicity = 0; // fish carry no toxin
-          admitFishFounder(this.elites[bin], g, legacyFishScore(entry.score));
-        }
-      }
-    }
-    if (bakedOn && this.config.elitePlants) {
-      for (const [slot, entry] of SEED_ELITES.plants.entries()) {
-        const g = seededFounder(entry.genome, this.config.seed, ELITE_BINS, slot);
-        if (g.type !== 'plant') continue;
-        g.speciesId = 0;
-        eliteAdmit(this.plantElites, g, entry.score);
-      }
-    }
-    if (bakedOn && this.config.eliteCorals) {
-      for (const [slot, entry] of SEED_ELITES.corals.entries()) {
-        const g = seededFounder(entry.genome, this.config.seed, ELITE_BINS + 1, slot);
-        if (g.type !== 'coral') continue;
-        g.speciesId = 0;
-        eliteAdmit(this.coralElites, g, entry.score);
-      }
-    }
-
-    // 2. random fallback: only while an archive is short of the prepopulate
-    //    target (a full baked archive skips the fallback entirely)
-    for (let bin = 0; bin < ELITE_BINS; bin++) {
-      if (this.elites[bin].length >= ELITE_PREPOPULATE) continue;
-      // independent stream per archive (seed + type tag + bin index): one
-      // shared stream let a fish-prior addition shift the flora archives and
-      // thin the fishless reef (cCV 0.18, corals 4 -> 3 on seed 777)
-      const rng = makeRng(hash32(this.config.seed, 0xe117, bin));
-      const diet = DIET_BIN_CENTERS[bin];
-      let attempts = 0;
-      // re-roll per slot: random genomes frequently sit within the diversity
-      // distance of an existing member, and the bootstrap random share
-      // produces priorless (helpless) candidates — both are discarded
-      while (this.elites[bin].length < ELITE_PREPOPULATE && attempts < ELITE_PREPOPULATE * 30) {
-        attempts++;
-        let g: Genome | undefined;
-        for (let attempt = 0; attempt < 8 && !g; attempt++) {
-          const cand = bootstrapGenome('fish', rng, this.innovation);
-          if (cand.connections.some((c) => c.from === 1 && c.to === IO.fish.inputs + 1)) g = cand;
-        }
-        if (!g) g = bootstrapGenome('fish', rng, this.innovation);
-        // diet shaped around the bin center and clamped INSIDE the bin's
-        // classification band (DIET_BIN_EDGES 0.33/0.67): a prepopulated
-        // member must classify into its own archive bin, and an extreme
-        // gauss tail once drifted an omnivore candidate to 0.314
-        g.traits.diet = bin === 0
-          ? clamp(diet + rng.gauss(0, 0.05), 0.05, 0.3)
-          : bin === 1
-            ? clamp(diet + rng.gauss(0, 0.05), 0.36, 0.64)
-            : clamp(diet + rng.gauss(0, 0.05), 0.7, 0.95);
-        g.traits.toxicity = 0;
-        if (bin === 0) {
-          // herbivore: grazer — weak bite, moderate eyes
-          g.traits.biteForce = rng.float(0.1, 0.3);
-          g.traits.vision = rng.float(0.25, 0.7);
-          g.traits.resistance = rng.float(0.2, 0.6);
-        } else if (bin === 1) {
-          // omnivore: middle of every foraging trait
-          g.traits.biteForce = rng.float(0.3, 0.6);
-          g.traits.vision = rng.float(0.3, 0.7);
-          g.traits.resistance = rng.float(0.15, 0.5);
-        } else {
-          // carnivore: hunter — strong bite, good eyes
-          g.traits.biteForce = rng.float(0.6, 0.95);
-          g.traits.vision = rng.float(0.6, 0.95);
-          g.traits.resistance = rng.float(0.1, 0.4);
-        }
-        if (this.elites[bin].length === 0) {
-          // surface-feeder seed: the first candidate of every archive carries a
-          // strong visFood->seekDragonfly edge so surface chasing exists from
-          // the start even though the bootstrap prior is deliberately weak
-          // (constant default seeking collapsed the fish soaks)
-          const outId = IO.fish.inputs + 1 + OUT_FISH_DRAGON;
-          const seedEdge = g.connections.find((c) => c.from === 1 && c.to === outId);
-          if (seedEdge) seedEdge.weight = 2.0;
-          else {
-            g.connections.push({
-              innovation: innovationFor(this.innovation, 1, outId),
-              from: 1, to: outId, weight: 2.0, enabled: true,
-            });
-          }
-        }
-        admitFishFounder(this.elites[bin], g, 0);
-      }
-    }
-    for (const type of ['plant', 'coral'] as const) {
-      const bin = type === 'plant' ? this.plantElites : this.coralElites;
-      if (bin.length >= ELITE_PREPOPULATE) continue;
-      // flora archives draw from their own streams too (see fish-bin comment)
-      const rng = makeRng(hash32(this.config.seed, type === 'plant' ? 0xe118 : 0xe119, 0));
-      let attempts = 0;
-      while (bin.length < ELITE_PREPOPULATE && attempts < ELITE_PREPOPULATE * 60) {
-        attempts++;
-        // re-roll past the bootstrap random share so candidates carry priors
-        let g: Genome | undefined;
-        for (let attempt = 0; attempt < 8 && !g; attempt++) {
-          const cand = bootstrapGenome(type, rng, this.innovation);
-          if (cand.connections.some((c) => c.from === 1 && c.to === IO[type].inputs + 1)) g = cand;
-        }
-        if (!g) g = bootstrapGenome(type, rng, this.innovation);
-        // small IO makes random plant/coral genomes sit inside the diversity
-        // distance of each other: mutate the candidate until it is far enough
-        for (let m = 0; m < 24; m++) {
-          if (eliteAdmit(bin, g, 0)) break;
-          mutateGenome(g, rng, this.innovation);
-        }
-      }
-    }
   }
 
   /**
@@ -688,8 +550,7 @@ export class World {
 
   /**
    * Genome for genome-less fish spawns: 50% single-parent offspring (one drawn
-   * elite cloned and mutated — designed elite genomes should sometimes
-   * reproduce true to type, not always be blended), 50% a sexual recombination
+   * elite cloned and mutated), 50% a sexual recombination
    * of two elites from one diet bin (rank-biased toward higher archive scores)
    * then a standard mutation. Draw a diet uniformly, then balance strategies;
    * bootstrap fallback only while every bin is empty. Single-member bins only
@@ -713,8 +574,7 @@ export class World {
 
   /**
    * Genome for genome-less plant/coral spawns: 50% single-parent offspring
-   * (one drawn elite cloned and mutated — designed elite genomes should
-   * sometimes reproduce true to type, not always be blended), 50% two
+   * (one drawn elite cloned and mutated), 50% two
    * rank-biased elites from the type's archive recombined and mutated;
    * single-member archives only have the clone+mutate path. Bootstrap fallback
    * while the archive is empty. Plants draw both parents from the archive's
@@ -739,9 +599,8 @@ export class World {
     return this.recombineElitePair(pool, first);
   }
 
-  /** 50%: single-parent offspring — the drawn elite is cloned and mutated, so
-   *  designed elite genomes also reproduce true to type (the two-parent
-   *  crossover always blended hand-designed instincts away). The other 50%
+  /** 50%: single-parent offspring — the drawn elite is cloned and mutated.
+   *  The other 50%
    *  keeps the two rank-biased archive members -> crossover (fitter first) ->
    *  mutate path. Single-member bins only have the clone -> mutate path.
    *  speciesId 0 so the registry re-clusters the child either way. */
@@ -973,8 +832,8 @@ export class World {
     f.vx = Math.cos(f.heading) * speed;
     f.vy = Math.sin(f.heading) * speed;
     this.immigrantCount++;
-    if (this.immigrantCount % 50 === 0 && this.config.eliteSpawning && this.config.eliteFish) {
-      refreshWeakestFish(this.elites, this.immigrantCount / 50 - 1, this.rng, this.innovation);
+    if (this.immigrantCount % REFRESH_IMMIGRANTS === 0 && this.config.eliteSpawning && this.config.eliteFish) {
+      refreshWeakestFish(this.elites, this.immigrantCount / REFRESH_IMMIGRANTS - 1, this.rng, this.innovation);
     }
     return f;
   }
@@ -1065,6 +924,7 @@ export class World {
     );
     f.energy = Math.min(f.maxEnergy, Math.max(0, f.energy + gain - childE));
     child.energy = childE;
+    f.offspringEnergy += child.energy;
     // A child born with a full pool must not overflow-spawn again in the same
     // tick from a later eating site; give it the standard cooldown up front.
     child.autoReproAt = this.tick + AUTO_REPRO_COOLDOWN;
@@ -1336,6 +1196,7 @@ export class World {
       f.y = Math.min(f.y, floor - Math.min(f.size, floor) / 2);
       const moved = Math.sqrt((f.x - px) * (f.x - px) + (f.y - py) * (f.y - py));
       f.distance += moved;
+      f.weightedDistance += travelCredit(moved, f.size);
       // effective speed of THIS tick (integration + surge + clamps): the
       // movement-energy charge in step 5 bills this, so the seek surge costs
       // energy like any other speed
@@ -1584,6 +1445,7 @@ export class World {
           : offspringGenome(f.genome, mate ? mate.genome : null, this.rng, this.innovation);
         const child = this.spawnFish(f.x, f.y, g, f.id, 0.5 * f.size);
         child.energy = Math.min(child.maxEnergy, endowment);
+        f.offspringEnergy += child.energy;
       }
       f.energy -= cost;
       f.reproCooldown = REPRO_COOLDOWN;
@@ -2165,8 +2027,7 @@ export class World {
       if (this.fishById.has(f.id)) continue;
       this.fish.splice(i, 1);
       this.deaths++;
-      // natural deaths (starvation, age, wounds) evaluate for the elite
-      // archive; cap removals and floor churn never enter it
+      // Score every cause of death, including prey killed by another fish.
       this.considerElite(f);
       if (f.wounds >= healthThreshold(f) && shareKill(f, this.tick, this.fishById, this.creditPrey)) {
         // the remainder dissolves into the bottom water cell under the death
@@ -2274,7 +2135,7 @@ export class World {
     return p.nutrient >= cost ? { genome, endowment, cost } : null;
   }
 
-  /** Death-bed elite evaluation (natural deaths only — never cap removals). */
+  /** Use the same qualification and competition rules on every exit. */
   private considerElite(f: Fish): void {
     admitFishElite(this.elites[dietBin(f.genome.traits.diet)], f);
   }
@@ -2294,7 +2155,9 @@ export class World {
       for (let i = 1; i < arr.length; i++) {
         if (arr[i].age > arr[oldest].age) oldest = i;
       }
-      if (arr === this.corpses) {
+      if (arr === this.fish) {
+        this.considerElite(this.fish[oldest]);
+      } else if (arr === this.corpses) {
         const c = this.corpses[oldest];
         if (c.body) ambientAdd(this.ambient, c.x, c.y, c.energy);
       }

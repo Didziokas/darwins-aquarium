@@ -5,18 +5,14 @@
  * rewards x0.5 on carnivore victims, kin-within-10 reward 0, defense gene,
  * lineage lists) must sustain a real ecosystem from the PUBLIC starter.
  *
- * Setup mirrors main.ts exactly: PUBLIC_CONFIG (caps 800/320/30/480/240 —
- * round-20 P1a drops the public coral cap to 30, minFish 30) with a
- * 120 fish / 48 plants / 24 corals starter population spawned through the
- * genome-less (elite/bootstrap) paths, NORMAL background metabolism
- * (worm/dragonfly spawns on, no quiet overrides).
+ * Use the same random first generation as the public game and stream.
  *
  * Vent clearance changes settlement near the richest nutrient cells. Use
  * four starts to check cross-seed divergence as well as within-tank diversity.
  */
 import { describe, expect, it } from 'vitest';
-import { PUBLIC_CONFIG, WORLD_H, WORLD_W } from '../src/core/config';
-import { World } from '../src/sim/world';
+import { createWorld } from '../src/sim/start';
+import type { World } from '../src/sim/world';
 import { fishStrategy } from '../src/sim/elites';
 
 const SEEDS = [20261, 424242, 777777, 12345] as const;
@@ -60,13 +56,7 @@ describe('round13 ecology: the tuned public starter sustains 4 seeds x 3000 tick
       const finals: Array<{ seed: number; fish: number; plants: number; corals: number; mix: [number, number, number] }> = [];
       const mixes: [number, number, number][] = [];
       for (const seed of SEEDS) {
-        const w = new World(seed, { ...PUBLIC_CONFIG });
-        // the main.ts starter: 120/48/24 through the genome-less spawn paths
-        for (let i = 0; i < 120; i++) {
-          w.spawnFish(w.rng.float(40, WORLD_W - 40), w.rng.float(40, WORLD_H - 60));
-        }
-        for (let i = 0; i < 48; i++) w.spawnPlant(w.rng.float(20, WORLD_W - 20), WORLD_H);
-        for (let i = 0; i < 24; i++) w.spawnCoral(w.rng.float(20, WORLD_W - 20), WORLD_H);
+        const w = createWorld(seed);
 
         for (let t = 1; t <= TICKS; t++) {
           w.step();
@@ -111,7 +101,7 @@ describe('round13 ecology: the tuned public starter sustains 4 seeds x 3000 tick
           + `diet h=${f.mix[0].toFixed(3)} o=${f.mix[1].toFixed(3)} c=${f.mix[2].toFixed(3)}`).join(' | '),
       );
 
-      // At least two seeds should differ materially despite shared elite archives.
+      // At least two seeds should differ materially.
       let maxPair = 0;
       for (let i = 0; i < mixes.length; i++) {
         for (let j = i + 1; j < mixes.length; j++) {
@@ -128,26 +118,21 @@ describe('round13 ecology: the tuned public starter sustains 4 seeds x 3000 tick
     () => {
       // Include the nutrient influx after fish-on-fish feeding and shared kills.
       for (const seed of [20261, 424242]) {
-        const w = new World(seed, { ...PUBLIC_CONFIG });
-        const founders = new Set(w.elites.flat().map(e => e.genome));
-        const initial = w.elites.map(bin => new Set(bin.map(e => fishStrategy(e.genome))));
-        for (let i = 0; i < 120; i++) {
-          w.spawnFish(w.rng.float(40, WORLD_W - 40), w.rng.float(40, 400));
-        }
-        for (let i = 0; i < 48; i++) w.spawnPlant(w.rng.float(20, WORLD_W - 20), WORLD_H);
-        for (let i = 0; i < 24; i++) w.spawnCoral(w.rng.float(20, WORLD_W - 20), WORLD_H);
+        const w = createWorld(seed);
+        expect(w.elites.flat()).toHaveLength(0);
         const tail: number[] = [];
         for (let t = 1; t <= 60_000; t++) {
           w.step();
           if (t > 55_000) tail.push(w.plants.length);
         }
         for (const [i, bin] of w.elites.entries()) {
-          const retained = new Set(bin.map(e => fishStrategy(e.genome)));
-          for (const strategy of initial[i]) expect(retained.has(strategy)).toBe(true);
-          expect(bin.some(e => !founders.has(e.genome)), `seed ${seed} diet ${i} admitted a successor`).toBe(true);
+          const earned = bin.filter(e => e.score > 0);
+          expect(new Set(earned.map(e => fishStrategy(e.genome))).size, `seed ${seed} diet ${i} earned strategies`)
+            .toBeGreaterThanOrEqual(5);
         }
-        expect(Math.min(...tail), `seed ${seed} tail plants`).toBeGreaterThanOrEqual(110);
-        expect(Math.max(...tail), `seed ${seed} tail plants`).toBeLessThanOrEqual(145);
+        // Without established elite growers the two tail ranges are 75..81 and 68..72.
+        expect(Math.min(...tail), `seed ${seed} tail plants`).toBeGreaterThanOrEqual(65);
+        expect(Math.max(...tail), `seed ${seed} tail plants`).toBeLessThanOrEqual(90);
         for (const e of [...w.plants, ...w.corals]) expect(w.ventAtAnchor(e.x)).toBe(false);
         expect(w.fish.length, `seed ${seed} fish above the floor`).toBeGreaterThan(30);
         const mix = dietMix(w);
