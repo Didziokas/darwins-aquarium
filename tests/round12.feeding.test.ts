@@ -202,6 +202,25 @@ describe('round12: omnivore intake matches the amount removed from each target',
     expect(barePlant.energy - target!.energy).toBeCloseTo(expected, 9);
   });
 
+  it.each([[0.1, 2.5], [0.5, 2.75]])('diet %s pays for a quarter bite and banks only the surplus after toxins', (diet, cost) => {
+    const w = new World(seed, { ...QUIET, maxFish: 2, basal: 0, moveCostK: 0, photo: 0, plantBasal: 0, cBite: 1 });
+    w.spawnFish(20, 20, fishGenome({}));
+    const f = w.spawnFish(320, 0, fishGenome({ diet, size: 0.5, biteForce: 0, resistance: 0.5 }, [], BITE_BIAS));
+    f.y = w.groundY(320) - f.size / 2 - 1;
+    w.config.cBite = 10 / f.mass;
+    const plant = w.spawnPlant(320, WORLD_H, plantGenome());
+    plant.height = 20;
+    plant.energy = 3;
+    plant.toxicity = 0.1;
+    const before = f.energy;
+    w.step();
+    const surplus = 3 - cost - 0.15;
+    expect(f.foodEnergy).toBeCloseTo(3, 9);
+    expect(plant.energy).toBeCloseTo(0, 9);
+    expect(f.energy - before).toBeCloseTo(0.8 * surplus, 9);
+    expect(f.tissueEnergy).toBeCloseTo(0.2 * surplus, 9);
+  });
+
   it('coral: gain = exactly half the full transfer; the coral loses exactly that', () => {
     const { biter, target } = biteProbe(seed, 0.5, 'coral');
     expect(biter.foodEnergy).toBeCloseTo(fullTransfer(biter) * 0.5, 9);

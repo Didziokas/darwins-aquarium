@@ -1400,16 +1400,16 @@ export class World {
         this.scavenge(f, target);
       } else {
         const attempt = this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce);
-        const cost = target.kind === 'plant' ? grazingCost(f, attempt) : attempt;
         const portion = target.kind === 'food' ? (target.foodKind === 'dragonfly' ? 14 : 10) : f.size;
         f.cooldown = feedingTicks(f, portion);
-        // The plant loses exactly the mouthful consumed, with toxin exposure
-        // scaled to the same amount, independently of effort spent grazing.
+        // A depleted plant charges only the fraction of a mouthful taken.
+        // Both grazing effort and toxin exposure use the actual transfer.
         const scale = target.kind === 'plant' ? PLANT_GRAZE_SCALE : dietGainScale(f.genome.traits.diet);
-        const transfer = Math.min(
-          target.kind === 'plant' ? ediblePlantEnergy(target) : target.energy,
-          attempt * 2 * scale,
-        );
+        const full = attempt * 2 * scale;
+        const transfer = Math.min(target.kind === 'plant' ? ediblePlantEnergy(target) : target.energy, full);
+        const cost = target.kind === 'plant'
+          ? grazingCost(f, attempt) * (transfer < full ? transfer / full : 1)
+          : attempt;
         target.energy -= transfer;
         const toxin = target.kind === 'food' ? 0 : target.toxicity * (1 - f.resistance) * transfer;
         f.energy -= cost + toxin;
