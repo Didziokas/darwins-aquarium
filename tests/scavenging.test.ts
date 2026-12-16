@@ -81,10 +81,18 @@ describe('fish bodies', () => {
     loaded.step();
     expect(loaded.corpses[0].energy).toBeCloseTo(0.2);
     const before = f.tissueEnergy;
-    const available = fundTissue(f, 200, 0);
-    expect(f.tissueEnergy).toBe(0.25 * f.maxEnergy);
-    expect(available + f.tissueEnergy).toBeCloseTo(200 + before, 9);
+    const meal = 5 * f.maxEnergy;
+    const available = fundTissue(f, meal, 0);
+    expect(f.tissueEnergy).toBe(0.75 * f.maxEnergy);
+    expect(available + f.tissueEnergy).toBeCloseTo(meal + before, 9);
     expect(fundTissue(f, 5, 0)).toBe(5);
+    const full = deserializeWorld(serializeWorld(w));
+    full.fish[0].energy = 0;
+    full.step();
+    expect(full.corpses[0].energy).toBe(0.75 * f.maxEnergy);
+    const invalid = JSON.parse(serializeWorld(w));
+    invalid.fish[0].tissueEnergy += 0.01;
+    expect(() => deserializeWorld(JSON.stringify(invalid))).toThrow(/tissueEnergy exceeds capacity/);
   });
 
   it('keeps remaining stores at old age and leaches only into water during descent and after landing', () => {

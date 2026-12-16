@@ -4,16 +4,18 @@ import { relatedWithin } from './genetics';
 
 export const CREDIT_TICKS = 5 * TICK_HZ;
 export const OMNIVORE_FISH_EFFICIENCY = 0.65;
-export const TISSUE_CAP = 0.25;
+export const TISSUE_CAP = 0.75;
 const TISSUE_SHARE = 0.2;
 
 /** Only positive, non-scavenged meal proceeds can build tissue. Costs have
  * already been charged; return the part of the transfer still spendable. */
 export function fundTissue(f: Fish, transfer: number, paidCost: number): number {
-  const room = TISSUE_CAP * f.maxEnergy - f.tissueEnergy;
+  const capacity = TISSUE_CAP * f.maxEnergy;
+  const room = capacity - f.tissueEnergy;
   if (room <= 0 || transfer <= paidCost) return transfer;
   const deposit = Math.min(room, TISSUE_SHARE * (transfer - paidCost));
-  f.tissueEnergy += deposit;
+  // Avoid rounding the final addition above the limit checked on save/load.
+  f.tissueEnergy = Math.min(capacity, f.tissueEnergy + deposit);
   return transfer - deposit;
 }
 
