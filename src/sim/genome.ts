@@ -60,7 +60,12 @@ export interface Genome {
   /** Source archive line, inherited by cloning but never by crossover. */
   eliteOrigin?: number;
 }
-export interface InnovationTracker { next: number; byKey: Map<string, number> }
+export interface InnovationTracker {
+  next: number;
+  byKey: Map<string, number>;
+  /** Optional per-world mutation policy. Never serialized as genome data. */
+  onFishMutation?: (g: Genome, rng: Rng, scale: number) => void;
+}
 
 export function makeInnovationTracker(): InnovationTracker {
   return { next: 0, byKey: new Map() };
@@ -94,10 +99,32 @@ export function deltaInputIndex(id: number): number {
   return i >= 0 ? i : -1;
 }
 
+// Node IDs are genetic history: do not shift 26..35 or renumber innovation keys.
+export const OLD_FISH_INPUTS = 25;
+export const OLD_FISH_OUTPUTS = 10;
+export const FISH_OUTPUT_START = 26;
+export const FISH_EXTRA_START = 43;
+export const FISH_CONNECTION_LIMIT = 200;
+export const FISH_HIDDEN_LIMIT = 16;
+export const FISH_DELTA_LIMIT = 12;
+
+export function inputId(kind: CreatureKind, index: number): number {
+  return kind === 'fish' && index >= OLD_FISH_INPUTS ? FISH_EXTRA_START + index - OLD_FISH_INPUTS : index + 1;
+}
+
+export function inputIndex(kind: CreatureKind, id: number): number {
+  if (kind !== 'fish' || id <= OLD_FISH_INPUTS) return id - 1;
+  return id >= FISH_EXTRA_START ? OLD_FISH_INPUTS + id - FISH_EXTRA_START : -1;
+}
+
+export function outputStart(kind: CreatureKind): number {
+  return kind === 'fish' ? FISH_OUTPUT_START : IO[kind].inputs + 1;
+}
+
 export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNames: string[]; outputNames: string[] }> = {
   fish: {
-    inputs: 25,
-    outputs: 10,
+    inputs: 55,
+    outputs: 17,
     inputNames: [
       'visFood', 'visPredator', 'visCover', 'visCoral', 'visMate',
       'bearFood', 'bearPredator', 'bearCover', 'bearCoral', 'bearMate',
@@ -105,8 +132,15 @@ export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNa
       'visSimilar', 'edgeProximity',
       'plantDx', 'plantDy', 'coralDx', 'coralDy', 'depth',
       'seedDx', 'seedDy',
+      'visPlant', 'bearPlant', 'visPrey', 'bearPrey', 'visDragonfly', 'bearDragonfly',
+      'visBody', 'bearBody', 'visSmallFood', 'bearSmallFood',
+      'plantEdibleEnergy', 'plantToxicity', 'plantInReach', 'woundFraction', 'recentDamage',
+      'energyTrend', 'preySizeRatio', 'preyWounds', 'threatApproaching', 'ownSpeed',
+      'feedingCooldown', 'kinDensity', 'bearKin', 'groundDistance', 'visThreat', 'bearThreat',
+      'kinHeading', 'kinProximity', 'threatDensity', 'coralToxicity',
     ],
-    outputNames: ['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed', 'seekBodies'],
+    outputNames: ['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed', 'seekBodies',
+      'fleeThreat', 'seekKin', 'alignKin', 'avoidCrowd', 'seekMate', 'seekSmallFood', 'brake'],
   },
   plant: {
     // Round-19 symbiosis pass: three faunal sensors widen the plant IO from
@@ -129,6 +163,16 @@ export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNa
     outputNames: ['grow', 'spawnLarvae', 'stingPulse'],
   },
 };
+
+/** Old genomes gain disconnected sensors and neutral actions exactly once.
+ * Do not resurrect any old nodes lost through natural mutation. */
+export function extendFishBrain(g: Genome): void {
+  const ids = new Set(g.nodes.map(n => n.id));
+  for (let id = FISH_OUTPUT_START + OLD_FISH_OUTPUTS; id < FISH_EXTRA_START + IO.fish.inputs - OLD_FISH_INPUTS; id++) {
+    if (!ids.has(id)) g.nodes.push({ id, type: id < FISH_EXTRA_START ? 'output' : 'input', bias: 0 });
+  }
+  g.nodes.sort((a, b) => a.id - b.id);
+}
 
 /** Upgrade only pre-scavenging networks. The extra output is appended to the
  * existing layout, so all earlier input, output and hidden IDs remain valid.
@@ -202,21 +246,26 @@ function clamp(v: number, lo: number, hi: number): number {
 
 export function randomGenome(type: CreatureKind, rng: Rng, tracker: InnovationTracker): Genome {
   const io = IO[type];
+  const first = outputStart(type);
   const nodes: NodeGene[] = [];
   for (let i = 0; i < io.inputs; i++) {
-    nodes.push({ id: i + 1, type: 'input', bias: rng.gauss(0, 0.3) });
+    nodes.push({ id: inputId(type, i), type: 'input', bias: rng.gauss(0, 0.3) });
   }
   for (let i = 0; i < io.outputs; i++) {
-    nodes.push({ id: io.inputs + 1 + i, type: 'output', bias: rng.gauss(0, 0.3) });
+    nodes.push({ id: first + i, type: 'output', bias: rng.gauss(0, 0.3) });
   }
+  if (type === 'fish') nodes.sort((a, b) => a.id - b.id);
   const connections: ConnGene[] = [];
-  for (let from = 1; from <= io.inputs; from++) {
+  // Keep the initial wiring sparse (~90 edges), with room for bootstrap priors.
+  const density = type === 'fish' ? 0.095 : 0.35;
+  for (let i = 0; i < io.inputs; i++) {
+    const from = inputId(type, i);
     for (let o = 0; o < io.outputs; o++) {
-      if (rng.next() < 0.35) {
+      if (rng.next() < density && (type !== 'fish' || connections.length < 160)) {
         connections.push({
-          innovation: innovationFor(tracker, from, io.inputs + 1 + o),
+          innovation: innovationFor(tracker, from, first + o),
           from,
-          to: io.inputs + 1 + o,
+          to: first + o,
           weight: clamp(rng.gauss(0, 1), -4, 4),
           enabled: true,
         });

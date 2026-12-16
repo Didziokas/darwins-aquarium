@@ -160,10 +160,11 @@ describe('stage2 brain: real IO shapes via createBrain', () => {
       expect(map.has(n.id), `node ${n.id}`).toBe(true);
     }
     for (let i = 0; i < IO.fish.inputs; i++) {
-      expect(map.get(i + 1)).toBe(inputs[i]);
+      const id = i < 25 ? i + 1 : i + 18;
+      expect(map.get(id)).toBe(inputs[i]);
       // the flat array is aligned with nodeIds: inputs occupy the first slots
       expect(brain.activationArray[i]).toBe(inputs[i]);
-      expect(brain.nodeIds[i]).toBe(i + 1);
+      expect(brain.nodeIds[i]).toBe(id);
     }
   });
 
@@ -203,9 +204,9 @@ describe('stage2 brain: real IO shapes via createBrain', () => {
     expect([...brain.activationArray].every((v) => Number.isFinite(v))).toBe(true);
   });
 
-  it('all three IO shapes (25/10, 8/4, 5/3) work end to end', () => {
-    expect(IO.fish.inputs).toBe(25);
-    expect(IO.fish.outputs).toBe(10);
+  it('all three IO shapes (55/17, 8/4, 5/3) work end to end', () => {
+    expect(IO.fish.inputs).toBe(55);
+    expect(IO.fish.outputs).toBe(17);
     // round-19: the plant IO widened to 8 inputs (outputs unchanged at 4)
     expect(IO.plant.inputs).toBe(8);
     expect(IO.plant.outputs).toBe(4);

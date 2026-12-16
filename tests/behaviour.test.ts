@@ -79,9 +79,9 @@ function plantGenome(appearance: Partial<AppearanceGenes> = {}, conns: Conn[] = 
 /** No background food spawns (tests spawn their own foods explicitly). */
 const QUIET = { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 };
 
-const THRUST_ID = IO.fish.inputs + 1; // output node id 26
-const TURN_ID = IO.fish.inputs + 2;   // 27
-const BITE_ID = IO.fish.inputs + 3;   // 28
+const THRUST_ID = 26;
+const TURN_ID = 27;
+const BITE_ID = 28;
 
 describe('behaviour: bootstrap priors', () => {
   it('spawned fish carry the 0.6 thrust bias and the visFood/bearFood priors on the ~70% prior share', () => {

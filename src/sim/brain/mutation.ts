@@ -1,6 +1,6 @@
 import { innovationFor } from '../genome';
 import type { ConnGene, Genome, InnovationTracker, NodeGene } from '../genome';
-import { APPEARANCE_KEYS, DELTA_INPUT_ID_START, IO, TRAIT_KEYS } from '../genome';
+import { APPEARANCE_KEYS, DELTA_INPUT_ID_START, FISH_CONNECTION_LIMIT, FISH_DELTA_LIMIT, FISH_HIDDEN_LIMIT, IO, TRAIT_KEYS } from '../genome';
 import { RNG_INCREMENT as INC, skipNormal, uniformAt, type Rng } from '../../core/rng';
 
 // Stage-2 mutation rates (contract).
@@ -15,13 +15,13 @@ export const REMOVE_NODE_PROB = 0.015;        // per offspring: input/output nod
 export const GENE_MUTATE_PROB = 0.1;     // per trait/appearance gene
 export const GENE_MUTATE_SD = 0.05;
 export const BIAS_MUTATE_SD = 0.1;       // stage-1 carryover: non-input node bias jitter
+// Flora keep a shared node budget. Fish cap hidden nodes, delta sensors
+// and links separately, regardless of which base inputs have been pruned.
 export const MAX_NODES = 40;
 export const MAX_CONNECTIONS = 120;
 
-// Reserve one additional output and its input edge for scavenging. Migrating
-// a full fish brain must not delete an evolved node or shrink the hidden budget.
-function bodyAllowance(g: Genome): number {
-  return g.type === 'fish' && g.nodes.some(n => n.id === 35 && n.type === 'output') ? 1 : 0;
+function connectionLimit(g: Genome): number {
+  return g.type === 'fish' ? FISH_CONNECTION_LIMIT : MAX_CONNECTIONS;
 }
 const HIDDEN_ID_START = 1000;
 
@@ -92,6 +92,7 @@ export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker, sc
   if (rng.next() < prob(ADD_DELTA_INPUT_PROB)) addDeltaInput(g, rng, tracker);
   if (rng.next() < prob(REMOVE_CONNECTION_PROB)) removeConnection(g, rng);
   if (rng.next() < prob(REMOVE_NODE_PROB)) removeInputOrOutput(g, rng);
+  if (g.type === 'fish') tracker.onFishMutation?.(g, rng, s);
   for (const k of TRAIT_KEYS) {
     // the mutation gene is a fish life-history trait; flora keep the 0.5
     // baseline (skip before the draw so their historical RNG stream is intact)
@@ -146,7 +147,7 @@ function reaches(g: Genome, start: number, target: number): boolean {
 
 /** Random new edge between two existing nodes; skips invalid pairs, duplicates, cycles. */
 function addConnection(g: Genome, rng: Rng, tracker: InnovationTracker): void {
-  if (g.connections.length >= MAX_CONNECTIONS + bodyAllowance(g)) return;
+  if (g.connections.length >= connectionLimit(g) || !g.nodes.length) return;
   const from = rng.pick(g.nodes);
   const to = rng.pick(g.nodes);
   if (from.id === to.id) return;
@@ -167,8 +168,8 @@ function addConnection(g: Genome, rng: Rng, tracker: InnovationTracker): void {
 
 /** Split a random enabled connection around a fresh hidden node (id from 1000 up). */
 function addNode(g: Genome, rng: Rng, tracker: InnovationTracker): void {
-  const extra = bodyAllowance(g);
-  if (g.nodes.length >= MAX_NODES + extra || g.connections.length + 2 > MAX_CONNECTIONS + extra) return;
+  if (g.connections.length + 2 > connectionLimit(g)) return;
+  if (g.type === 'fish' ? g.nodes.filter(n => n.type === 'hidden').length >= FISH_HIDDEN_LIMIT : g.nodes.length >= MAX_NODES) return;
   const enabled = g.connections.filter((c) => c.enabled);
   if (enabled.length === 0) return;
   const old = rng.pick(enabled);
@@ -207,8 +208,8 @@ function addNode(g: Genome, rng: Rng, tracker: InnovationTracker): void {
  * non-input target list is empty.
  */
 function addDeltaInput(g: Genome, rng: Rng, tracker: InnovationTracker): void {
-  const extra = bodyAllowance(g);
-  if (g.nodes.length >= MAX_NODES + extra || g.connections.length >= MAX_CONNECTIONS + extra) return;
+  if (g.connections.length >= connectionLimit(g)) return;
+  if (g.type === 'fish' ? g.nodes.filter(n => n.id >= DELTA_INPUT_ID_START).length >= FISH_DELTA_LIMIT : g.nodes.length >= MAX_NODES) return;
   const io = IO[g.type];
   const existing = new Set<number>(g.nodes.map((n) => n.id));
   const free: number[] = [];

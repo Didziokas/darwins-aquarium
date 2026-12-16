@@ -23,6 +23,8 @@ export interface Fish {
   adultSize: number;
   mass: number;            // = size * size * 0.01 (2x-tank scale; corals keep 0.02)
   energy: number; maxEnergy: number;
+  /** Seven half-second samples cover the last three simulated seconds. */
+  energyHistory: number[];
   age: number; lifespan: number;
   genome: Genome; brain: Brain;
   /** Last think outputs, IO order (thrust, turn, bite, reproduce, seekHide). */

@@ -14,11 +14,12 @@
  * required for id uniqueness and chronicle continuity.
  */
 import { DEFAULT_CONFIG, WORLD_H, WORLD_W } from '../core/config';
+import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate';
 import type { WorldConfig } from '../core/config';
 import type { CarriedSeed, Coral, Corpse, Entity, Fish, Food, Plant, Seed, Vent } from '../core/types';
 import type { Rng } from '../core/rng';
 import { makeRng } from '../core/rng';
-import { addBodyOutput, makeInnovationTracker } from '../sim/genome';
+import { addBodyOutput, extendFishBrain, makeInnovationTracker, OLD_FISH_INPUTS, OLD_FISH_OUTPUTS } from '../sim/genome';
 import { TISSUE_CAP } from '../sim/feeding';
 import type { Genome, InnovationTracker, NodeGene } from '../sim/genome';
 import { APPEARANCE_DEFAULTS, APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } from '../sim/genome';
@@ -196,6 +197,7 @@ export function serializeWorld(world: World): string {
       lastActivationTick: f.lastActivationTick, excreta: f.excreta,
       wounds: f.wounds, lastBiterId: f.lastBiterId, lastBiteTick: f.lastBiteTick,
       idleTime: f.idleTime, lastSpeed: f.lastSpeed, ventLift: f.ventLift,
+      energyHistory: f.energyHistory,
       // Delta-brain memory: keeps evolved delta inputs correct across a save
       // (absent for delta-free genomes, so the JSON is unchanged for them).
       brainPrev: serializeBrainPrev(f.brain),
@@ -532,18 +534,23 @@ function validateSeed(raw: unknown, i: number): Seed {
   };
 }
 
-function validateFish(raw: unknown, i: number, legacy: boolean): Fish {
+function validateFish(raw: unknown, i: number, legacy: boolean, expand: boolean): Fish {
   const o = asObject(raw, 'fish[' + i + ']');
   const genome = validateGenome(o.genome, 'fish[' + i + '].genome', 'fish');
-  if (legacy) {
-    addBodyOutput(genome);
+  if (legacy) addBodyOutput(genome);
+  if (expand) {
+    extendFishBrain(genome);
     const outputs = asArray(o.out, `fish[${i}].out`);
-    if (outputs.length === 9) outputs.push(0);
+    if (outputs.length === OLD_FISH_OUTPUTS || (legacy && outputs.length === 9)) {
+      while (outputs.length < IO.fish.outputs) outputs.push(0);
+    }
   }
   const brain = createBrain(genome);
   // Delta-brain memory after the brain exists (old saves: absent, first
   // thought reads delta 0).
-  validateBrainPrev(o.brainPrev, brain, IO.fish.inputs, 'fish[' + i + ']');
+  validateBrainPrev(o.brainPrev, brain, expand ? OLD_FISH_INPUTS : IO.fish.inputs, 'fish[' + i + ']');
+  const history = o.energyHistory === undefined ? [] : asArray(o.energyHistory, `fish[${i}].energyHistory`);
+  if (history.length > 7) fail('fish energy history too long');
   // Saves predating parent links (and founders) carry -1.
   const parentId = o.parentId === undefined ? -1 : intNum(o.parentId, 'fish[' + i + '].parentId');
   if (parentId < -1) fail('fish[' + i + '].parentId must be >= -1');
@@ -592,6 +599,7 @@ function validateFish(raw: unknown, i: number, legacy: boolean): Fish {
     adultSize: o.adultSize === undefined ? size : nonNegNum(o.adultSize, 'fish[' + i + '].adultSize'),
     mass: nonNegNum(o.mass, 'fish[' + i + '].mass'),
     energy: nonNegNum(o.energy, 'fish[' + i + '].energy'),
+    energyHistory: history.map(value => nonNegNum(value, `fish[${i}].energyHistory`)),
     maxEnergy, tissueEnergy,
     age: nonNegNum(o.age, 'fish[' + i + '].age'),
     lifespan: posNum(o.lifespan, 'fish[' + i + '].lifespan'),
@@ -733,8 +741,9 @@ export function deserializeWorld(json: string): World {
     typeof cfg[key] === 'number' && Number.isFinite(cfg[key]) ? cfg[key] : DEFAULT_CONFIG[key];
 
   const legacy = d.fishOutputs === undefined || d.fishOutputs === 9;
-  if (!legacy && d.fishOutputs !== IO.fish.outputs) fail('unsupported fish output count');
-  const fish = asArray(d.fish, 'fish').map((f, i) => validateFish(f, i, legacy));
+  const expand = legacy || d.fishOutputs === OLD_FISH_OUTPUTS;
+  if (!expand && d.fishOutputs !== IO.fish.outputs) fail('unsupported fish output count');
+  const fish = asArray(d.fish, 'fish').map((f, i) => validateFish(f, i, legacy, expand));
   const plants = asArray(d.plants, 'plants').map(validatePlant);
   const corals = asArray(d.corals, 'corals').map(validateCoral);
   const foods = asArray(d.foods, 'foods').map(validateFood);
@@ -827,6 +836,7 @@ export function deserializeWorld(json: string): World {
         const score = finiteNum(entry.score, 'archive score');
         const genome = validateGenome(entry.genome, 'archive genome', type);
         if (legacy && type === 'fish') addBodyOutput(genome);
+        if (expand && type === 'fish') extendFishBrain(genome);
         bin.push({
           genome,
           lineId: optionalLineId(entry.lineId, 'archive lineId'),
@@ -861,6 +871,7 @@ export function deserializeWorld(json: string): World {
       for (const value of entries) {
         const entry = asObject(value, 'brood archive entry');
         const genome = validateGenome(entry.genome, 'brood genome', 'fish');
+        if (expand) extendFishBrain(genome);
         const score = nonNegNum(entry.score, 'brood score');
         if (score > 100 || dietBin(genome.traits.diet) !== i) fail('invalid brood archive entry');
         world.broodElites[i].push({ genome, score, lineId: optionalLineId(entry.lineId, 'brood lineId') });
@@ -888,6 +899,7 @@ export function deserializeWorld(json: string): World {
       const fed = nonNegInt(b.fed, 'brood.fed');
       const firstAge = b.firstAge === null ? null : nonNegNum(b.firstAge, 'brood.firstAge');
       const genome = b.genome === null ? null : validateGenome(b.genome, 'brood parent', 'fish');
+      if (expand && genome) extendFishBrain(genome);
       if (!id || id >= priv.nextId || world.broods.has(id) || (genome ? ids.has(id) : !living.has(id))) fail('invalid brood parent');
       const pending = asArray(b.pending, 'brood.pending').map(value => {
         const birth = asObject(value, 'brood birth');
@@ -937,10 +949,20 @@ function allCreatures(world: World): { genome: Genome }[] {
 
 // ---- DOM wrappers ---------------------------------------------------------
 
+// Device saves share one localStorage quota. Larger schools with 55 sensors
+// can exceed it even before the separate manual checkpoint is counted.
+// Keep file exports and smaller device saves as ordinary JSON.
+const PACKED = 'deflate:';
+function deviceSave(json: string): string {
+  if (json.length < 2_000_000) return json;
+  const bytes = deflateSync(strToU8(json), { level: 1 });
+  return PACKED + btoa(strFromU8(bytes, true));
+}
+
 /** Save to localStorage; warns (does not throw) if storage is unavailable. */
 export function saveWorld(world: World, key = STORAGE_KEY): boolean {
   try {
-    localStorage.setItem(key, serializeWorld(world));
+    localStorage.setItem(key, deviceSave(serializeWorld(world)));
     return true;
   } catch (err) {
     console.warn('darwins-aquarium: save failed', err);
@@ -959,6 +981,7 @@ export function loadWorld(key = STORAGE_KEY): World | null {
   }
   if (text === null) return null;
   try {
+    if (text.startsWith(PACKED)) text = strFromU8(inflateSync(strToU8(atob(text.slice(PACKED.length)), true)));
     return deserializeWorld(text);
   } catch (err) {
     console.warn('darwins-aquarium: save is corrupt or unsupported, ignoring it', err);

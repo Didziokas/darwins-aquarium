@@ -186,7 +186,7 @@ describe('fish bodies', () => {
     f.energy = f.maxEnergy * 0.1;
     const doc = JSON.parse(serializeWorld(w));
     delete doc.fishOutputs;
-    doc.fish[0].out.pop();
+    doc.fish[0].out.length = 9;
     delete doc.fish[0].scavengedEnergy;
     delete doc.fish[0].tissueEnergy;
     doc.fish[0].foodEnergy = 1000;
@@ -194,7 +194,7 @@ describe('fish bodies', () => {
     const loaded = deserializeWorld(JSON.stringify(doc));
     expect(loaded.elites[1].map(e => e.score)).toEqual([21]);
     expect(loaded.elites[1][0].genome.nodes.some(n => n.id === 35)).toBe(true);
-    expect(loaded.fish[0].out).toHaveLength(10);
+    expect(loaded.fish[0].out).toHaveLength(17);
     expect(loaded.fish[0].scavengedEnergy).toBe(0);
     expect(loaded.fish[0].tissueEnergy).toBe(0);
     loaded.step(); loaded.step();

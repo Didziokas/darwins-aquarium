@@ -114,14 +114,14 @@ function edgeProximityOf(f: Fish): number {
 }
 
 describe('round5: edgeProximity input', () => {
-  it('is the 18th input (slot 17, node id 18), no longer last; labels end seedDx/seedDy', () => {
-    expect(IO.fish.inputNames).toHaveLength(25);
+  it('keeps the original 25 input positions before the new sensors', () => {
+    expect(IO.fish.inputNames).toHaveLength(55);
     expect(IO.fish.inputNames[17]).toBe('edgeProximity');
-    expect(IO.fish.inputNames.slice(18)).toEqual(['plantDx', 'plantDy', 'coralDx', 'coralDy', 'depth', 'seedDx', 'seedDy']);
+    expect(IO.fish.inputNames.slice(18, 25)).toEqual(['plantDx', 'plantDy', 'coralDx', 'coralDy', 'depth', 'seedDx', 'seedDy']);
     const g = randomGenome('fish', makeRng(11), makeInnovationTracker());
     const inputs = g.nodes.filter((n) => n.type === 'input').map((n) => n.id);
     expect(inputs[17]).toBe(18);
-    expect(inputs[inputs.length - 1]).toBe(25);
+    expect(inputs[24]).toBe(25);
   });
 
   /** One step with the actor thinking on step 1; returns its edgeProximity. */

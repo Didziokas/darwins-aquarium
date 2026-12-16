@@ -2,7 +2,7 @@ import type { Coral, Fish, Plant } from '../core/types';
 import { creatureSprite } from '../render/renderer';
 import { TICK_HZ } from '../core/config';
 import { plantAnchorGap, plantMaturityRemaining, PLANT_STARVATION_TICKS } from '../sim/entities/plant';
-import { IO } from '../sim/genome';
+import { FISH_OUTPUT_START } from '../sim/genome';
 import { TISSUE_CAP } from '../sim/feeding';
 import { broodScore, eligibleFish, eliteScore } from '../sim/elites';
 import type { World } from '../sim/world';
@@ -41,8 +41,8 @@ export function effectiveFishOutput(e: Fish): EffectiveFishOutput {
   const turn = e.out[1] ?? 0;
   return {
     thrust, turn,
-    overridden: Math.abs((acts.get(IO.fish.inputs + 1) ?? 0) - thrust) > 0.02
-      || Math.abs((acts.get(IO.fish.inputs + 2) ?? 0) - turn) > 0.02,
+    overridden: Math.abs((acts.get(FISH_OUTPUT_START) ?? 0) - thrust) > 0.02
+      || Math.abs((acts.get(FISH_OUTPUT_START + 1) ?? 0) - turn) > 0.02,
   };
 }
 

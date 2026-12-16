@@ -49,8 +49,8 @@ type Conn = [from: number, to: number, weight: number];
 /** Hand-built fish genome: inputs 1..25, outputs 26..30; output 29 = reproduce. */
 function fishGenome(traits: Partial<TraitGenes>, conns: Conn[] = []): Genome {
   const nodes = [];
-  for (let i = 1; i <= IO.fish.inputs; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = IO.fish.inputs + 1; i <= IO.fish.inputs + IO.fish.outputs; i++) {
+  for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 26; i < 26 + IO.fish.outputs; i++) {
     nodes.push({ id: i, type: 'output' as const, bias: 0 });
   }
   return {

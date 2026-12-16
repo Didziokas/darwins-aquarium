@@ -1,5 +1,5 @@
 import type { Genome } from '../genome';
-import { deltaInputIndex, IO } from '../genome';
+import { deltaInputIndex, inputIndex, IO, outputStart } from '../genome';
 
 /** One enabled incoming edge of a node, pre-resolved for evaluation. */
 export interface NetEdge { from: number; weight: number }
@@ -89,7 +89,9 @@ export function compileNet(genome: Genome): CompiledNet {
   for (const id of nodeSet) {
     if (indegree.get(id) === 0) ready.push(id);
   }
-  ready.sort((a, b) => a - b); // inputs (low ids) first; deterministic seed order
+  const typeOf = new Map<number, string>();
+  for (const node of genome.nodes) typeOf.set(node.id, node.type);
+  ready.sort((a, b) => Number(typeOf.get(b) === 'input') - Number(typeOf.get(a) === 'input') || a - b);
   for (let qi = 0; qi < ready.length; qi++) {
     const id = ready[qi];
     order.push(id);
@@ -145,15 +147,13 @@ export function compileNet(genome: Genome): CompiledNet {
   const gio = IO[genome.type];
   const outSlot = new Int32Array(n).fill(-1);
   for (let s = 0; s < n; s++) {
-    const outIdx = order[s] - gio.inputs - 1;
-    if (outIdx >= 0 && outIdx < gio.outputs) outSlot[s] = outIdx;
+    const outIdx = order[s] - outputStart(genome.type);
+    if (typeOf.get(order[s]) === 'output' && outIdx >= 0 && outIdx < gio.outputs) outSlot[s] = outIdx;
   }
-  // input-source table: base inputs (ids 1..gio.inputs) -> sensor index,
+  // input-source table: stable base input IDs -> sensor index,
   // delta inputs (10000+i with i < gio.inputs) -> gio.inputs + i, everything
   // else -1 (invalid/malformed input ids stay -1 so evaluateNet fills 0
   // instead of reading out of bounds)
-  const typeOf = new Map<number, string>();
-  for (const node of genome.nodes) typeOf.set(node.id, node.type);
   const inputSource = new Int32Array(n).fill(-1);
   let hasDelta = false;
   for (let s = 0; s < n; s++) {
@@ -164,8 +164,9 @@ export function compileNet(genome: Genome): CompiledNet {
         inputSource[s] = gio.inputs + di;
         hasDelta = true;
       }
-    } else if (order[s] >= 1 && order[s] <= gio.inputs) {
-      inputSource[s] = order[s] - 1;
+    } else {
+      const index = inputIndex(genome.type, order[s]);
+      if (index >= 0 && index < gio.inputs) inputSource[s] = index;
     }
   }
   let firstComputed = 0;
@@ -210,10 +211,10 @@ export function evaluateNet(
     const src = net.inputSource[s];
     if (src < 0) continue;
     if (src < net.baseInputs) {
-      activations[s] = inputs[src];
+      activations[s] = inputs[src] ?? 0;
     } else {
       const bi = src - net.baseInputs;
-      activations[s] = prevInputs ? inputs[bi] - prevInputs[bi] : 0;
+      activations[s] = prevInputs ? (inputs[bi] ?? 0) - (prevInputs[bi] ?? 0) : 0;
     }
   }
   const fastOut = ((io.inputs << 16) | io.outputs) === net.outSlotIo;
@@ -230,7 +231,7 @@ export function evaluateNet(
       const outIdx = net.outSlot[s];
       if (outIdx >= 0) out[outIdx] = v;
     } else {
-      const outIdx = net.order[s] - io.inputs - 1;
+      const outIdx = io.inputs === IO.fish.inputs ? net.outSlot[s] : net.order[s] - io.inputs - 1;
       if (outIdx >= 0 && outIdx < io.outputs) out[outIdx] = v;
     }
   }

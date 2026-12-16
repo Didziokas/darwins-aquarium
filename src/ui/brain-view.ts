@@ -1,4 +1,4 @@
-import { deltaInputIndex, IO, isDeltaInputId, type Genome, type NodeGene } from '../sim/genome';
+import { deltaInputIndex, inputIndex, IO, isDeltaInputId, outputStart, type Genome, type NodeGene } from '../sim/genome';
 import type { Creature } from './inspector';
 
 export const BRAIN_POS_RGB = '44,232,245';
@@ -20,12 +20,12 @@ export function brainActivationColor(value: number): string | null {
 export function brainInputLabel(type: Genome['type'], id: number): string {
   const names = IO[type].inputNames;
   if (isDeltaInputId(id)) return 'Δ' + (names[deltaInputIndex(id)] ?? `in${id}`);
-  return names[id - 1] ?? `in${id}`;
+  return names[inputIndex(type, id)] ?? `in${id}`;
 }
 
 export function brainOutputLabel(type: Genome['type'], id: number): string {
   const io = IO[type];
-  return io.outputNames[id - io.inputs - 1] ?? `out${id}`;
+  return io.outputNames[id - outputStart(type)] ?? `out${id}`;
 }
 
 function label(type: Genome['type'], node: NodeGene): string {
@@ -35,9 +35,10 @@ function label(type: Genome['type'], node: NodeGene): string {
 }
 
 /** Fixed topology per selection. Only activations change between thoughts. */
-function layout(genome: Genome) {
+function layout(genome: Genome, connectedOnly = false) {
+  const wired = new Set(genome.connections.map(c => c.from));
   return (['input', 'hidden', 'output'] as const).flatMap((type, col) => {
-    const column = genome.nodes.filter(n => n.type === type);
+    const column = genome.nodes.filter(n => n.type === type && (!connectedOnly || type !== 'input' || wired.has(n.id)));
     return column.map((node, i) => ({
       node, name: label(genome.type, node), col,
       y: (i + 0.5) / column.length,
@@ -55,6 +56,7 @@ export function mountBrainView(root: HTMLElement) {
     <div class="panel brain-modal-box">
       <div class="brain-modal-head">
         <strong id="brain-modal-title"></strong>
+        <button id="brain-sensors" aria-pressed="false">Wired sensors</button>
         <button id="brain-reset">All links</button>
         <button id="brain-modal-close" autofocus>Close</button>
       </div>
@@ -70,6 +72,7 @@ export function mountBrainView(root: HTMLElement) {
   const value = dialog.querySelector<HTMLElement>('#node-value')!;
   const weights = dialog.querySelector<HTMLElement>('#node-links')!;
   const reset = dialog.querySelector<HTMLButtonElement>('#brain-reset')!;
+  const sensors = dialog.querySelector<HTMLButtonElement>('#brain-sensors')!;
   const title = dialog.querySelector<HTMLElement>('#brain-modal-title')!;
   const svgNS = 'http://www.w3.org/2000/svg';
   let current: Creature | null = null;
@@ -79,7 +82,7 @@ export function mountBrainView(root: HTMLElement) {
   let renderPreview: () => void = () => {};
 
   function buildGraph(e: Creature, positions: ReturnType<typeof layout>): void {
-    title.textContent = `${e.kind} brain · ${positions.length} nodes`;
+    title.textContent = `${e.kind} brain · ${positions.length}${positions.length === e.genome.nodes.length ? '' : '/' + e.genome.nodes.length} nodes`;
     const svg = document.createElementNS(svgNS, 'svg');
     svg.setAttribute('aria-hidden', 'true');
     graph.replaceChildren(svg);
@@ -91,7 +94,11 @@ export function mountBrainView(root: HTMLElement) {
       button.style.top = `${y * 100}%`;
       const dot = document.createElement('i');
       const text = document.createElement('span');
-      text.textContent = name;
+      // Narrow displays can wrap between words without changing the IO label.
+      for (const word of name.split(/(?=[A-Z])/)) {
+        if (text.childNodes.length) text.append(document.createElement('wbr'));
+        text.append(word);
+      }
       button.append(dot, text);
       button.onpointerenter = ev => {
         if (ev.pointerType !== 'touch' && pinned === null) {
@@ -116,7 +123,7 @@ export function mountBrainView(root: HTMLElement) {
     const byId = new Map(nodes.map(n => [n.node.id, n]));
     const rows = Math.max(...['input', 'hidden', 'output'].map(type => nodes.filter(n => n.node.type === type).length));
     graph.style.setProperty('--rows', String(rows));
-    const links = e.genome.connections.map(c => {
+    const links = e.genome.connections.filter(c => byId.has(c.from) && byId.has(c.to)).map(c => {
       const from = byId.get(c.from)!;
       const to = byId.get(c.to)!;
       const line = document.createElementNS(svgNS, 'line');
@@ -141,7 +148,7 @@ export function mountBrainView(root: HTMLElement) {
           line.style.display = id === null || adjacent ? '' : 'none';
           if (adjacent) details.push(`${from.name} → ${to.name}: ${c.weight.toFixed(3)}${c.enabled ? '' : ' (disabled)'}`);
         }
-        weights.textContent = active ? details.join('   ·   ') || 'No connections' : 'Click or tap to pin. Select again or use All links to clear.';
+        weights.textContent = active ? details.join('   ·   ') || 'No connections' : 'Select a node to pin it. Δ measures change since the last decision.';
         weights.scrollTop = 0;
         graph.classList.toggle('filtered', !!active);
         for (const { node, button } of nodes) button.classList.toggle('focused', id === node.id);
@@ -163,13 +170,23 @@ export function mountBrainView(root: HTMLElement) {
     renderGraph();
   }
   reset.onclick = clear;
+  sensors.onclick = () => {
+    if (!current) return;
+    const wired = sensors.getAttribute('aria-pressed') !== 'true';
+    sensors.setAttribute('aria-pressed', String(wired));
+    buildGraph(current, layout(current.genome, wired));
+    clear();
+  };
   graph.onclick = ev => { if (ev.target === graph) clear(); };
   dialog.querySelector<HTMLButtonElement>('#brain-modal-close')!.onclick = () => dialog.close();
   dialog.onclick = ev => { if (ev.target === dialog) dialog.close(); };
   root.querySelector<HTMLButtonElement>('#open-brain')!.onclick = () => {
     if (!current) return;
     dialog.showModal();
-    buildGraph(current, layout(current.genome));
+    sensors.hidden = current.kind !== 'fish';
+    const wired = current.kind === 'fish' && layout(current.genome, true).length < current.genome.nodes.length;
+    sensors.setAttribute('aria-pressed', String(wired));
+    buildGraph(current, layout(current.genome, wired));
     clear();
   };
 
@@ -180,8 +197,12 @@ export function mountBrainView(root: HTMLElement) {
       graph.replaceChildren();
       renderGraph = renderPreview = () => {};
       if (!e) return;
-      const points = layout(e.genome).map(({ node, col, y }) => ({
-        id: node.id, x: 12 + col * (preview.width / 2 - 12), y: 4 + y * (preview.height - 8),
+      const positions = layout(e.genome, true);
+      const inputs = positions.filter(p => p.col === 0).length;
+      preview.height = Math.max(156, 8 + inputs * 5);
+      const points = positions.map(({ node, col, y }) => ({
+        id: node.id, radius: col === 0 && inputs > 24 ? 2 : 3,
+        x: 12 + col * (preview.width / 2 - 12), y: 4 + y * (preview.height - 8),
       }));
       const byId = new Map(points.map(p => [p.id, p]));
       renderPreview = () => {
@@ -189,6 +210,7 @@ export function mountBrainView(root: HTMLElement) {
         for (const c of e.genome.connections) {
           const a = byId.get(c.from)!;
           const b = byId.get(c.to)!;
+          if (!a || !b) continue;
           ctx.strokeStyle = brainLinkColor(c.enabled, c.weight);
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
@@ -198,9 +220,15 @@ export function mountBrainView(root: HTMLElement) {
         const acts = e.brain.activationMap();
         for (const p of points) {
           ctx.beginPath();
-          ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
-          ctx.fillStyle = brainActivationColor(acts.get(p.id) ?? 0) ?? '#26455c';
+          ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+          ctx.fillStyle = '#17233b';
           ctx.fill();
+          ctx.fillStyle = brainActivationColor(acts.get(p.id) ?? 0) ?? '#506785';
+          ctx.fill();
+          if (p.radius > 2) {
+            ctx.strokeStyle = '#99b5cb';
+            ctx.stroke();
+          }
         }
       };
     },

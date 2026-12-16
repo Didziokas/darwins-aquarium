@@ -65,8 +65,8 @@ function fishGenome(
   outputBias: Record<number, number> = {},
 ): Genome {
   const nodes = [];
-  for (let i = 1; i <= IO.fish.inputs; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = IO.fish.inputs + 1; i <= IO.fish.inputs + IO.fish.outputs; i++) {
+  for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 26; i < 26 + IO.fish.outputs; i++) {
     nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
   }
   return {
@@ -95,18 +95,18 @@ function genomeJson(g: Genome): string {
   return JSON.stringify({ nodes: g.nodes, connections: g.connections, traits: g.traits, appearance: g.appearance });
 }
 
-describe('fish output surface (10 outputs, out buffer, node ids)', () => {
+describe('fish output surface (17 outputs, out buffer, node ids)', () => {
   it('appends seekBodies after the two plant-side seeks', () => {
-    expect(IO.fish.outputs).toBe(10);
-    expect(IO.fish.outputNames.slice(5)).toEqual(['seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed', 'seekBodies']);
+    expect(IO.fish.outputs).toBe(17);
+    expect(IO.fish.outputNames.slice(5, 10)).toEqual(['seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed', 'seekBodies']);
   });
 
-  it('a live fish carries a 10-slot out buffer whose brain covers output nodes 26..35', () => {
+  it('a live fish carries a 17-slot out buffer whose brain covers legacy output nodes 26..35', () => {
     const w = new World(81, { ...QUIET, maxFish: 1 });
     const f = w.spawnFish(320, 100, fishGenome({}, [], {
       26: -100, 27: -100, 28: -100, 29: -100, 30: -100, 31: -100, 32: -100, 33: -100, 34: -100,
     }));
-    expect(f.out.length).toBe(10);
+    expect(f.out.length).toBe(17);
     for (const id of [26, 27, 28, 29, 30, 31, 32, 33, 34, 35]) {
       expect(f.brain.nodeIds, `output node ${id} present`).toContain(id);
     }
@@ -394,7 +394,7 @@ describe('round9: elite spawn toggles', () => {
       let c = 0;
       for (let i = 0; i < n; i++) {
         const g = sig.spawnFish(100 + i * 7, 100).genome;
-        const thrust = g.nodes.find((nd) => nd.id === IO.fish.inputs + 1)!;
+        const thrust = g.nodes.find((nd) => nd.id === 26)!;
         if (thrust.bias === 0.6) c++;
       }
       return c;
@@ -649,7 +649,7 @@ describe('round9: the seek surge is billed by actual displacement', () => {
     expect(f.surfaceChase, 'seek output alone gives no discount').toBe(false);
   });
 
-  it('charges ordinary movement for deep or mixed chases', () => {
+  it('uses the single winning pursuit for the surface discount and charges full cost at depth', () => {
     for (const mixed of [true, false]) {
       const w = new World(95, { ...QUIET, minFish: 0 });
       const y = mixed ? 100 : WORLD_H / 4 + 30;
@@ -661,7 +661,8 @@ describe('round9: the seek surge is billed by actual displacement', () => {
       w.step();
       expect(hunter.lastSpeed).toBeGreaterThan(30);
       const regular = DEFAULT_CONFIG.moveCostK * 0.5 * hunter.mass * hunter.lastSpeed ** 2 / hunter.brain.efficiency * DT;
-      expect(before - hunter.energy).toBeCloseTo(basalCost(hunter.mass, DT, DEFAULT_CONFIG) + regular, 9);
+      expect(hunter.surfaceChase).toBe(mixed); // equal activations: first valid output wins
+      expect(before - hunter.energy).toBeCloseTo(basalCost(hunter.mass, DT, DEFAULT_CONFIG) + (mixed ? regular / 2 : regular), 9);
     }
   });
 

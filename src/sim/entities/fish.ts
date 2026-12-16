@@ -32,6 +32,7 @@ export function makeFish(
     adultSize,
     mass,
     energy: maxEnergy * 0.5,
+    energyHistory: [],
     maxEnergy,
     age: 0,
     // 10x the previous range (60-240 s -> 600-2400 s) per user request.

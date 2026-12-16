@@ -51,7 +51,6 @@ export const FISH_SCORE_VERSION = 3;
 // controller. Bound both the family of related networks and the seek pattern.
 const MAX_PER_FAMILY = 3;
 const MAX_PER_STRATEGY = 3;
-const STRATEGY_COUNT = 128;
 const REFRESH_COUNT = 3;
 const REFRESH_MIN_PER_DIET = 20;
 const FAMILY_DISTANCE = 0.75;
@@ -102,10 +101,11 @@ export function legacyFishScore(score: number): number {
 // for delta inputs. A fresh brain avoids touching any living fish's memory.
 const sensorSamples: ReadonlyArray<Record<string, number>> = [
   { energyFrac: 0.5, depth: 0.5 },
-  { energyFrac: 0.1, depth: 0.1, visFood: 0.9, bearFood: -0.5 },
-  { energyFrac: 0.3, depth: 0.9, visFood: 0.8, visCover: 0.9, plantDx: 0.6, plantDy: 0.3 },
-  { energyFrac: 0.6, depth: 0.8, visPredator: 0.9, visCover: 0.8, bearCover: -0.5 },
-  { energyFrac: 0.9, depth: 0.6, visFood: 0.4, visPredator: 0.2, visCover: 0.1, seedDx: -0.5, seedDy: 0.4 },
+  { energyFrac: 0.1, depth: 0.1, visFood: 0.9, bearFood: -0.5, visDragonfly: 0.9, visSmallFood: 0.4, energyTrend: -0.3 },
+  { energyFrac: 0.3, depth: 0.9, visFood: 0.8, visCover: 0.9, plantDx: 0.6, plantDy: 0.3, visPlant: 0.8, plantEdibleEnergy: 1, plantInReach: 1 },
+  { energyFrac: 0.6, depth: 0.8, visPredator: 0.9, visCover: 0.8, bearCover: -0.5, visThreat: 0.9, threatApproaching: 0.7, recentDamage: 0.5 },
+  { energyFrac: 0.9, depth: 0.6, visFood: 0.4, visPredator: 0.2, visCover: 0.1, seedDx: -0.5, seedDy: 0.4,
+    kinDensity: 0.8, kinHeading: -0.6, bearKin: 0.7, kinProximity: 0.8, ownSpeed: 0.8, visPrey: 0.4, visBody: 0.2 },
 ];
 const encounters = sensorSamples.map(sensors => Float32Array.from(IO.fish.inputNames, name => sensors[name] ?? 0));
 
@@ -130,6 +130,9 @@ export function fishStrategy(genome: Genome): number {
     if (out[8] > 0.5 && diet < DIET_BIN_EDGES[1]) mask |= 16;
     if (out[9] > 0.5 && diet > DIET_BIN_EDGES[0]) mask |= 32;
     if (out[2] > 0.5 && inputs[0] > 0.5) mask |= 64;
+    for (let i = 10; i < out.length; i++) {
+      if (out[i] > 0.5 && (i !== 15 || diet > DIET_BIN_EDGES[0])) mask |= 1 << (i - 3);
+    }
   }
   strategies.set(genome, mask);
   return mask;
@@ -166,12 +169,13 @@ export function admitBroodElite(bin: EliteEntry[], b: Brood): boolean {
 function admitRankedFish(bin: EliteEntry[], genome: Genome, score: number, capacity: number): boolean {
   if (upgradeAncestor(bin, genome, score)) return true;
   const strategy = fishStrategy(genome);
-  const counts = new Uint8Array(STRATEGY_COUNT);
+  // Sparse masks: at most 50 occupants across 16,384 possible strategies.
+  const counts: Record<number, number> = { [strategy]: 0 };
   const relatives = new Set<number>();
   let peer = -1;
   for (let i = 0; i < bin.length; i++) {
     const other = fishStrategy(bin[i].genome);
-    counts[other]++;
+    counts[other] = (counts[other] ?? 0) + 1;
     const distance = compatibilityDistance(genome, bin[i].genome);
     if (distance <= FAMILY_DISTANCE) relatives.add(i);
     if (other === strategy && distance <= ELITE_MIN_DISTANCE
@@ -261,14 +265,14 @@ function mutateSlot(bin: EliteEntry[], slot: number, diet: number, rng: Rng, tra
  * Retain original slot order for the survivors. */
 export function diversifyLegacyBin(bin: EliteEntry[]): void {
   const kept: EliteEntry[] = [];
-  const counts = new Uint8Array(STRATEGY_COUNT);
+  const counts: Record<number, number> = {};
   for (const entry of [...bin].sort((a, b) => b.score - a.score)) {
     const strategy = fishStrategy(entry.genome);
     if (counts[strategy] >= MAX_PER_STRATEGY) continue;
     if (!fitsFamily(kept, entry.genome)) continue;
     if (kept.some(e => fishStrategy(e.genome) === strategy && compatibilityDistance(e.genome, entry.genome) <= ELITE_MIN_DISTANCE)) continue;
     kept.push(entry);
-    counts[strategy]++;
+    counts[strategy] = (counts[strategy] ?? 0) + 1;
   }
   for (let i = bin.length - 1; i >= 0; i--) if (!kept.includes(bin[i])) bin.splice(i, 1);
 }

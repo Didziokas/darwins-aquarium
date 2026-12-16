@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG, PUBLIC_CONFIG, WORLD_H, WORLD_W } from '../src/core/config';
 import { makeRng } from '../src/core/rng';
 import { fishSprite } from '../src/render/sprite-gen';
-import { fishStrategy } from '../src/sim/elites';
 import { CREDIT_TICKS, feedingTicks, shareKill } from '../src/sim/feeding';
 import { offspringGenome } from '../src/sim/genetics';
 import { makeInnovationTracker } from '../src/sim/genome';
@@ -29,7 +28,9 @@ it('sustains tank-born hunters and omnivores without dragonflies', () => {
     for (const f of w.fish) {
       if (f.parentId < 0 || f.preyEnergy <= 0) continue;
       if (f.genome.traits.diet <= 0.67) omnivores.add(f.id);
-      else if (!(fishStrategy(f.genome) & 2)) hunters.add(f.id);
+      // The world has no flies. A dormant or losing fly intent cannot have
+      // supplied any of this fish's observed prey energy.
+      else hunters.add(f.id);
     }
   }
   expect(hunters.size).toBeGreaterThan(1);

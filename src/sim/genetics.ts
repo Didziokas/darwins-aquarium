@@ -1,6 +1,6 @@
 import type { CreatureKind } from '../core/types';
 import type { Genome, InnovationTracker } from './genome';
-import { IO, innovationFor, randomGenome } from './genome';
+import { IO, innovationFor, outputStart, randomGenome } from './genome';
 import { cloneGenome } from './genome';
 import type { Rng } from '../core/rng';
 import { mutateGenome } from './brain/mutation';
@@ -160,7 +160,7 @@ export function bootstrapGenome(
     // baseline forward motion: the thrust output node gets a positive bias so
     // bootstrapped fish swim even with no food stimulus; other outputs untouched
     for (const node of g.nodes) {
-      if (node.id === io.inputs + 1 + 0) {
+      if (node.id === outputStart(type)) {
         node.bias = 0.6;
       }
       if (node.id === 35) node.bias = 0.8;
@@ -202,7 +202,7 @@ export function bootstrapGenome(
     if (c.enabled) reachable.add(c.to);
   }
   for (let i = 0; i < io.outputs; i++) {
-    const outId = io.inputs + 1 + i;
+    const outId = outputStart(type) + i;
     if (!reachable.has(outId)) {
       g.connections.push({
         innovation: innovationFor(tracker, 1, outId),

@@ -42,8 +42,8 @@ const QUIET = {
 /** Static herbivore: no connections (all outputs 0), exact-clone mutation. */
 function overflowParentGenome(): Genome {
   const nodes = [];
-  for (let i = 1; i <= IO.fish.inputs; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = IO.fish.inputs + 1; i <= IO.fish.inputs + IO.fish.outputs; i++) {
+  for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 26; i < 26 + IO.fish.outputs; i++) {
     nodes.push({ id: i, type: 'output' as const, bias: 0 });
   }
   return {
@@ -191,8 +191,8 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
   it('the regular reproduce-output pipeline ignores the overflow cooldown entirely', () => {
     const w = new World(211, { ...QUIET, maxFish: 4 });
     const nodes = [];
-    for (let i = 1; i <= IO.fish.inputs; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-    for (let i = IO.fish.inputs + 1; i <= IO.fish.inputs + IO.fish.outputs; i++) {
+    for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+    for (let i = 26; i < 26 + IO.fish.outputs; i++) {
       nodes.push({ id: i, type: 'output' as const, bias: i === 29 ? 10 : 0 });
     }
     const g: Genome = {
@@ -216,8 +216,8 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
     // carnivore hunter (seekPrey wired high), omnivore victim one bite away
     const hunter = w.spawnFish(600, 200, (() => {
       const nodes = [];
-      for (let i = 1; i <= IO.fish.inputs; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-      for (let i = IO.fish.inputs + 1; i <= IO.fish.inputs + IO.fish.outputs; i++) {
+      for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+      for (let i = 26; i < 26 + IO.fish.outputs; i++) {
         nodes.push({ id: i, type: 'output' as const, bias: i === 32 ? 5 : i === 28 ? -100 : 0 });
       }
       return {
@@ -228,8 +228,8 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
     })());
     const victim = w.spawnFish(604, 200, (() => {
       const nodes = [];
-      for (let i = 1; i <= IO.fish.inputs; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-      for (let i = IO.fish.inputs + 1; i <= IO.fish.inputs + IO.fish.outputs; i++) {
+      for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+      for (let i = 26; i < 26 + IO.fish.outputs; i++) {
         nodes.push({ id: i, type: 'output' as const, bias: 0 });
       }
       return {

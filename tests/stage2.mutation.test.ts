@@ -123,7 +123,7 @@ describe('stage2 mutation: caps', () => {
         conns.push({ from, to, weight: -0.1, innovation: inn++ });
       }
     }
-    return makeGenome('fish', {
+    return makeGenome('plant', {
       inputs: 16,
       outputs: 5,
       hidden,
@@ -146,7 +146,7 @@ describe('stage2 mutation: caps', () => {
   });
 
   it(`a genome below the caps can still reach exactly ${MAX_NODES} nodes via add-node`, () => {
-    const nearCap = makeGenome('fish', {
+    const nearCap = makeGenome('plant', {
       inputs: 16,
       outputs: 5,
       hidden: [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010,

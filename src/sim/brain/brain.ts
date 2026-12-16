@@ -1,5 +1,5 @@
 import type { Genome, InnovationTracker } from '../genome';
-import { brainEfficiency, IO } from '../genome';
+import { brainEfficiency, FISH_EXTRA_START, FISH_OUTPUT_START, OLD_FISH_INPUTS, OLD_FISH_OUTPUTS, IO } from '../genome';
 import { compileNet, evaluateNet } from './neat';
 import type { CompiledNet } from './neat';
 
@@ -47,6 +47,17 @@ export function createBrain(genome: Genome, tracker?: InnovationTracker): Brain 
   const activationArray = new Float32Array(net.order.length);
   const map = new Map<number, number>();
   const hasDelta = net.hasDelta;
+  // Merely loading a pre-expansion brain must not tax it for disconnected
+  // sensors and zero-bias actions. Once recruited they have the normal cost.
+  let costNodes = net.nodeCount;
+  if (genome.type === 'fish') {
+    const active = new Set<number>();
+    for (const c of genome.connections) if (c.enabled) { active.add(c.from); active.add(c.to); }
+    for (const n of genome.nodes) {
+      if (n.id >= FISH_OUTPUT_START + OLD_FISH_OUTPUTS && n.id < FISH_EXTRA_START + IO.fish.inputs - OLD_FISH_INPUTS && !active.has(n.id)
+        && (n.id >= FISH_EXTRA_START || n.bias === 0)) costNodes--;
+    }
+  }
   const brain: Brain = {
     genome,
     prevInputs: hasDelta ? new Float32Array(io.inputs) : null,
@@ -61,7 +72,7 @@ export function createBrain(genome: Genome, tracker?: InnovationTracker): Brain 
     },
     nodeIds: net.order,
     activationArray,
-    efficiency: brainEfficiency(genome.type, net.nodeCount, net.enabledEdgeCount),
+    efficiency: brainEfficiency(genome.type, costNodes, net.enabledEdgeCount),
     nodeCount: net.nodeCount,
     enabledEdgeCount: net.enabledEdgeCount,
     hasDelta,

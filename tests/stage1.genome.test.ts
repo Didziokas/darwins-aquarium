@@ -16,10 +16,11 @@ const ZERO_APPEARANCE: AppearanceGenes = {
 };
 
 describe('stage1 genome: IO contract', () => {
-  it('fish declares exactly 25 inputs / 10 outputs with the contract names', () => {
-    expect(IO.fish.inputs).toBe(25);
-    expect(IO.fish.outputs).toBe(10);
-    expect(IO.fish.inputNames).toEqual([
+  it('the expanded fish interface preserves the original sensor and action order', () => {
+    expect(IO.fish.inputs).toBe(55);
+    expect(IO.fish.outputs).toBe(17);
+    expect(new Set(IO.fish.inputNames).size).toBe(IO.fish.inputs);
+    expect(IO.fish.inputNames.slice(0, 25)).toEqual([
       'visFood', 'visPredator', 'visCover', 'visCoral', 'visMate',
       'bearFood', 'bearPredator', 'bearCover', 'bearCoral', 'bearMate',
       'energyFrac', 'ageFrac', 'ambientDensity', 'localToxicity', 'neighborDensity', 'hiding',
@@ -27,7 +28,7 @@ describe('stage1 genome: IO contract', () => {
       'plantDx', 'plantDy', 'coralDx', 'coralDy', 'depth',
       'seedDx', 'seedDy',
     ]);
-    expect(IO.fish.outputNames).toEqual(['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed', 'seekBodies']);
+    expect(IO.fish.outputNames).toEqual(['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed', 'seekBodies', 'fleeThreat', 'seekKin', 'alignKin', 'avoidCrowd', 'seekMate', 'seekSmallFood', 'brake']);
   });
 
   it('plant declares exactly 8 inputs / 4 outputs with the contract names', () => {
@@ -51,14 +52,14 @@ describe('stage1 genome: IO contract', () => {
 });
 
 describe('stage1 genome: randomGenome', () => {
-  it('fish: node ids are inputs 1..25 and outputs 26..35, no hidden nodes', () => {
+  it('fish: keeps outputs at 26 and puts new sensors after the expanded outputs', () => {
     const g = randomGenome('fish', makeRng(3), makeInnovationTracker());
     expect(g.type).toBe('fish');
     expect(g.speciesId).toBe(0);
     const inputs = g.nodes.filter((n) => n.type === 'input');
     const outputs = g.nodes.filter((n) => n.type === 'output');
-    expect(inputs.map((n) => n.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
-    expect(outputs.map((n) => n.id)).toEqual([26, 27, 28, 29, 30, 31, 32, 33, 34, 35]);
+    expect(inputs.map(n => n.id)).toEqual(Array.from({ length: 55 }, (_, i) => i < 25 ? i + 1 : i + 18));
+    expect(outputs.map(n => n.id)).toEqual(Array.from({ length: 17 }, (_, i) => i + 26));
     expect(g.nodes.some((n) => n.type === 'hidden')).toBe(false);
   });
 
@@ -68,15 +69,15 @@ describe('stage1 genome: randomGenome', () => {
       const keys = new Set<string>();
       for (const c of g.connections) {
         expect(c.from).toBeGreaterThanOrEqual(1);
-        expect(c.from).toBeLessThanOrEqual(25);
+        expect(g.nodes[c.from - 1].type).toBe('input');
         expect(c.to).toBeGreaterThanOrEqual(26);
-        expect(c.to).toBeLessThanOrEqual(35);
+        expect(c.to).toBeLessThanOrEqual(42);
         expect(c.enabled).toBe(true);
         expect(Math.abs(c.weight)).toBeLessThanOrEqual(4);
         keys.add(c.from + '->' + c.to);
       }
       expect(keys.size).toBe(g.connections.length);
-      // sparse initial topology: some but not all of the 125 possible input->output edges
+      // Sparse initial topology leaves headroom for structural evolution.
       expect(g.connections.length).toBeGreaterThan(0);
       expect(g.connections.length).toBeLessThan(125);
     }

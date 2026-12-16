@@ -58,8 +58,8 @@ function fishGenome(
   outputBias: Record<number, number> = {},
 ): Genome {
   const nodes = [];
-  for (let i = 1; i <= IO.fish.inputs; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = IO.fish.inputs + 1; i <= IO.fish.inputs + IO.fish.outputs; i++) {
+  for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+  for (let i = 26; i < 26 + IO.fish.outputs; i++) {
     nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
   }
   return {
@@ -197,15 +197,15 @@ describe('round7 elites: genome-less spawns are elite-derived children (round-21
     const SHARED = 200_000;
     const parent = (sign: number): Genome => {
       const nodes = [];
-      for (let i = 1; i <= IO.fish.inputs; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-      for (let i = IO.fish.inputs + 1; i <= IO.fish.inputs + IO.fish.outputs; i++) {
+      for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
+      for (let i = 26; i < 26 + IO.fish.outputs; i++) {
         nodes.push({ id: i, type: 'output' as const, bias: 0 });
       }
       const connections = [];
       for (let k = 0; k < 10; k++) {
         connections.push({
           innovation: SHARED + k,
-          from: 1 + (k % 8), to: IO.fish.inputs + 1 + (k % IO.fish.outputs),
+          from: 1 + (k % 8), to: 26 + (k % IO.fish.outputs),
           weight: 4 * sign, enabled: true,
         });
       }

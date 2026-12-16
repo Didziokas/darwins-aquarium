@@ -70,10 +70,11 @@ describe('round11: brainEfficiency (logarithmic brain-size efficiency)', () => {
     expect(brainEfficiency('coral', 26, 0)).toBeCloseTo(0.65, 12);
   });
 
-  it('createBrain reports the computed efficiency of the compiled net', () => {
+  it('does not charge metabolism for dormant expansion sensors', () => {
     const g = randomGenome('fish', makeRng(5), makeInnovationTracker());
     const b = createBrain(g);
-    expect(b.efficiency).toBe(brainEfficiency('fish', b.nodeCount, b.enabledEdgeCount));
+    const idle = g.nodes.filter(n => n.id >= 43 && n.type === 'input' && !g.connections.some(c => c.from === n.id && c.enabled));
+    expect(b.efficiency).toBe(brainEfficiency('fish', b.nodeCount - idle.length, b.enabledEdgeCount));
     expect(b.efficiency).toBeGreaterThanOrEqual(0.5);
     expect(b.efficiency).toBeLessThanOrEqual(1.5);
   });
@@ -187,9 +188,8 @@ describe('round11: delta input evaluation', () => {
 describe('round11: compileNet inputSource mapping and malformed id guards', () => {
   it('base inputs map to sensor index id-1, delta inputs to baseInputs+i, others to -1', () => {
     const net = compileNet(deltaFishGenome());
-    // Kahn order: the zero-indegree seeds (1, 27, 10000) ascend first, then
-    // 26 becomes ready once BOTH its incoming edges have been processed
-    expect(net.order).toEqual([1, 27, DELTA_INPUT_ID_START, 26]);
+    // Both sensors precede the disconnected output and the weighted output.
+    expect(net.order).toEqual([1, DELTA_INPUT_ID_START, 27, 26]);
     expect(net.baseInputs).toBe(IO.fish.inputs);
     const srcOf = (id: number): number => net.inputSource[net.slotOf.get(id)!];
     expect(srcOf(1)).toBe(0); // base input 1 -> sensor 0
@@ -201,7 +201,7 @@ describe('round11: compileNet inputSource mapping and malformed id guards', () =
 
   it('a delta id at or beyond the sensor count stays -1 (guarded, never out of bounds)', () => {
     const g = deltaFishGenome();
-    // id 10000 + 25 (fish has 25 base sensors): di == baseInputs -> out of range
+    // di == baseInputs -> out of range
     g.nodes.push({ id: deltaInputNodeId(IO.fish.inputs), type: 'input', bias: 0 });
     // a malformed input id entirely outside both ranges
     g.nodes.push({ id: 9999, type: 'input', bias: 0 });

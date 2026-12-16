@@ -50,13 +50,19 @@ const OUT_FISH_PREY = 6;
 const OUT_FISH_PLANT = 7;
 const OUT_FISH_SEED = 8;
 const OUT_FISH_BODIES = 9;
+const FLEE = 10, SEEK_KIN = 11, ALIGN_KIN = 12, AVOID_CROWD = 13;
+const SEEK_MATE = 14, SEEK_SMALL = 15, BRAKE = 16;
 const OUT_PLANT_REPRO = 1;
 const OUT_PLANT_TOXIN = 2;
 const OUT_PLANT_SEED = 3;
 const OUT_CORAL_LARVAE = 1;
 const OUT_CORAL_STING = 2;
 
-const PREDATOR_SIZE_FACTOR = 1.2;
+/** A threat must be capable of eating this fish. Size alone is not a diet. */
+function threatens(f: Fish, other: Fish): boolean {
+  return !other.hiding && other.id !== f.parentId && canEatFish(other.genome.traits.diet)
+    && other.energy > 0 && other.wounds < healthThreshold(other);
+}
 // Diet gene thresholds: plants are edible below DIET_PLANT_MAX, fish prey above DIET_PREY_MIN.
 const DIET_PLANT_MAX = 0.67;
 const DIET_PREY_MIN = 0.33;
@@ -388,6 +394,8 @@ export class World {
   private foodEatenStamp: Uint32Array;
   private foodEpoch = 0;
   private fishInputs = new Float32Array(IO.fish.inputs);
+  private foodDistances = new Float64Array(5);
+  private foodIds = new Float64Array(5);
   private plantInputs = new Float32Array(IO.plant.inputs);
   private coralInputs = new Float32Array(IO.coral.inputs);
   private ambientScratch: Float32Array;
@@ -1031,6 +1039,7 @@ export class World {
       mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.ventLift); mix(f.heading); mix(f.energy);
       mix(f.autoReproAt); // round-20: overflow-repro cooldown state is sim state
       mix(f.cooldown); mix(f.reproCooldown); mix(f.wounds); mix(f.preyEnergy); mix(f.tissueEnergy);
+      for (const sample of f.energyHistory) mix(sample);
       if (f.bites) for (const hit of f.bites) { mix(hit.id); mix(hit.tick); mix(hit.damage); }
     }
     for (const p of this.plants) {
@@ -1118,6 +1127,10 @@ export class World {
       // never depends on which fish appeared earlier in the array.
       if (f.cooldown > 0) f.cooldown--;
       if (f.reproCooldown > 0) f.reproCooldown--;
+      if ((this.tick + f.id) % (TICK_HZ / 2) === 0) {
+        if (f.energyHistory.length === 7) f.energyHistory.shift();
+        f.energyHistory.push(f.energy / f.maxEnergy);
+      }
       if (f.bites && this.tick - f.lastBiteTick > CREDIT_TICKS) f.bites = undefined;
       this.fishHash.insert(i, f.x, f.y);
     }
@@ -1159,61 +1172,21 @@ export class World {
     }
 
     // 4. movement + drag + bounds every tick, using the last outputs
-    //    (seek steering happens before integration; later locks win heading
-    //    conflicts; order is dragonfly, prey, plant, seed, body)
-    // Hide and plant seeking share candidates. Hide alone only needs local
-    // cover, not every stem in a grazer's much larger foraging range.
-    const seekQueryR = Math.max(this.config.seekRange, this.config.plantSeekRange, MAX_FOLIAGE_RADIUS);
+    //    Only the strongest intention with a valid target can steer or auto-bite.
     const time = this.tick / TICK_HZ;
     for (const f of this.fish) {
       const px = f.x;
       const py = f.y;
-      const out = f.out;
-      const seekOn = out[OUT_FISH_SEEK] > 0.5 && !f.hiding;
-      // gates mirror the applySeek* preconditions so no unneeded scan happens
-      const seekPlants = out[OUT_FISH_PLANT] > 0.5 && f.genome.traits.diet < DIET_PLANT_MAX;
-      let hideCn = -1;
-      let dragFn = -1;
-      let preyQn = -1;
-      let plantPn = -1;
-      let seedSn = -1;
-      if ((seekOn || seekPlants) && plantArr.length > 0) {
-        plantPn = this.queryPlantsSorted(f.x, f.y, seekPlants ? seekQueryR : MAX_FOLIAGE_RADIUS);
-      }
-      if (seekOn && coralArr.length > 0) {
-        hideCn = this.coralHash.queryCount(f.x, f.y, MAX_CORAL_SIZE * 2, this.coralQ);
-      }
-      if (out[OUT_FISH_DRAGON] > 0.5 && foodArr.length > 0) {
-        // dragonflies still lock only inside seekRange; keep the food-hash
-        // query at that radius (the 900 px plant range must not widen it)
-        dragFn = this.foodHash.queryCount(f.x, f.y, this.config.seekRange, this.foodQ);
-      }
-      if (out[OUT_FISH_PREY] > 0.5) {
-        // every diet may seek prey (auto-bite handles the kill); the exact
-        // diet semantics apply at the bite itself
-        preyQn = this.fishHash.queryCount(f.x, f.y, this.config.seekRange, this.fishQ);
-      }
-      if (out[OUT_FISH_SEED] > 0.5 && f.genome.traits.diet <= DIET_PLANT_MAX && seedArr.length > 0) {
-        seedSn = this.seedHash.queryCount(f.x, f.y, this.config.seekRange, this.seedQ);
-      }
-      this.applySeekHide(f, dt, plantPn, hideCn);
-      const lockedDragon = this.applySeekDragonfly(f, dt, dragFn);
-      const lockedPrey = this.applySeekPrey(f, dt, preyQn);
-      const lockedPlant = this.applySeekPlant(f, dt, plantPn);
-      const lockedSeed = this.applySeekSeed(f, dt, seedSn);
-      const lockedBody = out[OUT_FISH_BODIES] > 0.5 && canEatFish(f.genome.traits.diet)
-        && this.applySeekBodies(f, dt);
-      // Only a real surface pursuit gets the discount. Other simultaneous
-      // locks also steer the fish, so mixed chases pay the regular cost.
-      f.surfaceChase = lockedDragon && !lockedPrey && !lockedPlant && !lockedSeed && !lockedBody && f.y <= DRAGONFLY_BAND_BOTTOM;
+      const intent = this.moveIntent(f, dt);
+      f.surfaceChase = intent === OUT_FISH_DRAGON && f.y <= DRAGONFLY_BAND_BOTTOM;
       integrateFish(f, dt, this.config);
-      if (lockedDragon || lockedPrey || lockedPlant || lockedSeed || lockedBody) {
+      if (intent > OUT_FISH_SEEK && intent !== BRAKE && intent !== ALIGN_KIN) {
         // chase surge: direct speed toward the heading on top of the
         // drag-limited physics (quadratic drag caps cruise at ~24 px/s, far
         // too slow to close a chase inside the catch window). Keyed on an
         // actual target lock, not the raw seek output — a seek with no valid
         // target (e.g. a herbivore pinning seekPrey) must not surge.
-        const surge = SEEK_SURGE_SPEED * dt;
+        const surge = SEEK_SURGE_SPEED * dt * f.out[intent];
         const halfX = Math.min(f.size, WORLD_W) / 2;
         const halfY = Math.min(f.size, WORLD_H) / 2;
         f.x = clamp(f.x + Math.cos(f.heading) * surge, halfX, WORLD_W - halfX);
@@ -2604,8 +2577,6 @@ export class World {
     const dy = body.y - f.y;
     const diff = wrapAngle(Math.atan2(dy, dx) - f.heading);
     f.heading = wrapAngle(f.heading + clamp(SEEK_TURN_GAIN * diff, -1, 1) * SEEK_TURN_BOOST * (12 / (6 + f.size)) * dt);
-    f.out[0] = 1;
-    f.out[1] = 0;
     if (dx * dx + dy * dy <= (f.size * 0.8 + 4) ** 2 && f.cooldown === 0 && f.energy > 0 && f.wounds < healthThreshold(f)) {
       this.scavenge(f, body);
     }
@@ -2676,6 +2647,15 @@ export class World {
     }
   }
 
+  /** Shared, allocation-free slots for plant, prey, fly, body and small food. */
+  private senseFood(kind: number, d2: number, bearing: number, id: number): boolean {
+    if (d2 > this.foodDistances[kind] || (d2 === this.foodDistances[kind] && id >= this.foodIds[kind])) return false;
+    this.foodDistances[kind] = d2;
+    this.foodIds[kind] = id;
+    this.fishInputs[26 + 2 * kind] = bearing;
+    return true;
+  }
+
   private thinkFish(f: Fish): void {
     // doubled with the 2x tank (was 24 + vision*116) so relative vision is preserved
     const range = 48 + f.genome.traits.vision * 232;
@@ -2687,6 +2667,12 @@ export class World {
     const diet = f.genome.traits.diet;
     const eatsPlants = diet < DIET_PLANT_MAX;
     const eatsFish = diet > DIET_PREY_MIN;
+    inp.fill(0, 25);
+    this.foodDistances.fill(Infinity);
+    let kin = 0, kinX = 0, kinY = 0, headingX = 0, headingY = 0, kinD2 = Infinity, threats = 0;
+    let threatD2 = Infinity, threatId = Infinity;
+    const biteRange2 = (f.size * 0.8 + 4) ** 2;
+    const mouthful = this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce) * 2 * PLANT_GRAZE_SCALE;
 
     let preyD2 = Infinity; let preyB = 0; let preyId = 0;
     let predD2 = Infinity; let predB = 0; let predId = 0;
@@ -2715,6 +2701,8 @@ export class World {
       if (d2 > range2) continue;
       const dot = dx * cosH + dy * sinH;
       if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
+      if (eatsFish && t.energy > 0) this.senseFood(t.foodKind === 'dragonfly' ? 2 : 4, d2,
+        d2 > 0 ? (dy * cosH - dx * sinH) / Math.sqrt(d2) : 0, t.id);
       if (d2 < preyD2 || (d2 === preyD2 && t.id < preyId)) {
         preyD2 = d2;
         preyId = t.id;
@@ -2728,10 +2716,11 @@ export class World {
         const dx = c.x - f.x;
         const dy = c.y - f.y;
         const d2 = dx * dx + dy * dy;
-        if (d2 > range2 || d2 > preyD2 || (d2 === preyD2 && c.id >= preyId)) continue;
+        if (d2 > range2) continue;
         const dot = dx * cosH + dy * sinH;
         if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
-        if (!this.worthPursuing(f, c, d2)) continue;
+        this.senseFood(3, d2, d2 > 0 ? (dy * cosH - dx * sinH) / Math.sqrt(d2) : 0, c.id);
+        if (d2 > preyD2 || (d2 === preyD2 && c.id >= preyId) || !this.worthPursuing(f, c, d2)) continue;
         preyD2 = d2;
         preyId = c.id;
         preyB = d2 > 0 ? (dy * cosH - dx * sinH) / Math.sqrt(d2) : 0;
@@ -2755,13 +2744,34 @@ export class World {
       // kin/shoal recognition: keep the 5 nearest fish in range regardless of
       // heading, weighted by closeness after the scan
       this.trackKin(f, e, d2);
+      const family = relatedWithin(f, e);
+      if (family) {
+        kin++; kinX += dx; kinY += dy;
+        headingX += Math.cos(e.heading); headingY += Math.sin(e.heading);
+        kinD2 = Math.min(kinD2, d2);
+      }
       const dot = dx * cosH + dy * sinH;
-      if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
+      const visible = d2 === 0 || (dot > 0 && dot * dot >= minCos2 * d2);
+      const inPred = threatens(f, e);
+      // Nearby motion and a recent attacker can also be felt behind the fish.
+      if (inPred && (visible || d2 <= biteRange2 || (e.id === f.lastBiterId && this.tick - f.lastBiteTick < 3 * TICK_HZ))) {
+        threats++;
+        if (d2 < threatD2 || (d2 === threatD2 && e.id < threatId)) {
+          threatD2 = d2; threatId = e.id;
+          inp[43] = d2 > 0 ? clamp(((f.vx - e.vx) * dx + (f.vy - e.vy) * dy) / (60 * Math.sqrt(d2)), -1, 1) : 0;
+          inp[49] = 1 - Math.sqrt(d2) / range;
+          inp[50] = d2 > 0 ? wrapAngle(Math.atan2(dy, dx) - f.heading) / Math.PI : 0;
+        }
+      }
+      if (!visible) continue;
       const inPrey = eatsFish && e.parentId !== f.id && !e.hiding;
-      const inPred = e.size >= PREDATOR_SIZE_FACTOR * f.size && !e.hiding;
       const isMate = e.energy / e.maxEnergy > MATE_ENERGY_FRACTION;
       if (!inPrey && !inPred && !isMate) continue;
       const bearing = d2 > 0 ? (dy * cosH - dx * sinH) / Math.sqrt(d2) : 0;
+      if (inPrey && !family && e.energy > 0 && e.wounds < healthThreshold(e) && this.senseFood(1, d2, bearing, e.id)) {
+        inp[41] = e.size / Math.max(1, f.size + e.size); // equal lengths = 0.5
+        inp[42] = Math.min(1, e.wounds / healthThreshold(e));
+      }
       if (inPrey && (d2 < preyD2 || (d2 === preyD2 && e.id < preyId))) {
         preyD2 = d2;
         preyId = e.id;
@@ -2790,7 +2800,7 @@ export class World {
     // Candidates arrive in ascending array-index order (bitset compaction), so
     // the strict "<" here keeps the old first-in-array-order winner
     const plants = this.plants;
-    const plantSenseR = eatsPlants ? Math.max(range, this.config.plantSeekRange) : range;
+    const plantSenseR = eatsPlants ? Math.max(range, this.config.plantSeekRange, Math.sqrt(biteRange2)) : range;
     const plantSenseR2 = plantSenseR * plantSenseR;
     const pn = this.queryPlantsSorted(f.x, f.y, plantSenseR);
     for (let i = 0; i < pn; i++) {
@@ -2800,6 +2810,8 @@ export class World {
       if (t.toxicity > localTox && rdx * rdx + rdy * rdy <= range2) localTox = t.toxicity;
       const dy = t.y - t.height - f.y;
       const d2 = rdx * rdx + dy * dy;
+      if (eatsPlants && !inp[37] && t.energy > 0 && rdx * rdx <= biteRange2
+        && distToSegmentSq(f.x, f.y, t.x, t.y, t.x, t.y - t.height) <= biteRange2) inp[37] = 1;
       if (d2 > plantSenseR2) continue;
       // closest plant in the (extended) sensing range feeds the plantDx/plantDy
       // directional inputs
@@ -2807,6 +2819,10 @@ export class World {
         plantDirD2 = d2;
         plantDx = rdx;
         plantDy = dy;
+        if (eatsPlants) {
+          inp[35] = mouthful > 0 ? plantBiteEnergy(t, mouthful) / mouthful : 0;
+          inp[36] = t.toxicity;
+        }
       }
       if (d2 > range2) continue;
       // sitting inside the foliage means the plant is felt, not seen: it stays
@@ -2818,6 +2834,7 @@ export class World {
       }
       const bearing = d2 > 0 ? (dy * cosH - rdx * sinH) / Math.sqrt(d2) : 0;
       // Occupied plants remain visible as food, but not as available cover.
+      if (eatsPlants && t.energy > 0) this.senseFood(0, d2, bearing, t.id);
       if ((d2 < coverD2 || (d2 === coverD2 && t.id < coverId)) && !this.shelterFull(this.plantCand[i])) {
         coverD2 = d2;
         coverId = t.id;
@@ -2847,6 +2864,7 @@ export class World {
         coralDirIdx = idx;
         coralDx = dx;
         coralDy = dy;
+        inp[54] = t.toxicity;
       }
       const dot = dx * cosH + dy * sinH;
       if (d2 > 0 && (dot <= 0 || dot * dot < minCos2 * d2)) continue;
@@ -2916,6 +2934,25 @@ export class World {
     // range; +x right, +y down), 0 when no seed is in range
     inp[23] = seedDirD2 === Infinity ? 0 : clamp(seedDx / range, -1, 1);
     inp[24] = seedDirD2 === Infinity ? 0 : clamp(seedDy / range, -1, 1);
+
+    for (let i = 0; i < 5; i++) {
+      const d2 = this.foodDistances[i];
+      inp[25 + 2 * i] = d2 === Infinity ? 0 : 1 - Math.sqrt(d2) / range;
+    }
+    inp[38] = Math.min(1, f.wounds / healthThreshold(f));
+    inp[39] = f.lastBiterId > 0 ? clamp(1 - (this.tick - f.lastBiteTick) / (3 * TICK_HZ), 0, 1) : 0;
+    const history = f.energyHistory;
+    inp[40] = history.length > 1 ? clamp(history[history.length - 1] - history[0], -1, 1) : 0;
+    inp[44] = Math.min(1, f.lastSpeed / 60);
+    inp[45] = Math.min(1, f.cooldown / TICK_HZ);
+    inp[46] = Math.min(1, kin / NEIGHBOR_DENSITY_NORM);
+    if (kin) {
+      inp[47] = kinX || kinY ? wrapAngle(Math.atan2(kinY, kinX) - f.heading) / Math.PI : 0;
+      inp[51] = headingX || headingY ? wrapAngle(Math.atan2(headingY, headingX) - f.heading) / Math.PI : 0;
+      inp[52] = 1 - Math.sqrt(kinD2) / range;
+    }
+    inp[48] = clamp((this.groundY(f.x) - f.y - f.size / 2 - 1) / range, 0, 1);
+    inp[53] = Math.min(1, threats / NEIGHBOR_DENSITY_NORM);
 
     f.brain.think(inp, f.out);
     f.lastActivationTick = this.tick;
@@ -3035,12 +3072,115 @@ export class World {
     c.brain.think(inp, c.out);
   }
 
+  /** Highest activation above threshold wins. If no target is available,
+   * try the next signal. Equal values favor the lower output index. */
+  private moveIntent(f: Fish, dt: number): number {
+    const out = f.out, diet = f.genome.traits.diet, r = this.config.seekRange;
+    let tried = 0;
+    for (;;) {
+      let action = -1, best = 0.5;
+      for (let i = OUT_FISH_SEEK; i < out.length; i++) {
+        if (out[i] > best && !(tried & (1 << i))) { action = i; best = out[i]; }
+      }
+      if (action < 0) return -1;
+      tried |= 1 << action;
+      let valid = false;
+      switch (action) {
+        case OUT_FISH_SEEK:
+          if (!f.hiding) valid = this.applySeekHide(f, dt, this.queryPlantsSorted(f.x, f.y, MAX_FOLIAGE_RADIUS),
+            this.coralHash.queryCount(f.x, f.y, MAX_CORAL_SIZE * 2, this.coralQ));
+          break;
+        case OUT_FISH_DRAGON:
+        case SEEK_SMALL:
+          if (canEatFood(diet) && this.foods.length) {
+            const count = this.foodHash.queryCount(f.x, f.y, r, this.foodQ);
+            valid = action === SEEK_SMALL ? this.seekSmallFood(f, dt, count) : this.applySeekDragonfly(f, dt, count);
+          }
+          break;
+        case OUT_FISH_PREY:
+          valid = this.applySeekPrey(f, dt, this.fishHash.queryCount(f.x, f.y, r, this.fishQ));
+          break;
+        case OUT_FISH_PLANT:
+          if (canEatPlant(diet) && this.plants.length) valid = this.applySeekPlant(f, dt,
+            this.queryPlantsSorted(f.x, f.y, Math.max(r, this.config.plantSeekRange)));
+          break;
+        case OUT_FISH_SEED:
+          if (canEatSeed(diet) && this.seeds.length) valid = this.applySeekSeed(f, dt,
+            this.seedHash.queryCount(f.x, f.y, r, this.seedQ));
+          break;
+        case OUT_FISH_BODIES:
+          valid = canEatFish(diet) && this.applySeekBodies(f, dt);
+          break;
+        case BRAKE: {
+          const factor = Math.max(0, 1 - 8 * best * dt);
+          f.vx *= factor; f.vy *= factor; out[0] = 0;
+          return action;
+        }
+        default: valid = this.socialSteering(f, action, dt);
+      }
+      if (!valid) continue;
+      if (action !== OUT_FISH_SEEK) { out[0] = best; out[1] = 0; }
+      return action;
+    }
+  }
+
+  private steer(f: Fish, dx: number, dy: number, dt: number): boolean {
+    if (dx === 0 && dy === 0) return false;
+    const diff = wrapAngle(Math.atan2(dy, dx) - f.heading);
+    f.heading = wrapAngle(f.heading + clamp(SEEK_TURN_GAIN * diff, -1, 1) * SEEK_TURN_BOOST * (12 / (6 + f.size)) * dt);
+    return true;
+  }
+
+  private seekSmallFood(f: Fish, dt: number, count: number): boolean {
+    let best: Food | undefined, nearest = this.config.seekRange ** 2;
+    for (let i = 0; i < count; i++) {
+      const food = this.foods[this.foodQ[i]];
+      if (food.foodKind === 'dragonfly' || food.energy <= 0) continue;
+      const d2 = (food.x - f.x) ** 2 + (food.y - f.y) ** 2;
+      if (d2 < nearest || (d2 === nearest && (!best || food.id < best.id))) { best = food; nearest = d2; }
+    }
+    // Same bite gate as ordinary food. Steering never consumes a second meal.
+    return !!best && this.steer(f, best.x - f.x, best.y - f.y, dt);
+  }
+
+  private socialSteering(f: Fish, action: number, dt: number): boolean {
+    const range = 48 + f.genome.traits.vision * 232;
+    const count = this.fishHash.queryCount(f.x, f.y, range, this.fishQ);
+    let x = 0, y = 0, nearest = Infinity, id = Infinity;
+    const cos = Math.cos(f.heading), sin = Math.sin(f.heading), cone = Math.cos(this.config.theta) ** 2;
+    for (let i = 0; i < count; i++) {
+      const other = this.fish[this.fishQ[i]];
+      if (other === f || other.energy <= 0 || other.wounds >= healthThreshold(other)) continue;
+      const dx = other.x - f.x, dy = other.y - f.y, d2 = dx * dx + dy * dy;
+      if (d2 > range * range) continue;
+      if (action === FLEE || action === SEEK_MATE) {
+        if (action === FLEE) {
+          const dot = dx * cos + dy * sin;
+          if (!threatens(f, other)) continue;
+          if ((dot <= 0 || dot * dot < cone * d2) && d2 > (f.size * .8 + 4) ** 2
+            && !(other.id === f.lastBiterId && this.tick - f.lastBiteTick < 3 * TICK_HZ)) continue;
+        } else if (other.energy / other.maxEnergy <= MATE_ENERGY_FRACTION) continue;
+        if (d2 < nearest || (d2 === nearest && other.id < id)) {
+          nearest = d2; id = other.id;
+          x = action === FLEE ? -dx : dx; y = action === FLEE ? -dy : dy;
+        }
+      } else if (action === AVOID_CROWD) {
+        const weight = 1 / Math.max(1, d2);
+        x -= dx * weight; y -= dy * weight;
+      } else if ((action === SEEK_KIN || action === ALIGN_KIN) && relatedWithin(f, other)) {
+        if (action === ALIGN_KIN) { x += Math.cos(other.heading); y += Math.sin(other.heading); }
+        else { x += dx; y += dy; }
+      }
+    }
+    return this.steer(f, x, y, dt);
+  }
+
   /**
    * seekHide: steer toward the strongest available plant or coral. Ignore
    * occupied shelters before ranking so a weaker free one can still win.
    */
-  private applySeekHide(f: Fish, dt: number, plantPn: number, coralCn: number): void {
-    if (f.out[OUT_FISH_SEEK] <= 0.5 || f.hiding) return;
+  private applySeekHide(f: Fish, dt: number, plantPn: number, coralCn: number): boolean {
+    if (f.out[OUT_FISH_SEEK] <= 0.5 || f.hiding) return false;
     let bestContrib = 0;
     let bestId = 0;
     let bx = 0;
@@ -3081,14 +3221,15 @@ export class World {
         by = c.y;
       }
     }
-    if (bestContrib <= 0) return;
+    if (bestContrib <= 0) return false;
     const desired = Math.atan2(by - f.y, bx - f.x) - f.heading;
     f.heading = wrapAngle(f.heading + clamp(desired, -0.8 * dt, 0.8 * dt));
+    return true;
   }
 
   /**
    * seekDragonfly: when the output fires, the fish locks onto the nearest
-   * dragonfly — strong proportional turn at a boosted rate, full thrust (the
+   * dragonfly — strong proportional turn at a boosted rate, scaled thrust (the
    * movement speed boost is applied by the caller after integration). Once the
    * target is inside consumption range the fish swallows it directly: no bite
    * output check or bite cost, but normal meal recovery. With seek off,
@@ -3129,8 +3270,6 @@ export class World {
     f.heading = wrapAngle(
       f.heading + clamp(SEEK_TURN_GAIN * diff, -1, 1) * SEEK_TURN_BOOST * (12 / (6 + f.size)) * dt,
     );
-    f.out[0] = 1; // full thrust while chasing
-    f.out[1] = 0;
     const range = f.size * 0.8 + 4;
     if (bestD2 <= range * range && f.cooldown === 0 && f.energy > 0 && f.wounds < healthThreshold(f)) {
       const fd = foods[bestIdx];
@@ -3190,8 +3329,6 @@ export class World {
     f.heading = wrapAngle(
       f.heading + clamp(SEEK_TURN_GAIN * diff, -1, 1) * SEEK_TURN_BOOST * (12 / (6 + f.size)) * dt,
     );
-    f.out[0] = 1; // full thrust while chasing
-    f.out[1] = 0;
     const biteRange = fishReach(f.size, best.size);
     if (!canEatFish(diet) || bestD2 > biteRange * biteRange || f.cooldown > 0
       || f.energy <= 0 || f.wounds >= healthThreshold(f)) return true;
@@ -3255,8 +3392,6 @@ export class World {
     f.heading = wrapAngle(
       f.heading + clamp(SEEK_TURN_GAIN * diff, -1, 1) * SEEK_TURN_BOOST * (12 / (6 + f.size)) * dt,
     );
-    f.out[0] = 1; // full thrust while chasing
-    f.out[1] = 0;
     return true;
   }
 
@@ -3292,8 +3427,6 @@ export class World {
     f.heading = wrapAngle(
       f.heading + clamp(SEEK_TURN_GAIN * diff, -1, 1) * SEEK_TURN_BOOST * (12 / (6 + f.size)) * dt,
     );
-    f.out[0] = 1; // full thrust while chasing
-    f.out[1] = 0;
     return true;
   }
 }
