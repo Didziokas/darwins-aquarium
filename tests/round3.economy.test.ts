@@ -418,7 +418,7 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     expect(f.wounds).toBeCloseTo(1 - 0.2 * DT * 30, 12);
   });
 
-  it('a credited kill pays funded tissue plus half the stores, dumps the other half to water and leaves no corpse', () => {
+  it('a herbivore kill pays funded tissue plus 75% of stores, dumps 25% to water and leaves no corpse', () => {
     const w = new World(607, { ...ISOLATED, maxFish: 3 }); // dummy + killer + victim
     noVents(w);
     spawnParityDummy(w); // killer id 4 -> thinks on step 1
@@ -443,7 +443,7 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     const victimEnergyAtDeath = 0.5 * victim.maxEnergy
       - basalCost(victim.mass, DT, DEFAULT_CONFIG)
       - victimDefenseCost;
-    const gain = 5 + 0.5 * victimEnergyAtDeath;
+    const gain = 5 + 0.75 * victimEnergyAtDeath;
     expect(killer.energy + killer.tissueEnergy).toBeCloseTo(
       killerStart
       - basalCost(killer.mass, DT, DEFAULT_CONFIG)
@@ -451,14 +451,14 @@ describe('round3 predation: damage-only bites, costs and health', () => {
       + gain,
       9,
     );
-    // the other half of the stored energy dissolved into the WATER grid at the
+    // the remaining quarter of stored energy dissolved into the WATER grid at the
     // BOTTOM cell under the death x (groundY - 2; vent-alignment round: death
     // water sinks to the seabed cell), and step 14 is the last grid touch of
     // the tick. The cell stores float32: at a ~29 energy magnitude one ulp is
     // ~2e-6, so the pin tolerates f32 rounding (round-12 fish are larger, so
     // the dumped half is larger than in the round-3 world).
     expect(ambientAt(w.ambient, victim.x, w.groundY(victim.x) - 2))
-      .toBeCloseTo(0.5 * victimEnergyAtDeath, 5);
+      .toBeCloseTo(0.25 * victimEnergyAtDeath, 5);
   });
 
   it('an expired last-biter window does not award the kill (corpse instead of dissolve)', () => {

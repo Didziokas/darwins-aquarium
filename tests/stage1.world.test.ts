@@ -394,8 +394,8 @@ describe('stage1 world: ambient grid', () => {
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    // Expanded brains change the floor immigrants and their nutrient return.
-    expect(seen[2]).toBe(5.542153523009509e-22);
+    // The prey-preference draw changes floor immigrants and their nutrient return.
+    expect(seen[2]).toBe(5.541923301842929e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

@@ -466,16 +466,16 @@ describe('round12: kill rewards — carnivore full, omnivore 65%, herbivore noth
     expect(hunter.preyEnergy).toBe(0);
   });
 
-  it('a carnivore kill pays tissue and half the remaining energy, no corpse', () => {
+  it('a herbivore kill pays tissue and 75% of remaining energy, no corpse', () => {
     const { killer, meals, tissue, carcassEnergy, corpsesAfter } = killRun(3061, 0.9);
-    const expected = meals + tissue + 0.5 * carcassEnergy;
+    const expected = meals + tissue + 0.75 * carcassEnergy;
     expect(killer.foodEnergy).toBeCloseTo(expected, 9);
     expect(corpsesAfter, 'a predation kill dissolves (no corpse)').toBe(0);
   });
 
   it('an omnivore assimilates 65% of the carnivore formula, no corpse', () => {
     const { killer, meals, tissue, carcassEnergy, corpsesAfter } = killRun(3062, 0.5);
-    const expected = meals + (tissue + 0.5 * carcassEnergy) * 0.65;
+    const expected = meals + (tissue + 0.75 * carcassEnergy) * 0.65;
     expect(killer.foodEnergy).toBeCloseTo(expected, 9);
     expect(corpsesAfter).toBe(0);
   });

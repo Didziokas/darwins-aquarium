@@ -393,7 +393,7 @@ describe('round7 elites: performance stats accumulate', () => {
     expect(grazer.foodEnergy).toBeGreaterThan(0);
   });
 
-  it('foodEnergy books the predation kill reward (tissue + half remaining energy)', { timeout: 120_000 }, () => {
+  it('foodEnergy books the herbivore kill reward (tissue + 75% remaining energy)', { timeout: 120_000 }, () => {
     const w = new World(65, { ...QUIET, maxFish: 2, maxPlants: 0 });
     for (const v of [...w.vents]) w.removeVent(v.id);
     const predator = w.spawnFish(320, 180, fishGenome(
@@ -411,7 +411,7 @@ describe('round7 elites: performance stats accumulate', () => {
       w.step();
       if (aliveBefore && !w.fish.includes(prey)) {
         died = true;
-        const gain = prey.tissueEnergy + 0.5 * Math.max(0, prey.energy);
+        const gain = prey.tissueEnergy + 0.75 * Math.max(0, prey.energy);
         expect(mealsBefore).toBeGreaterThan(0);
         expect(predator.foodEnergy - mealsBefore, 'the kill reward is additional to earlier bites').toBeCloseTo(gain, 9);
       }

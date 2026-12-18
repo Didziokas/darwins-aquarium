@@ -76,6 +76,8 @@ export interface Fish {
   lastSpeed: number;
   /** Derived for this tick before metabolism; true only for a focused surface chase. */
   surfaceChase: boolean;
+  /** Recomputed before movement; only an active carnivore lock qualifies. */
+  herbivoreChase: boolean;
   /** Upward speed supplied by vent water (px/s). */
   ventLift: number;
 }

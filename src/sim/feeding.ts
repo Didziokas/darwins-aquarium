@@ -69,8 +69,13 @@ export function biteMeal(attacker: Fish, prey: Fish, cost: number): number {
   return Math.min(prey.energy * 0.045, cost * 1.35) * efficiency;
 }
 
-/** Share funded tissue and half the remaining stores among recent living
- * non-kin fish eaters. The other half of the stores goes to the water. */
+/** The complementary share goes to the water once, regardless of how many
+ * hunters share the kill. Never pay out unfunded body capacity. */
+export function killStoreShare(prey: Fish): number {
+  return prey.genome.traits.diet <= 0.33 ? 0.75 : 0.5;
+}
+
+/** Share funded tissue and the edible stores among recent living non-kin fish eaters. */
 export function shareKill(
   prey: Fish, tick: number, living: ReadonlyMap<number, Fish>,
   award: (f: Fish, amount: number) => void,
@@ -86,7 +91,7 @@ export function shareKill(
     total += hit.damage;
   }
   if (!total) return false;
-  const pool = (prey.tissueEnergy + 0.5 * Math.max(0, prey.energy)) * (prey.genome.traits.diet > 0.67 ? 0.5 : 1);
+  const pool = (prey.tissueEnergy + killStoreShare(prey) * Math.max(0, prey.energy)) * (prey.genome.traits.diet > 0.67 ? 0.5 : 1);
   for (const [f, damage] of credits) {
     const efficiency = f.genome.traits.diet <= 0.67 ? OMNIVORE_FISH_EFFICIENCY : 1;
     award(f, pool * (damage / total) * efficiency);

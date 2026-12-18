@@ -4,6 +4,7 @@ import { makeRng } from '../src/core/rng';
 import { fishSprite } from '../src/render/sprite-gen';
 import { CREDIT_TICKS, feedingTicks, shareKill } from '../src/sim/feeding';
 import { offspringGenome } from '../src/sim/genetics';
+import { moveCost } from '../src/sim/energy';
 import { makeInnovationTracker } from '../src/sim/genome';
 import { World } from '../src/sim/world';
 import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
@@ -104,7 +105,7 @@ describe('predation and recovery', () => {
     a.autoReproAt = b.autoReproAt = 999;
     w.step();
     const meal = a.preyEnergy;
-    const pool = prey.tissueEnergy + prey.energy / 2;
+    const pool = prey.tissueEnergy + 0.75 * prey.energy;
     expect(meal).toBeGreaterThan(0);
     const restored = deserializeWorld(serializeWorld(w));
     w.step();
@@ -132,7 +133,7 @@ describe('predation and recovery', () => {
     prey.tissueEnergy = 7;
     shareKill(prey, CREDIT_TICKS + 1, living, (f, gain) => { f.foodEnergy += gain; });
     expect(a.foodEnergy).toBeCloseTo(3 * b.foodEnergy);
-    expect(a.foodEnergy + b.foodEnergy).toBeCloseTo(7 + prey.energy / 2);
+    expect(a.foodEnergy + b.foodEnergy).toBeCloseTo(7 + 0.75 * prey.energy);
     expect(kin.foodEnergy).toBe(0);
   });
 
@@ -153,5 +154,38 @@ describe('predation and recovery', () => {
     const strong = feedingTicks(giant, giant.size);
     giant.genome.traits.biteForce = 0;
     expect(feedingTicks(giant, giant.size)).toBeLessThan(strong);
+  });
+});
+
+describe('evolved prey choice', () => {
+  it.each([[1, 0.9, 0.33, true], [0, 0.1, 0.9, false], [0.5, 0.9, 0.1, false]])(
+    'ranks exposed targets at preference %s without extending reach', (pref, near, far, discounted) => {
+      const w = new World(501, quiet);
+      const hunter = w.spawnFish(300, 200, genome(0, 0.9, 0, 32));
+      hunter.out[6] = 1;
+      hunter.genome.traits.preyPreference = pref;
+      const a = w.spawnFish(313, 200, genome(0, near));
+      const b = w.spawnFish(300, 215, genome(0, far));
+      w.step();
+      expect(hunter.herbivoreChase).toBe(discounted);
+      expect(a.wounds > 0).toBe(pref === 0.5);
+      expect(b.wounds).toBe(0);
+      const full = moveCost({ ...hunter, herbivoreChase: false }, 1, DEFAULT_CONFIG);
+      expect(full).toBeGreaterThan(0);
+      expect(moveCost(hunter, 1, DEFAULT_CONFIG)).toBeCloseTo(full * (discounted ? 0.75 : 1), 10);
+      a.x = b.x = 1000;
+      w.step();
+      expect(hunter.herbivoreChase).toBe(false);
+    });
+
+  it('restores legacy nearest-first choice and preserves an evolved preference', () => {
+    const w = new World(502, quiet);
+    const f = w.spawnFish(300, 200, genome(0.5));
+    delete f.genome.traits.preyPreference;
+    expect(deserializeWorld(serializeWorld(w)).fish[0].genome.traits.preyPreference).toBe(0.5);
+    f.genome.traits.preyPreference = 0.87;
+    f.genome.traits.mutation = 0;
+    expect(offspringGenome(f.genome, null, w.rng, w.innovation).traits.preyPreference).toBe(0.87);
+    expect(deserializeWorld(serializeWorld(w)).fish[0].genome.traits.preyPreference).toBe(0.87);
   });
 });

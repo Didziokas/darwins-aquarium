@@ -18,7 +18,7 @@ export function lightAt(y: number, config: WorldConfig): number {
 export function moveCost(f: Fish, dt: number, config: WorldConfig): number {
   const eta = f.brain.efficiency;
   const cost = (config.moveCostK * (1 / eta) * 0.5 * f.mass * f.lastSpeed * f.lastSpeed) * dt;
-  return f.surfaceChase ? cost * 0.5 : cost;
+  return f.surfaceChase ? cost * 0.5 : f.herbivoreChase ? cost * 0.75 : cost;
 }
 
 /** P_basal = basal * m^0.75 over dt. */

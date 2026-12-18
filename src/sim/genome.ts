@@ -22,6 +22,8 @@ export interface TraitGenes {
   defense: number;
   /** 0..1 mutation level: 0 = all children clones, 0.5 = current rates, 1 = 2x rates. */
   mutation: number;
+  /** 0 favors carnivore prey, 0.5 nearest, 1 favors herbivores. */
+  preyPreference?: number;
 }
 export interface AppearanceGenes {
   hue: number;            // 0..1 selects palette family
@@ -207,7 +209,7 @@ export function brainEfficiency(kind: CreatureKind, nodeCount: number, enabledEd
   return Math.min(1.5, Math.max(0.5, eta));
 }
 
-export const TRAIT_KEYS: readonly Exclude<keyof TraitGenes, 'efficiency'>[] = ['size', 'toxicity', 'resistance', 'vision', 'repro', 'reproEnergy', 'young', 'lifespan', 'diet', 'biteForce', 'defense', 'mutation'];
+export const TRAIT_KEYS: readonly Exclude<keyof TraitGenes, 'efficiency'>[] = ['size', 'toxicity', 'resistance', 'vision', 'repro', 'reproEnergy', 'young', 'lifespan', 'diet', 'biteForce', 'defense', 'mutation', 'preyPreference'];
 
 /**
  * Trait defaults for saves written before a trait existed (validated saves
@@ -223,6 +225,7 @@ export const TRAIT_DEFAULTS: Partial<Record<Exclude<keyof TraitGenes, 'efficienc
   young: 0,
   defense: 1,
   mutation: 0.5,
+  preyPreference: 0.5,
 };
 export const APPEARANCE_KEYS: readonly (keyof AppearanceGenes)[] = [
   'hue', 'bodyDepth', 'taper', 'tailKind', 'tailLen', 'dorsal', 'finSize',
@@ -273,10 +276,10 @@ export function randomGenome(type: CreatureKind, rng: Rng, tracker: InnovationTr
     }
   }
   const traits = {} as TraitGenes;
-  // mutation is the last TRAIT_KEY and starts at the historical 1x rate
-  // without consuming an RNG draw, so the rest of the genome stream is
-  // unchanged from the pre-mutation-gene worlds.
-  for (const key of TRAIT_KEYS) traits[key] = key === 'mutation' ? 0.5 : rng.next();
+  // Mutation starts at 1x; only fish draw a prey preference.
+  for (const key of TRAIT_KEYS) {
+    traits[key] = key === 'mutation' || (key === 'preyPreference' && type !== 'fish') ? 0.5 : rng.next();
+  }
   const appearance = {} as AppearanceGenes;
   for (const key of APPEARANCE_KEYS) appearance[key] = rng.next();
   return { type, nodes, connections, traits, appearance, speciesId: 0 };

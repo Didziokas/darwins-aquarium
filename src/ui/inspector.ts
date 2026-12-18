@@ -63,6 +63,8 @@ function showGenes(grid: HTMLElement, e: Creature): void {
     const kind = diet <= 0.33 ? 'herbivore' : diet <= 0.67 ? 'omnivore' : 'carnivore';
     row('diet', `${kind} · ${diet.toFixed(2)}`);
     row('bite force', traits.biteForce);
+    const pref = traits.preyPreference ?? 0.5;
+    row('prey preference', `${pref === 0.5 ? 'nearest' : pref > 0.5 ? 'herbivores' : 'carnivores'} · ${pref.toFixed(2)}`);
     row('defense', traits.defense);
     row('repro energy', traits.reproEnergy);
     row('young', `${2 + Math.round(young * 2)} · ${young.toFixed(2)}`);

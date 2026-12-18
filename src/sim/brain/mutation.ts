@@ -54,8 +54,8 @@ export function discardPlantMutation(parent: Genome, rng: Rng): boolean {
     cursor = (cursor + INC) | 0;
   if (uniformAt(cursor = (cursor + INC) | 0) < REMOVE_NODE_PROB * s && parent.nodes.some(n => n.type !== 'hidden'))
     cursor = (cursor + INC) | 0;
-  // Plants skip the fish-only mutation trait.
-  const genes = TRAIT_KEYS.length - 1 + APPEARANCE_KEYS.length;
+  // Plants skip the fish-only mutation and prey preference traits.
+  const genes = TRAIT_KEYS.length - 2 + APPEARANCE_KEYS.length;
   for (let i = 0; i < genes; i++) {
     cursor = (cursor + INC) | 0;
     if (uniformAt(cursor) < GENE_MUTATE_PROB * s) cursor = skipNormal(cursor);
@@ -96,14 +96,14 @@ export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker, sc
   for (const k of TRAIT_KEYS) {
     // the mutation gene is a fish life-history trait; flora keep the 0.5
     // baseline (skip before the draw so their historical RNG stream is intact)
-    if (k === 'mutation' && g.type !== 'fish') continue;
+    if ((k === 'mutation' || k === 'preyPreference') && g.type !== 'fish') continue;
     if (rng.next() < prob(GENE_MUTATE_PROB)) {
       const delta = rng.gauss(0, GENE_MUTATE_SD * s);
       if (k === 'size' && g.type === 'fish') {
         // Keep mutations meaningful even after a lineage outgrows the founders.
         g.traits.size = Math.max(0, g.traits.size + delta * Math.max(1, g.traits.size));
       } else {
-        g.traits[k] = clamp(g.traits[k] + delta, 0, 1);
+        g.traits[k] = clamp((g.traits[k] ?? 0.5) + delta, 0, 1);
       }
     }
   }

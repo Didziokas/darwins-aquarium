@@ -621,6 +621,7 @@ function validateFish(raw: unknown, i: number, legacy: boolean, expand: boolean)
     idleTime: o.idleTime === undefined ? 0 : nonNegNum(o.idleTime, 'fish[' + i + '].idleTime'),
     lastSpeed: o.lastSpeed === undefined ? 0 : nonNegNum(o.lastSpeed, 'fish[' + i + '].lastSpeed'),
     surfaceChase: false, // recomputed from live targets before each movement bill
+    herbivoreChase: false,
     ventLift: o.ventLift === undefined ? 0 : Math.min(MAX_LIFT_SPEED, nonNegNum(o.ventLift, 'fish[' + i + '].ventLift')),
     // Lifetime perf stats postdate v5 saves; default them to a clean slate.
     distance,

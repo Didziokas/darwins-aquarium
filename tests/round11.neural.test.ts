@@ -87,7 +87,8 @@ describe('round11: the legacy efficiency trait is gone', () => {
     expect((TRAIT_KEYS as readonly string[]).includes('efficiency')).toBe(false);
     expect(TRAIT_KEYS).toContain('defense');
     expect(TRAIT_KEYS).toContain('mutation');
-    expect(TRAIT_KEYS).toHaveLength(12);
+    expect(TRAIT_KEYS).toContain('preyPreference');
+    expect(TRAIT_KEYS).toHaveLength(13);
   });
 
   it('randomGenome emits no efficiency value at all (the key is absent)', () => {

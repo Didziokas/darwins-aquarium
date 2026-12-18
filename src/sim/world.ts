@@ -30,7 +30,7 @@ import {
 } from './entities/plant';
 import { DRAGONFLY_DECAY, DRAGONFLY_DEPLETED, makeDragonfly, makeWorm } from './entities/food';
 import { integrateFish, SpatialHash, StemIndex, wrapAngle } from './physics';
-import { biteMeal, CREDIT_TICKS, feedingTicks, fishReach, fundTissue, grazingCost, healthThreshold, shareKill, wound } from './feeding';
+import { biteMeal, CREDIT_TICKS, feedingTicks, fishReach, fundTissue, grazingCost, healthThreshold, killStoreShare, shareKill, wound } from './feeding';
 import { applyVentLift, VENT_HALF_WIDTH } from './vent';
 import {
   ambientAdd, ambientAt, basalCost, basalMultiplier, groundAdd, groundAt, lightAt, moveCost,
@@ -1177,6 +1177,7 @@ export class World {
     for (const f of this.fish) {
       const px = f.x;
       const py = f.y;
+      f.herbivoreChase = false;
       const intent = this.moveIntent(f, dt);
       f.surfaceChase = intent === OUT_FISH_DRAGON && f.y <= DRAGONFLY_BAND_BOTTOM;
       integrateFish(f, dt, this.config);
@@ -2033,7 +2034,7 @@ export class World {
         // the remainder dissolves into the bottom water cell under the death
         // x — mid-water dumps showed up as vertical green columns unrelated
         // to the vents
-        ambientAdd(this.ambient, f.x, this.groundY(f.x) - 2, 0.5 * Math.max(0, f.energy));
+        ambientAdd(this.ambient, f.x, this.groundY(f.x) - 2, (1 - killStoreShare(f)) * Math.max(0, f.energy));
       } else {
         // Idle removals and uncredited wound kills retain the debris path:
         // a kin kill must not become a second way to collect a kill reward.
@@ -3288,7 +3289,7 @@ export class World {
   }
 
   /**
-   * Reacquire the nearest exposed prey on every movement step. Filtering
+   * Reacquire the highest-ranked exposed prey on every movement step. Filtering
    * before ranking prevents a hidden neighbor from steering a hunter or
    * blocking pursuit of a farther visible target. Only fish eaters auto-bite.
    */
@@ -3296,6 +3297,11 @@ export class World {
     if (this.lastOut(f, OUT_FISH_PREY) <= 0.5) return false;
     const seekR2 = this.config.seekRange * this.config.seekRange;
     const diet = f.genome.traits.diet;
+    // At either extreme the preferred prey counts as 20% closer. Keep
+    // physical distance for both range gates; neutral preserves nearest-first.
+    const bias = canEatFish(diet) ? (f.genome.traits.preyPreference ?? 0.5) - 0.5 : 0;
+    const preferred = (1 - 0.4 * Math.abs(bias)) ** 2;
+    let bestRank = Infinity;
     let best: Fish | undefined;
     let bestD2 = Infinity;
     let bestIdx = -1;
@@ -3318,7 +3324,10 @@ export class World {
       if (d2 > seekR2) continue; // out of seek range: no lock, no surge
       // Automatic pursuit should not trap a family chasing its own litter.
       if (canEatFish(diet) && relatedWithin(f, e)) continue;
-      if (d2 < bestD2 || (d2 === bestD2 && idx < bestIdx)) {
+      const favor = bias > 0 ? e.genome.traits.diet <= DIET_PREY_MIN : bias < 0 && e.genome.traits.diet > DIET_PLANT_MAX;
+      const rank = favor ? d2 * preferred : d2;
+      if (rank < bestRank || (rank === bestRank && idx < bestIdx)) {
+        bestRank = rank;
         bestD2 = d2;
         bestIdx = idx;
         best = e;
@@ -3329,6 +3338,7 @@ export class World {
     f.heading = wrapAngle(
       f.heading + clamp(SEEK_TURN_GAIN * diff, -1, 1) * SEEK_TURN_BOOST * (12 / (6 + f.size)) * dt,
     );
+    f.herbivoreChase = diet > DIET_PLANT_MAX && best.genome.traits.diet <= DIET_PREY_MIN;
     const biteRange = fishReach(f.size, best.size);
     if (!canEatFish(diet) || bestD2 > biteRange * biteRange || f.cooldown > 0
       || f.energy <= 0 || f.wounds >= healthThreshold(f)) return true;

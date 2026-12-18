@@ -208,11 +208,11 @@ describe('round13 kin rule: related fish-eater kills', () => {
       .toBeCloseTo(0, 9);
   });
 
-  it('an unrelated unfed adult pays only half its remaining energy, no corpse', () => {
+  it('an unrelated unfed herbivore pays 75% of its remaining energy, no corpse', () => {
     const { w, killer, victim } = killRig(3421, { diet: 0.9 }, false);
     expect(relatedWithin(killer, victim), 'rig sanity: unrelated').toBe(false);
     expect(w.fish.includes(victim)).toBe(false);
-    const gain = 0.5 * victimEnergyAtDeath(victim);
+    const gain = 0.75 * victimEnergyAtDeath(victim);
     expect(killer.foodEnergy, 'the full carnivore kill reward').toBeCloseTo(gain, 9);
     expect(killer.energy + killer.tissueEnergy)
       .toBeCloseTo(
@@ -220,8 +220,8 @@ describe('round13 kin rule: related fish-eater kills', () => {
         9,
       );
     expect(w.corpses, 'a rewarded kill leaves no corpse').toHaveLength(0);
-    expect(ambientAt(w.ambient, victim.x, w.groundY(victim.x) - 2), 'the other half dissolved into the bottom cell')
-      .toBeCloseTo(0.5 * victimEnergyAtDeath(victim), 5);
+    expect(ambientAt(w.ambient, victim.x, w.groundY(victim.x) - 2), 'the other quarter dissolved into the bottom cell')
+      .toBeCloseTo(0.25 * victimEnergyAtDeath(victim), 5);
   });
 
   it('a pre-adult kill pays only stored energy, not an adult body', () => {
@@ -244,22 +244,22 @@ describe('round13 kin rule: related fish-eater kills', () => {
     killer.energy = 0.5 * killer.maxEnergy;
     victim.energy = 0.5 * victim.maxEnergy;
     expect(relatedWithin(killer, victim), 'rig sanity: unrelated').toBe(false);
-    const oldReward = 0.5 * victim.maxEnergy + 0.5 * victimEnergyAtDeath(victim);
     w.step();
+    const stored = victimEnergyAtDeath(victim); // basal uses the grown mass on this tick
     expect(w.fish.includes(victim), 'the newborn died of the bite').toBe(false);
     expect(victim.size, 'rig sanity: the victim never reached adult size')
       .toBeLessThan(victim.adultSize);
     expect(killer.foodEnergy, 'pre-adults pay stored energy only')
-      .toBeCloseTo(0.5 * victimEnergyAtDeath(victim), 9);
+      .toBeCloseTo(0.75 * stored, 9);
     // the fabricated adult-body half is gone entirely
-    expect(killer.foodEnergy).toBeLessThan(oldReward - 0.49 * victim.maxEnergy);
+    expect(killer.foodEnergy).toBeLessThan(stored);
   });
 
   it('an unrelated omnivore kill pays 65% of the reward, no corpse', () => {
     const { w, killer, victim } = killRig(3422, { diet: 0.5 }, false);
     expect(relatedWithin(killer, victim), 'rig sanity: unrelated').toBe(false);
     expect(w.fish.includes(victim)).toBe(false);
-    const gain = 0.5 * victimEnergyAtDeath(victim) * 0.65;
+    const gain = 0.75 * victimEnergyAtDeath(victim) * 0.65;
     expect(killer.foodEnergy).toBeCloseTo(gain, 9);
     expect(killer.energy + killer.tissueEnergy)
       .toBeCloseTo(
