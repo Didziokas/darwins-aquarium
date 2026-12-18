@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { TICK_HZ } from '../src/core/config';
 import { makeRng } from '../src/core/rng';
 import { makeFish } from '../src/sim/entities/fish';
 import { admitBroodElite, admitFishElite, broodScore, dietBin, eliteAdmit, eliteScore, ELITE_BIN_MAX, fishStrategy, pickFishParent, travelCredit, type EliteEntry } from '../src/sim/elites';
@@ -17,6 +18,55 @@ function contender(output: number) {
   fish.foodEnergy = fish.maxEnergy;
   return fish;
 }
+
+describe('stored elite score decay', () => {
+  const empty = { maxFish: 0, maxPlants: 0, maxCorals: 0, maxFoods: 0 };
+
+  it('ages all eight archives across a reload, without promoting negative scores or converting proven entries to refresh slots', () => {
+    const w = new World(510, empty);
+    for (const bins of [w.elites, w.broodElites]) {
+      for (const [i, bin] of bins.entries()) {
+        const { genome } = contender(32);
+        genome.traits.diet = [0.1, 0.5, 0.9][i];
+        bin.push({ genome, score: 80 });
+      }
+    }
+    w.plantElites.push({ genome: makeGenome('plant', { inputs: 8, outputs: 4, conns: [] }), score: 80 });
+    w.plantElites.push({ genome: w.plantElites[0].genome, score: -5 });
+    w.coralElites.push({ genome: makeGenome('coral', { inputs: 5, outputs: 3, conns: [] }), score: 80 });
+    w.elites[1].push({ genome: contender(31).genome, score: 0 }, { genome: contender(34).genome, score: Number.MIN_VALUE });
+    for (let t = 0; t < TICK_HZ - 1; t++) w.step();
+    expect(w.elites[0][0].score).toBe(80);
+    const restored = deserializeWorld(serializeWorld(w));
+    for (let t = w.tick; t < 60 * TICK_HZ; t++) { w.step(); restored.step(); }
+    const scores = (world: World) => [...world.elites, ...world.broodElites, world.plantElites, world.coralElites]
+      .map(bin => bin.map(entry => entry.score));
+    expect(scores(restored)).toEqual(scores(w));
+    for (const [score] of scores(w)) expect(score).toBeCloseTo(79.2, 9);
+    expect(w.plantElites[1].score).toBeLessThan(-5);
+    expect(w.elites[1][1].score).toBe(0);
+    expect(w.elites[1][2].score).toBeGreaterThan(0);
+  });
+
+  it('lets a newer descendant replace a stale record and pass its traits to immigrants', () => {
+    const w = new World(511, { minFish: 0, maxPlants: 0, maxCorals: 0 });
+    const bin = w.elites[1];
+    bin.push({ genome: contender(32).genome, score: 30.001 });
+    const child = w.spawnImmigrantFish(1);
+    child.genome.traits.mutation = 0;
+    child.genome.traits.vision = 0.875;
+    child.age = 120;
+    child.foodEnergy = child.maxEnergy;
+    w.fish.length = 0;
+    expect(admitFishElite(bin, child)).toBe(false);
+    for (let i = 0; i < TICK_HZ; i++) w.step();
+    expect(eliteScore(child)).toBe(30);
+    expect(admitFishElite(bin, child)).toBe(true);
+    expect(bin[0].score).toBe(30);
+    expect(bin[0].lineId).toBe(child.genome.eliteOrigin);
+    expect(w.spawnImmigrantFish(1).genome.traits.vision).toBe(0.875);
+  });
+});
 
 describe('single-elite descent', () => {
   it('lets a distant descendant improve the current score by a fraction after reloading', () => {

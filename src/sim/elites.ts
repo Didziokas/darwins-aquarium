@@ -19,6 +19,24 @@ export interface EliteEntry {
   lineId?: number;
 }
 
+// Compound to 1% loss per simulated minute. Age stored scores in place so
+// admission, parent selection, refresh and saves all see the same ranking.
+const SECOND_RETENTION = 0.99 ** (1 / 60);
+const PLANT_TOXICITY_PENALTY = 40;
+
+export function decayEliteScores(bin: EliteEntry[]): void {
+  for (const entry of bin) {
+    if (entry.score > 0) {
+      // Exactly zero is reserved for unproven variants, never aged winners.
+      entry.score = Math.max(Number.MIN_VALUE, entry.score * SECOND_RETENTION);
+    } else if (entry.score < 0) {
+      // A toxic plant can start negative. Age toward the lowest possible
+      // plant score rather than improving its rank by approaching zero.
+      entry.score -= Math.max(0, entry.score + PLANT_TOXICITY_PENALTY) * (1 - SECOND_RETENTION);
+    }
+  }
+}
+
 /** Compare only within the original archive (including diet and score type).
  * A line can have multiple generations alive: always beat its CURRENT score. */
 function upgradeAncestor(bin: EliteEntry[], genome: Genome, score: number): boolean {
@@ -306,7 +324,7 @@ export function plantEliteScore(
   toxicity: number,
 ): number {
   return 1.5 * age + 30 * offspring + 0.5 * maxHeightReached + 2 * seedsDropped
-    - 40 * toxicity;
+    - PLANT_TOXICITY_PENALTY * toxicity;
 }
 
 /** Coral elite score: survival, spread and stature. */

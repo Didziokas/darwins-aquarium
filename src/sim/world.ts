@@ -14,7 +14,7 @@ import {
 } from './genetics';
 import {
   ADULT_SECONDS, BROOD_BIN_MAX, ELITE_BIN_MAX, admitBroodElite,
-  DIET_BIN_CENTERS, admitFishElite, coralEliteScore, dietBin, eliteAdmit, pickFishParent, plantEliteScore,
+  DIET_BIN_CENTERS, admitFishElite, coralEliteScore, decayEliteScores, dietBin, eliteAdmit, pickFishParent, plantEliteScore,
   REFRESH_IMMIGRANTS, refreshWeakestFish, travelCredit,
 } from './elites';
 import type { Brood, EliteEntry } from './elites';
@@ -1114,6 +1114,15 @@ export class World {
     //    cooldowns are decremented inside the later per-entity loops
     //    that first read them — movement/metabolism — one decrement per tick)
     this.tick++;
+
+    // The saved world clock schedules aging, including after a reload. Do
+    // this before this tick's immigrants and newly earned archive entries.
+    if (this.tick % TICK_HZ === 0) {
+      for (const bin of this.elites) decayEliteScores(bin);
+      for (const bin of this.broodElites) decayEliteScores(bin);
+      decayEliteScores(this.plantElites);
+      decayEliteScores(this.coralElites);
+    }
 
     // 2. perception: rebuild the spatial indexes (entity ARRAY indices —
     //    stable until the end-of-step death splices, which run after every
