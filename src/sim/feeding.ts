@@ -5,7 +5,9 @@ import { relatedWithin } from './genetics';
 export const CREDIT_TICKS = 5 * TICK_HZ;
 export const PREY_FOCUS_TICKS = 3 * TICK_HZ;
 export const OMNIVORE_FISH_EFFICIENCY = 0.65;
-export const TISSUE_CAP = 0.75;
+/** Fractions of adult capacity. Only a live kill can recover the full reserve. */
+export const TISSUE_CAP = 1.5;
+export const CORPSE_TISSUE_CAP = 0.75;
 const TISSUE_SHARE = 0.2;
 
 /** Only positive, non-scavenged meal proceeds can build tissue. Costs have
@@ -93,7 +95,10 @@ export function shareKill(
     total += hit.damage;
   }
   if (!total) return false;
-  const pool = (prey.tissueEnergy + killStoreShare(prey) * Math.max(0, prey.energy)) * (prey.genome.traits.diet > 0.67 ? 0.5 : 1);
+  // Carnivore prey yield less stomach energy, but their earned tissue is
+  // just as valuable as that of any other fish. Split a single funded pool.
+  const stores = killStoreShare(prey) * Math.max(0, prey.energy);
+  const pool = prey.tissueEnergy + (prey.genome.traits.diet > 0.67 ? stores * 0.5 : stores);
   for (const [f, damage] of credits) {
     const efficiency = f.genome.traits.diet <= 0.67 ? OMNIVORE_FISH_EFFICIENCY : 1;
     award(f, pool * (damage / total) * efficiency);

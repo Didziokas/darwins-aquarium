@@ -30,7 +30,10 @@ import {
 } from './entities/plant';
 import { DRAGONFLY_DECAY, DRAGONFLY_DEPLETED, makeDragonfly, makeWorm } from './entities/food';
 import { integrateFish, SpatialHash, StemIndex, wrapAngle } from './physics';
-import { biteMeal, CREDIT_TICKS, feedingTicks, fishReach, fundTissue, grazingCost, healthThreshold, killStoreShare, PREY_FOCUS_TICKS, shareKill, wound } from './feeding';
+import {
+  biteMeal, CORPSE_TISSUE_CAP, CREDIT_TICKS, feedingTicks, fishReach, fundTissue, grazingCost,
+  healthThreshold, killStoreShare, PREY_FOCUS_TICKS, shareKill, wound,
+} from './feeding';
 import { applyVentLift, VENT_HALF_WIDTH } from './vent';
 import {
   ambientAdd, ambientAt, basalCost, basalMultiplier, groundAdd, groundAt, lightAt, moveCost,
@@ -2050,7 +2053,10 @@ export class World {
         // Idle removals and uncredited wound kills retain the debris path:
         // a kin kill must not become a second way to collect a kill reward.
         const natural = f.energy <= 0 || f.age > f.lifespan;
-        const energy = Math.max(0, f.energy) + f.tissueEnergy;
+        const tissue = Math.min(f.tissueEnergy, CORPSE_TISSUE_CAP * f.maxEnergy);
+        // Tissue beyond the scavenging limit returns to the water once.
+        if (f.tissueEnergy > tissue) ambientAdd(this.ambient, f.x, this.groundY(f.x) - 2, f.tissueEnergy - tissue);
+        const energy = Math.max(0, f.energy) + tissue;
         const edible = natural && energy > 0;
         this.corpses.push({
           id: this.nextId++, kind: 'corpse', x: f.x, y: f.y, energy, age: 0,

@@ -81,18 +81,50 @@ describe('fish bodies', () => {
     loaded.step();
     expect(loaded.corpses[0].energy).toBeCloseTo(0.2);
     const before = f.tissueEnergy;
-    const meal = 5 * f.maxEnergy;
+    const meal = 8 * f.maxEnergy;
     const available = fundTissue(f, meal, 0);
-    expect(f.tissueEnergy).toBe(0.75 * f.maxEnergy);
+    expect(f.tissueEnergy).toBe(1.5 * f.maxEnergy);
     expect(available + f.tissueEnergy).toBeCloseTo(meal + before, 9);
     expect(fundTissue(f, 5, 0)).toBe(5);
     const full = deserializeWorld(serializeWorld(w));
+    expect(full.fish[0].tissueEnergy).toBe(1.5 * f.maxEnergy);
+    full.ambient.values.fill(0);
     full.fish[0].energy = 0;
     full.step();
     expect(full.corpses[0].energy).toBe(0.75 * f.maxEnergy);
+    expect(full.corpses[0].body!.initialEnergy).toBe(0.75 * f.maxEnergy);
+    expect(full.ambient.values.reduce((sum, value) => sum + value, 0)).toBeCloseTo(0.75 * f.maxEnergy, 5);
     const invalid = JSON.parse(serializeWorld(w));
     invalid.fish[0].tissueEnergy += 0.01;
     expect(() => deserializeWorld(JSON.stringify(invalid))).toThrow(/tissueEnergy exceeds capacity/);
+  });
+
+  it('lets a predator consume a well-fed carnivore’s full tissue once, including above the scavenging cap', () => {
+    const w = tank();
+    w.config.basal = 0;
+    const predator = fish(0.9, { 28: 5 });
+    predator.traits.size = 1;
+    predator.traits.biteForce = 1;
+    const hunter = w.spawnFish(400, 300, predator);
+    const prey = w.spawnFish(405, 300, fish(0.95));
+    hunter.out[2] = 1;
+    hunter.energy = 100;
+    prey.energy = prey.maxEnergy * 0.5;
+    // A previous save at the old limit keeps its balance and can bank more.
+    prey.tissueEnergy = 0.75 * prey.maxEnergy;
+    const restored = deserializeWorld(serializeWorld(w));
+    const [a, b] = restored.fish;
+    expect(b.tissueEnergy).toBe(prey.tissueEnergy);
+    fundTissue(b, 4 * b.maxEnergy, 0);
+    const reward = 1.5 * b.maxEnergy + 0.25 * b.energy;
+    const afterCost = a.energy - restored.config.cBite * a.mass * 3;
+    restored.step();
+    expect(restored.fish).toEqual([a]);
+    expect(restored.corpses).toHaveLength(0);
+    expect(a.preyEnergy).toBeCloseTo(reward, 9);
+    expect(a.energy + a.tissueEnergy).toBeCloseTo(afterCost + reward, 9);
+    restored.step();
+    expect(a.preyEnergy).toBeCloseTo(reward, 9);
   });
 
   it('keeps remaining stores at old age and leaches only into water during descent and after landing', () => {
