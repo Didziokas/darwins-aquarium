@@ -222,7 +222,7 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
       }
       return {
         type: 'fish' as const, nodes, connections: [],
-        traits: { ...ZERO_TRAITS, size: 2, biteForce: 1, diet: 0.9, mutation: 0 },
+        traits: { ...ZERO_TRAITS, size: 1.25, biteForce: 1, diet: 0.9, mutation: 0 },
         appearance: { ...ZERO_APPEARANCE }, speciesId: 0,
       };
     })());

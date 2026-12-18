@@ -222,7 +222,7 @@ describe('bigworld: immigrant floor fish', () => {
 
 describe('bigworld: cursor entry', () => {
   it('a manual worm dropped mid-water sinks to groundY - 2, then crawls', { timeout: 120_000 }, () => {
-    const w = new World(204, QUIET);
+    const w = new World(204, { ...QUIET, maxFish: 0 }); // isolate sinking from predation
     const worm = w.spawnWorm(320, 100); // 100 is far above the seabed (~1363 on seed 204)
     expect(worm.y).toBe(100); // placed at the cursor, not at the floor
     // Sink straight down: a sinking worm keeps its benthic crawl vx (8..12

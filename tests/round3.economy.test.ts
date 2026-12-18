@@ -346,9 +346,9 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     expect(victim.wounds).toBeCloseTo(damage, 12);
     const meal = 0.045 * (victimEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG));
     expect(biter.foodEnergy).toBeCloseTo(meal, 12);
-    const victimDefenseCost = 0.5 * DEFAULT_CONFIG.cBite * victim.mass * (1 + 2 * victim.genome.traits.biteForce);
+    expect(biter.wounds).toBe(0);
     expect(victim.energy).toBeCloseTo(
-      victimEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG) - victimDefenseCost - meal,
+      victimEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG) - meal,
       12,
     );
     expect(biter.energy).toBeCloseTo(
@@ -437,12 +437,10 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     expect(w.corpses).toHaveLength(0);
     // the victim paid its own basal cost in step 5 before the lethal bite and
     // death resolution in steps 6/14, so its stored energy at death is lower;
-    // it also auto-defended the lethal bite (defense gene 1): exactly half the
-    // regular attempt cost, paid before step 14 reads its remaining energy
-    const victimDefenseCost = 0.5 * DEFAULT_CONFIG.cBite * victim.mass * (1 + 2 * victim.genome.traits.biteForce);
+    // The 48 px attacker exceeds the 12 px victim's counter-bite limit.
+    expect(victim.cooldown).toBe(0);
     const victimEnergyAtDeath = 0.5 * victim.maxEnergy
-      - basalCost(victim.mass, DT, DEFAULT_CONFIG)
-      - victimDefenseCost;
+      - basalCost(victim.mass, DT, DEFAULT_CONFIG);
     const gain = 5 + 0.75 * victimEnergyAtDeath;
     expect(killer.energy + killer.tissueEnergy).toBeCloseTo(
       killerStart

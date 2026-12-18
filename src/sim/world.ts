@@ -2612,13 +2612,13 @@ export class World {
     // (no bite output needed, hidden victims defend too); carnivores never do
     const diet = prey.genome.traits.diet;
     if (diet > DIET_PLANT_MAX || prey.cooldown !== 0 || prey.energy <= 0) return;
-    // evolvable trigger probability: the defense gene (0 never defends, 1
-    // always does); the rng draw is skipped entirely for defense 0 so
-    // defenseless fish never perturb the world's random stream. A failed roll
-    // pays no cost, sets no cooldown and deals no counter-wound.
+    // Keep the historical RNG draw schedule (none for defense zero), even
+    // when the size matchup decides the outcome independently of the roll.
     const chance = prey.genome.traits.defense;
-    if (chance <= 0) return;
-    if (this.rng.next() >= chance) return;
+    const passed = chance > 0 && this.rng.next() < chance;
+    // Current lengths at contact: smaller always triggers, equal through
+    // 25% larger uses the defense gene, anything larger cannot be countered.
+    if (attacker.size > prey.size * 1.25 || (attacker.size >= prey.size && !passed)) return;
     const biteForce = prey.genome.traits.biteForce;
     const cost = this.config.cBite * prey.mass * (1 + 2 * biteForce);
     prey.cooldown = feedingTicks(prey, attacker.size);

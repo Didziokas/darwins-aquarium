@@ -378,7 +378,8 @@ describe('round20 plantSeekRange 900: plant locks reach past the shared seekRang
 
   it('seekPrey keeps its 400 px gate: closing at 350 px, bit-identical trajectory at 600 px', { timeout: 120_000 }, () => {
     const run = (bias32: number, gap: number, ticks = 900): { x: number; y: number; preyX: number; preyY: number } => {
-      const w = new World(101, { ...QUIET, maxFish: 5, minPlants: 0, basal: 0, moveCostK: 0 });
+      // Isolate this pair so an immigrant cannot redirect the hunter.
+      const w = new World(101, { ...QUIET, maxFish: 2, minPlants: 0, basal: 0, moveCostK: 0 });
       const hunter = w.spawnFish(600, 200, fishGenome(
         { diet: 0.9, size: 2, biteForce: 1 },
         [],
@@ -386,7 +387,7 @@ describe('round20 plantSeekRange 900: plant locks reach past the shared seekRang
       ));
       if (bias32 !== 0) hunter.out[6] = 1; // seekPrey (out index 6 = node 32)
       const prey = w.spawnFish(600 + gap, 200, fishGenome({ diet: 0, size: 0.5 }, [], {}));
-      for (let t = 0; t < ticks; t++) w.step();
+      for (let t = 0; t < ticks && prey.wounds === 0; t++) w.step();
       return { x: hunter.x, y: hunter.y, preyX: prey.x, preyY: prey.y };
     };
     // inside the unchanged 400 gate: the hunter closes on the prey

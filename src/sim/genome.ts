@@ -18,7 +18,7 @@ export interface TraitGenes {
   lifespan: number;    // 0..1 -> 60..240 s
   diet: number;        // 0..1 herbivore..carnivore; plants eaten below 0.67, fish prey above 0.33
   biteForce: number;   // 0..1 -> bite damage (2 + 8*bf) and bite cost cBite*mass*(1 + 2*bf)
-  /** 0..1 fish-only -> probability of automatically counter-biting a fish that bites this fish. */
+  /** Counter-bite chance against attackers from 100% to 125% of current length. */
   defense: number;
   /** 0..1 mutation level: 0 = all children clones, 0.5 = current rates, 1 = 2x rates. */
   mutation: number;

@@ -5,7 +5,7 @@
  *
  * - When a fish is bitten by another FISH, it counter-bites on the spot if it
  *   is a herbivore or omnivore (diet <= 0.67), is off cooldown and has energy
- *   left. The counter needs NO bite output and works on HIDDEN defenders.
+ *   left, subject to the size gate and defense roll. No bite output is needed.
  *   Carnivores (diet > 0.67) never defend.
  * - The defender pays a DISCOUNTED bite cost: exactly half the regular
  *   attempt cost for herbivores (diet < 0.33), three quarters for omnivores.
@@ -119,6 +119,8 @@ const transferBase = (defender: FishT): number =>
  * never thinks on tick 0). Attacker at (320, 180), defender 3 px away at
  * (323, 180) — inside the bite radius, both stationary mid-water. The bite
  * resolves in step 6, after the step-5 heal, so wounds pin exactly.
+ * Default pair for the ledger tests: 30 px attacker vs 24 px defender,
+ * exactly at the upper edge of the defense roll. Same for autoBite.
  * `configure` runs after spawning, before the step.
  */
 function manualBite(
@@ -129,8 +131,8 @@ function manualBite(
 ): { w: World; attacker: FishT; defender: FishT } {
   const w = new World(seed, { ...QUIET, maxFish: 3 });
   w.spawnFish(20, 20, fishGenome({})); // parity dummy: ids 1-2 are the vents
-  const attacker = w.spawnFish(320, 180, fishGenome(attackerTraits, { 28: 5 }));
-  const defender = w.spawnFish(323, 180, fishGenome(defenderTraits, INERT_OUTPUTS));
+  const attacker = w.spawnFish(320, 180, fishGenome({ biteForce: 0.5, ...attackerTraits }, { 28: 5 }));
+  const defender = w.spawnFish(323, 180, fishGenome({ size: 12 / 28, ...defenderTraits }, INERT_OUTPUTS));
   attacker.energy = 0.5 * attacker.maxEnergy;
   defender.energy = 0.5 * defender.maxEnergy;
   configure?.(attacker, defender);
@@ -141,7 +143,7 @@ function manualBite(
 /**
  * Auto-bite probe: an inert defender (id 3, odd) spawned FIRST, then a
  * seek-pinned seeker (id 4, even: thinks on step 1) 8 px away — inside the
- * seeker's bite radius (26 * 0.8 + 4 = 24.8) and seek range.
+ * seeker's bite radius and seek range.
  * The bite resolves in step 4, so victims show one
  * step-5 heal tick on their wounds.
  */
@@ -152,14 +154,44 @@ function autoBite(
   configure?: (seeker: FishT, defender: FishT) => void,
 ): { w: World; seeker: FishT; defender: FishT } {
   const w = new World(seed, { ...QUIET, maxFish: 2 });
-  const defender = w.spawnFish(308, 100, fishGenome(defenderTraits, INERT_OUTPUTS));
-  const seeker = w.spawnFish(300, 100, fishGenome(seekerTraits, SEEK_PREY_BIAS));
+  const defender = w.spawnFish(308, 100, fishGenome({ size: 12 / 28, ...defenderTraits }, INERT_OUTPUTS));
+  const seeker = w.spawnFish(300, 100, fishGenome({ biteForce: 0.5, ...seekerTraits }, SEEK_PREY_BIAS));
   seeker.energy = 0.5 * seeker.maxEnergy;
   defender.energy = 0.5 * defender.maxEnergy;
   configure?.(seeker, defender);
   w.step();
   return { w, seeker, defender };
 }
+
+describe('round50: counter-bite size limits', () => {
+  it.each([
+    [12, 0, true], [23.999, 0, true], [24, 0, false], [24, 1, true],
+    [27, 0, false], [27, 1, true], [30, 1, true], [30.001, 1, false], [48, 1, false],
+  ] as const)('attacker %s px vs 24 px with defense %s: counters = %s', (length, defense, expected) => {
+    const attacker = { diet: 0.9, biteForce: 0, size: (length - 12) / 28 };
+    for (const diet of [0.1, 0.5]) {
+      const prey = { diet, defense };
+      const manual = manualBite(5010, attacker, prey);
+      const auto = autoBite(5010, attacker, prey);
+      for (const [a, d] of [[manual.attacker, manual.defender], [auto.seeker, auto.defender]]) {
+        expect(d.wounds).toBeGreaterThan(0);
+        expect(a.wounds > 0).toBe(expected);
+        expect(d.cooldown > 0).toBe(expected);
+        expect(d.foodEnergy > 0).toBe(expected && diet === 0.5);
+      }
+    }
+  });
+
+  it('uses the juvenile’s current length and still respects diet and recovery', () => {
+    const hunter = { diet: 0.9, size: 1 };
+    const small = (f: FishT) => { f.size = f.birthSize = 12; f.mass = 1.44; };
+    const result = autoBite(5020, hunter, { diet: 0.1, defense: 0 }, small);
+    expect(result.seeker.adultSize).toBeGreaterThan(30);
+    expect(result.seeker.wounds).toBeGreaterThan(0);
+    expect(autoBite(5020, hunter, { diet: 0.9 }, small).seeker.wounds).toBe(0);
+    expect(autoBite(5020, hunter, { diet: 0.1 }, (a, d) => { small(a); d.cooldown = 2; }).seeker.wounds).toBe(0);
+  });
+});
 
 describe('round13 defense: herbivore defender (manual bite)', () => {
   it('counter-bites with exactly half cost, contract damage and zero gain; the attacker is wounded', () => {
@@ -170,7 +202,7 @@ describe('round13 defense: herbivore defender (manual bite)', () => {
     expect(defender.wounds, 'the attacker bite dealt contract damage').toBeCloseTo(biteDamage(attacker), 9);
     expect(defender.lastBiterId, 'the defender records its biter').toBe(attacker.id);
     expect(defender.lastBiteTick, 'the defender records the bite tick').toBe(w.tick);
-    expect(defender.cooldown, 'the smaller defender recovers after 13 ticks').toBe(13);
+    expect(defender.cooldown, 'the smaller defender recovers after 19 ticks').toBe(19);
     expect(defender.energy, 'defender pays exactly half the regular bite cost on top of basal')
       .toBeCloseTo(
         0.5 * defender.maxEnergy
@@ -200,10 +232,10 @@ describe('round13 defense: herbivore defender (seekPrey auto-bite)', () => {
     const { seeker, defender } = autoBite(3110, { diet: 0.9, size: 0.5 }, { diet: 0.1 });
     expect(seeker.out[BITE_OUT], 'the auto-bite needs no bite output').toBeLessThan(0.5);
     expect(defender.out[BITE_OUT], 'the defense needs no bite output').toBeLessThan(0.5);
-    expect(seeker.cooldown, 'smaller prey takes less handling').toBe(3);
+    expect(seeker.cooldown, 'smaller prey takes less handling').toBe(12);
     // wounds: bitten in step 4, one step-5 heal tick already applied
     expect(defender.wounds).toBeCloseTo(biteDamage(seeker) - HEAL_PER_TICK, 9);
-    expect(defender.cooldown).toBe(13);
+    expect(defender.cooldown).toBe(19);
     expect(defender.energy, 'defender: basal + move + exactly half the defense cost')
       .toBeCloseTo(
         0.5 * defender.maxEnergy
@@ -231,7 +263,7 @@ describe('round13 defense: omnivore defender', () => {
   it('counter-bites at exactly 3/4 cost and banks exactly 10% of its transfer base from the attacker', () => {
     const { attacker, defender } = manualBite(3120, { diet: 0.9, size: 0.5 }, { diet: 0.5 });
     const transfer = transferBase(defender) * 0.1;
-    expect(defender.cooldown).toBe(13);
+    expect(defender.cooldown).toBe(19);
     expect(defender.energy, 'defender: basal, then 3/4 defense cost, then the banked transfer')
       .toBeCloseTo(
         0.5 * defender.maxEnergy
@@ -317,7 +349,7 @@ describe('round13 defense: omnivore defender', () => {
       + transfer - attacker.foodEnergy,
       9,
     );
-    expect(attacker.energy)
+    expect(attacker.energy + attacker.tissueEnergy)
       .toBeCloseTo(
         0.5 * attacker.maxEnergy
         - basalCost(attacker.mass, DT, DEFAULT_CONFIG)
@@ -348,7 +380,7 @@ describe('round13 defense: carnivores never defend', () => {
   it('diet boundaries: 0.67 defends (0.75 cost), 0.68 does not; the cost tier splits at 0.33 (0.32 and 0.33 half, 0.34 three quarters)', () => {
     // gate boundary: the defense gate is diet <= 0.67
     const omniEdge = manualBite(3131, { diet: 0.9, size: 0.5 }, { diet: 0.67 });
-    expect(omniEdge.defender.cooldown).toBe(13);
+    expect(omniEdge.defender.cooldown).toBe(19);
     expect(omniEdge.attacker.wounds).toBeCloseTo(biteDamage(omniEdge.defender), 9);
     // a 0.67 defender is still an omnivore: 0.75 cost AND the 10% transfer
     expect(omniEdge.defender.energy).toBeCloseTo(
@@ -493,7 +525,7 @@ describe('round13 defense: gates', () => {
       (a) => { a.energy = 0.1 * attemptCost(a); },
     );
     expect(defender.wounds, 'the dying attacker still lands its bite').toBeCloseTo(biteDamage(attacker), 9);
-    expect(defender.cooldown, 'the defense still engaged (cost paid)').toBe(13);
+    expect(defender.cooldown, 'the defense still engaged (cost paid)').toBe(19);
     expect(defender.energy, 'the defense cost is paid, but the skip-wound return preempts the transfer')
       .toBeCloseTo(
         0.5 * defender.maxEnergy
@@ -516,8 +548,8 @@ describe('round13 defense: hidden defenders and fish-only targets', () => {
     // first (id 3, pre-seeded seek output), prey id 4 (even) computes hiding
     // on tick 0, BEFORE the step-4 bite.
     const w = new World(3160, { ...QUIET, maxFish: 2, maxPlants: 2 });
-    const predator = w.spawnFish(320, 0, fishGenome({ diet: 0.9, size: 1 }, SEEK_PREY_BIAS));
-    const prey = w.spawnFish(354, 0, fishGenome({ diet: 0.1 }, INERT_OUTPUTS));
+    const predator = w.spawnFish(320, 0, fishGenome({ diet: 0.9, size: 1, biteForce: 0.5 }, SEEK_PREY_BIAS));
+    const prey = w.spawnFish(354, 0, fishGenome({ diet: 0.1, size: 24 / 28 }, INERT_OUTPUTS));
     w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
     const crownY = w.groundY(320) - 144;
     predator.y = crownY;
@@ -528,7 +560,7 @@ describe('round13 defense: hidden defenders and fish-only targets', () => {
     expect(prey.hiding).toBe(false);
     expect(prey.wounds, 'the exposed defender was bitten')
       .toBeCloseTo(biteDamage(predator) - HEAL_PER_TICK, 9);
-    expect(prey.cooldown).toBe(13);
+    expect(prey.cooldown).toBe(23);
     expect(prey.energy, 'defender paid the half defense cost')
       .toBeCloseTo(
         0.5 * prey.maxEnergy
@@ -556,8 +588,8 @@ describe('round13 defense: hidden defenders and fish-only targets', () => {
       const w = new World(3161, { ...QUIET, maxFish: 2, maxPlants: 2 });
       const plant = w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
       const crownY = w.groundY(320) - 144;
-      const seeker = w.spawnFish(290, crownY, fishGenome({ diet: 0.5, size: 1 }, SEEK_PREY_BIAS));
-      const prey = w.spawnFish(286, crownY, fishGenome({ diet: 0.1 }, INERT_OUTPUTS));
+      const seeker = w.spawnFish(290, crownY, fishGenome({ diet: 0.5, size: 1, biteForce: 0.5 }, SEEK_PREY_BIAS));
+      const prey = w.spawnFish(286, crownY, fishGenome({ diet: 0.1, size: 24 / 28 }, INERT_OUTPUTS));
       // One bite and counter in thin cover, followed by recovery.
       w.step();
       w.step();
@@ -616,7 +648,7 @@ describe('round13 defense: evolvable defense chance', () => {
   it('defense 1 always counters, whatever the rng would say (five seeds)', () => {
     for (const seed of [3181, 3182, 3183, 3184, 3185]) {
       const { attacker, defender } = manualBite(seed, { diet: 0.9, size: 0.5 }, { diet: 0.1, defense: 1 });
-      expect(defender.cooldown, `seed ${seed}: the defense engaged`).toBe(13);
+      expect(defender.cooldown, `seed ${seed}: the defense engaged`).toBe(19);
       expect(attacker.wounds, `seed ${seed}: the counter landed`).toBeCloseTo(biteDamage(defender), 9);
       expect(defender.energy, `seed ${seed}: exactly the half cost`)
         .toBeCloseTo(
@@ -664,7 +696,7 @@ describe('round13 defense: evolvable defense chance', () => {
     expect(failed.attacker.lastBiterId).toBe(0);
 
     const ok = manualBite(succeededSeed, { diet: 0.9, size: 0.5 }, { diet: 0.1, defense: 0.5 });
-    expect(ok.defender.cooldown).toBe(13);
+    expect(ok.defender.cooldown).toBe(19);
     expect(ok.defender.energy, 'the successful roll pays exactly the half cost')
       .toBeCloseTo(
         0.5 * ok.defender.maxEnergy - basalCost(ok.defender.mass, DT, DEFAULT_CONFIG) - defenseCost(ok.defender, 0.5) - ok.attacker.foodEnergy,
@@ -677,11 +709,11 @@ describe('round13 defense: evolvable defense chance', () => {
 describe('round13 defense: spawn order', () => {
   it('a defender gets the same recovery in either spawn order', () => {
     const a = autoBite(3170, { diet: 0.9, size: 0.5 }, { diet: 0.1 });
-    expect(a.defender.cooldown).toBe(13);
+    expect(a.defender.cooldown).toBe(19);
     expect(a.seeker.wounds).toBeCloseTo(biteDamage(a.defender) - HEAL_PER_TICK, 9);
     const w = new World(3171, { ...QUIET, maxFish: 2 });
-    const seeker = w.spawnFish(300, 100, fishGenome({ diet: 0.9, size: 0.5 }, SEEK_PREY_BIAS));
-    const defender = w.spawnFish(308, 100, fishGenome({ diet: 0.1 }, INERT_OUTPUTS));
+    const seeker = w.spawnFish(300, 100, fishGenome({ diet: 0.9, size: 0.5, biteForce: 0.5 }, SEEK_PREY_BIAS));
+    const defender = w.spawnFish(308, 100, fishGenome({ diet: 0.1, size: 12 / 28 }, INERT_OUTPUTS));
     seeker.out[SEEK_PREY_OUT] = 1; // seeker id 3 (odd) does not think on tick 0
     seeker.energy = 0.5 * seeker.maxEnergy;
     defender.energy = 0.5 * defender.maxEnergy;

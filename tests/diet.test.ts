@@ -183,11 +183,9 @@ function runCase(spec: CaseSpec): void {
     expect(biter.energy + biter.tissueEnergy, `fish bite ${label}`).toBeCloseTo(start - burn - biteCost + meal, 9);
     const damage = (2 + 8 * biter.genome.traits.biteForce) * (1 + biter.size / 32);
     expect(fed.victim!.wounds, `victim wounds ${label}`).toBeCloseTo(damage, 9);
-    // round 13: the victim AUTOMATICALLY counter-bites (every victim here is a
-    // diet-0 herbivore, off cooldown with energy left): it pays exactly HALF
-    // the regular bite attempt cost on top of its own basal burn
-    const defenseCost = 0.5 * DEFAULT_CONFIG.cBite * fed.victim!.mass
-      * (1 + 2 * fed.victim!.genome.traits.biteForce);
+    // These herbivores have defense 1 but cannot counter oversized attackers.
+    const defenseCost = biter.size > 1.25 * victim.size ? 0
+      : 0.5 * DEFAULT_CONFIG.cBite * victim.mass * (1 + 2 * victim.genome.traits.biteForce);
     expect(fed.victim!.energy, `victim energy less the defensive cost ${label}`)
       .toBeCloseTo(
         0.5 * fed.victim!.maxEnergy

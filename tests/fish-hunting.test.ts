@@ -87,7 +87,9 @@ describe('predation and recovery', () => {
     expect(hunter.brain.activationMap().get(1)).toBeGreaterThan(0);
     expect(prey.wounds).toBeGreaterThan(0);
     expect(hunter.preyEnergy).toBeGreaterThan(0);
-    expect(start - prey.energy).toBeCloseTo(hunter.preyEnergy, 10);
+    // A larger defender counters even with a zero defense gene.
+    expect(hunter.wounds).toBeGreaterThan(0);
+    expect(start - prey.energy).toBeCloseTo(hunter.preyEnergy + 0.5 * w.config.cBite * prey.mass, 10);
     const meal = hunter.preyEnergy;
     for (let i = hunter.cooldown - 1; i > 0; i--) w.step();
     expect(hunter.preyEnergy).toBe(meal);
