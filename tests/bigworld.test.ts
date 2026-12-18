@@ -457,8 +457,8 @@ describe('bigworld: water settling pools nutrients above the seabed', () => {
     // waterSettle 0.05: each cell passes 5% of its content downward, stopping
     // at the column's seabed row — water must pool just above the terrain
     // instead of spreading up the column or draining under the sand. (A
-    // single surface kill can now dominate one frame. Average over the next
-    // simulated minute to test settling rather than the timing of a kill.)
+    // single surface feeding event can dominate a short sample. Average
+    // over three minutes to include multiple hunts and settling cycles.)
     // Round-20 P1 final: food decay now leaks at the food's OWN position, so
     // uneaten dragonflies hold their ~0.05/s leakage in the TOP band until
     // eaten or expired — the top quarter is no longer "effectively empty"
@@ -467,9 +467,10 @@ describe('bigworld: water settling pools nutrients above the seabed', () => {
     for (let t = 0; t < 3600; t++) w.step();
     const { cols, rows } = w.ambient;
     const values = new Float64Array(cols * rows);
-    for (let t = 0; t < 3600; t++) {
+    const seconds = 180;
+    for (let t = 0; t < seconds * 60; t++) {
       w.step();
-      if (t % 60 === 0) for (let i = 0; i < values.length; i++) values[i] += w.ambient.values[i] / 60;
+      if (t % 60 === 0) for (let i = 0; i < values.length; i++) values[i] += w.ambient.values[i] / seconds;
     }
     const cell = DEFAULT_CONFIG.ambientCell;
     const rowMean: number[] = [];

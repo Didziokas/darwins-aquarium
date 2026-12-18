@@ -20,7 +20,7 @@ import type { CarriedSeed, Coral, Corpse, Entity, Fish, Food, Plant, Seed, Vent 
 import type { Rng } from '../core/rng';
 import { makeRng } from '../core/rng';
 import { addBodyOutput, extendFishBrain, makeInnovationTracker, OLD_FISH_INPUTS, OLD_FISH_OUTPUTS } from '../sim/genome';
-import { TISSUE_CAP } from '../sim/feeding';
+import { PREY_FOCUS_TICKS, TISSUE_CAP } from '../sim/feeding';
 import type { Genome, InnovationTracker, NodeGene } from '../sim/genome';
 import { APPEARANCE_DEFAULTS, APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } from '../sim/genome';
 import { createBrain } from '../sim/brain/brain';
@@ -196,6 +196,7 @@ export function serializeWorld(world: World): string {
       },
       lastActivationTick: f.lastActivationTick, excreta: f.excreta,
       wounds: f.wounds, lastBiterId: f.lastBiterId, lastBiteTick: f.lastBiteTick,
+      preyFocus: f.preyFocus,
       idleTime: f.idleTime, lastSpeed: f.lastSpeed, ventLift: f.ventLift,
       energyHistory: f.energyHistory,
       // Delta-brain memory: keeps evolved delta inputs correct across a save
@@ -573,6 +574,14 @@ function validateFish(raw: unknown, i: number, legacy: boolean, expand: boolean)
   const wounds = nonNegNum(o.wounds, `fish[${i}].wounds`);
   const lastBiterId = intNum(o.lastBiterId, `fish[${i}].lastBiterId`);
   const lastBiteTick = nonNegInt(o.lastBiteTick, `fish[${i}].lastBiteTick`);
+  let preyFocus: Fish['preyFocus'];
+  if (o.preyFocus !== undefined) {
+    const focus = asObject(o.preyFocus, `fish[${i}].preyFocus`);
+    const target = nonNegInt(focus.id, `fish[${i}].preyFocus.id`);
+    const ticks = nonNegInt(focus.ticks, `fish[${i}].preyFocus.ticks`);
+    if (!target || target === id || !ticks || ticks > PREY_FOCUS_TICKS) fail(`invalid fish[${i}].preyFocus`);
+    preyFocus = { id: target, ticks };
+  }
   const bites = o.bites === undefined
     ? (o.reproCooldown === undefined && wounds > 0 && lastBiterId > 0
         ? [{ id: lastBiterId, tick: lastBiteTick, damage: wounds }] : undefined)
@@ -616,7 +625,7 @@ function validateFish(raw: unknown, i: number, legacy: boolean, expand: boolean)
     lastActivationTick: nonNegInt(o.lastActivationTick, 'fish[' + i + '].lastActivationTick'),
     // Older saves predate excreta; default to an empty gut.
     excreta: o.excreta === undefined ? 0 : nonNegNum(o.excreta, 'fish[' + i + '].excreta'),
-    wounds, lastBiterId, lastBiteTick, bites,
+    wounds, lastBiterId, lastBiteTick, bites, preyFocus,
     // Idle-watch fields postdate v9 saves; both start at zero on load.
     idleTime: o.idleTime === undefined ? 0 : nonNegNum(o.idleTime, 'fish[' + i + '].idleTime'),
     lastSpeed: o.lastSpeed === undefined ? 0 : nonNegNum(o.lastSpeed, 'fish[' + i + '].lastSpeed'),

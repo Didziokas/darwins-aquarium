@@ -30,7 +30,7 @@ import {
 } from './entities/plant';
 import { DRAGONFLY_DECAY, DRAGONFLY_DEPLETED, makeDragonfly, makeWorm } from './entities/food';
 import { integrateFish, SpatialHash, StemIndex, wrapAngle } from './physics';
-import { biteMeal, CREDIT_TICKS, feedingTicks, fishReach, fundTissue, grazingCost, healthThreshold, killStoreShare, shareKill, wound } from './feeding';
+import { biteMeal, CREDIT_TICKS, feedingTicks, fishReach, fundTissue, grazingCost, healthThreshold, killStoreShare, PREY_FOCUS_TICKS, shareKill, wound } from './feeding';
 import { applyVentLift, VENT_HALF_WIDTH } from './vent';
 import {
   ambientAdd, ambientAt, basalCost, basalMultiplier, groundAdd, groundAt, lightAt, moveCost,
@@ -1039,6 +1039,7 @@ export class World {
       mix(f.id); mix(f.x); mix(f.y); mix(f.vx); mix(f.vy); mix(f.ventLift); mix(f.heading); mix(f.energy);
       mix(f.autoReproAt); // round-20: overflow-repro cooldown state is sim state
       mix(f.cooldown); mix(f.reproCooldown); mix(f.wounds); mix(f.preyEnergy); mix(f.tissueEnergy);
+      if (f.preyFocus) { mix(f.preyFocus.id); mix(f.preyFocus.ticks); }
       for (const sample of f.energyHistory) mix(sample);
       if (f.bites) for (const hit of f.bites) { mix(hit.id); mix(hit.tick); mix(hit.damage); }
     }
@@ -1141,6 +1142,7 @@ export class World {
         f.energyHistory.push(f.energy / f.maxEnergy);
       }
       if (f.bites && this.tick - f.lastBiteTick > CREDIT_TICKS) f.bites = undefined;
+      if (f.preyFocus && --f.preyFocus.ticks <= 0) f.preyFocus = undefined;
       this.fishHash.insert(i, f.x, f.y);
     }
     const plantArr = this.plants;
@@ -2112,6 +2114,10 @@ export class World {
     if (this.births !== birthsAfterMovement || this.deaths !== deathsAfterMovement) {
       this.assignShelters(this.indexCover());
     }
+    // Drop a lost target even when another movement intention won this tick.
+    for (const f of this.fish) {
+      if (f.preyFocus && !this.validFocus(f, this.fishById.get(f.preyFocus.id))) f.preyFocus = undefined;
+    }
   }
 
   /** Count survivors and newborns after the death sweep. Fill the largest
@@ -2419,7 +2425,21 @@ export class World {
     nearest.energy = Math.max(0, nearest.energy - 2 * cost);
   }
 
+  private validFocus(f: Fish, prey: Fish | undefined): prey is Fish {
+    if (!prey || prey === f || prey.hiding || prey.energy <= 0 || prey.wounds >= healthThreshold(prey)) return false;
+    if (!canEatFish(f.genome.traits.diet) || prey.parentId === f.id || relatedWithin(f, prey)) return false;
+    return (prey.x - f.x) ** 2 + (prey.y - f.y) ** 2 <= this.config.seekRange ** 2;
+  }
+
   private findEdible(f: Fish, largestFish: number): Fish | Plant | Coral | Food | Corpse | undefined {
+    // The direct bite runs after movement. Respect the same focus without
+    // extending bite reach or spending the next strike on a passing fish.
+    if (f.preyFocus) {
+      const id = f.preyFocus.id;
+      const prey = this.fish.find(e => e.id === id);
+      if (!this.validFocus(f, prey)) f.preyFocus = undefined;
+      else if (prey.age > 0 && (prey.x - f.x) ** 2 + (prey.y - f.y) ** 2 <= fishReach(f.size, prey.size) ** 2) return prey;
+    }
     const range = f.size * 0.8 + 4;
     const range2 = range * range;
     let best: Fish | Plant | Coral | Food | Corpse | undefined;
@@ -2475,7 +2495,7 @@ export class World {
         }
       }
     }
-    const qn = canEatFish(diet) ? this.fishLiveHash.queryCount(f.x, f.y, fishReach(f.size, largestFish), this.fishQ) : 0;
+    const qn = !f.preyFocus && canEatFish(diet) ? this.fishLiveHash.queryCount(f.x, f.y, fishReach(f.size, largestFish), this.fishQ) : 0;
     const fish = this.fish;
     // Fish-eaters can bite any size, even if the target is also a threat.
     for (let i = 0; i < qn; i++) {
@@ -2616,6 +2636,10 @@ export class World {
       prey.energy -= meal;
       this.creditPrey(attacker, meal, attempt);
     }
+    // Both offensive paths reach this point. Counter-bites call wound directly.
+    if (this.validFocus(attacker, prey)) {
+      attacker.preyFocus = { id: prey.id, ticks: PREY_FOCUS_TICKS };
+    } else attacker.preyFocus = undefined;
     // fish carry no toxin, so biting a fish never poisons the attacker
     // automatic defense: herbivores and omnivores counter-bite on the spot
     // (no bite output needed, hidden victims defend too); carnivores never do
@@ -3298,7 +3322,7 @@ export class World {
   }
 
   /**
-   * Reacquire the highest-ranked exposed prey on every movement step. Filtering
+   * Prefer recently bitten prey, then rank available targets normally. Filtering
    * before ranking prevents a hidden neighbor from steering a hunter or
    * blocking pursuit of a farther visible target. Only fish eaters auto-bite.
    */
@@ -3333,6 +3357,11 @@ export class World {
       if (d2 > seekR2) continue; // out of seek range: no lock, no surge
       // Automatic pursuit should not trap a family chasing its own litter.
       if (canEatFish(diet) && relatedWithin(f, e)) continue;
+      if (e.id === f.preyFocus?.id && canEatFish(diet)) {
+        best = e;
+        bestD2 = d2;
+        break;
+      }
       const favor = bias > 0 ? e.genome.traits.diet <= DIET_PREY_MIN : bias < 0 && e.genome.traits.diet > DIET_PLANT_MAX;
       const rank = favor ? d2 * preferred : d2;
       if (rank < bestRank || (rank === bestRank && idx < bestIdx)) {
@@ -3342,6 +3371,7 @@ export class World {
         best = e;
       }
     }
+    if (f.preyFocus && best?.id !== f.preyFocus.id) f.preyFocus = undefined;
     if (best === undefined) return false;
     const diff = wrapAngle(Math.atan2(best.y - f.y, best.x - f.x) - f.heading);
     f.heading = wrapAngle(

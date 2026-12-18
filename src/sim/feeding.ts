@@ -3,6 +3,7 @@ import { TICK_HZ } from '../core/config';
 import { relatedWithin } from './genetics';
 
 export const CREDIT_TICKS = 5 * TICK_HZ;
+export const PREY_FOCUS_TICKS = 3 * TICK_HZ;
 export const OMNIVORE_FISH_EFFICIENCY = 0.65;
 export const TISSUE_CAP = 0.75;
 const TISSUE_SHARE = 0.2;
@@ -38,10 +39,11 @@ export function feedingTicks(f: Fish, mealSize: number): number {
   return Math.max(2, Math.round(cycle * Math.min(1.5, ratio * ratio)));
 }
 
-/** Big fish can absorb more damage; depleted stores reduce tolerance. */
+/** Preserve the half-fed threshold. Empty to full now spans 37.5–87.5% of
+ * size-based tolerance, so one large meal gives less protection. */
 export function healthThreshold(f: Fish): number {
-  const frac = Math.max(0, f.energy / f.maxEnergy);
-  return (8 + 1.5 * f.size) * (0.25 + 0.75 * frac);
+  const frac = Math.min(1, Math.max(0, f.energy / f.maxEnergy));
+  return (8 + 1.5 * f.size) * (0.375 + 0.5 * frac);
 }
 
 /** Credit actual damage, so overkill cannot steal a disproportionate share. */
