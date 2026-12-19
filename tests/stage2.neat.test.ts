@@ -204,9 +204,9 @@ describe('stage2 brain: real IO shapes via createBrain', () => {
     expect([...brain.activationArray].every((v) => Number.isFinite(v))).toBe(true);
   });
 
-  it('all three IO shapes (55/17, 8/4, 5/3) work end to end', () => {
-    expect(IO.fish.inputs).toBe(55);
-    expect(IO.fish.outputs).toBe(17);
+  it('all three IO shapes (93/6, 8/4, 5/3) work end to end', () => {
+    expect(IO.fish.inputs).toBe(93);
+    expect(IO.fish.outputs).toBe(6);
     // round-19: the plant IO widened to 8 inputs (outputs unchanged at 4)
     expect(IO.plant.inputs).toBe(8);
     expect(IO.plant.outputs).toBe(4);

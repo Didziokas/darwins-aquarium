@@ -1,5 +1,5 @@
 import type { Genome } from '../genome';
-import { deltaInputIndex, inputIndex, IO, outputStart } from '../genome';
+import { deltaInputIndex, inputIndex, IO, outputIndex, isMotorGenome, GATE_START, GOALS, LEGACY_FISH_IO, LEGACY_OUTPUT_START, MOTOR, POSITION_START } from '../genome';
 
 /** One enabled incoming edge of a node, pre-resolved for evaluation. */
 export interface NetEdge { from: number; weight: number }
@@ -47,6 +47,9 @@ export interface CompiledNet {
   inputEnd: number;
   /** True when the genome carries at least one delta input node. */
   hasDelta: boolean;
+  /** Compiled neuron slots, not entity references or steering commands. */
+  routes?: { gate: number; x: number; y: number; present: number }[];
+  faceSlots?: [number, number];
   /** Number of nodes in evaluation order (= order.length). */
   nodeCount: number;
   /** Number of enabled, forward-referenced edges (= flatWeight.length). */
@@ -144,10 +147,12 @@ export function compileNet(genome: Genome): CompiledNet {
     }
   }
   // output-slot table for the genome's own IO shape (-1 = not an output)
-  const gio = IO[genome.type];
+  const motors = isMotorGenome(genome);
+  const old = genome.type === 'fish' && !motors;
+  const gio = old ? LEGACY_FISH_IO : IO[genome.type];
   const outSlot = new Int32Array(n).fill(-1);
   for (let s = 0; s < n; s++) {
-    const outIdx = order[s] - outputStart(genome.type);
+    const outIdx = old ? order[s] - LEGACY_OUTPUT_START : outputIndex(genome.type, order[s]);
     if (typeOf.get(order[s]) === 'output' && outIdx >= 0 && outIdx < gio.outputs) outSlot[s] = outIdx;
   }
   // input-source table: stable base input IDs -> sensor index,
@@ -173,7 +178,13 @@ export function compileNet(genome: Genome): CompiledNet {
   while (firstComputed < n && inputSource[firstComputed] >= 0) firstComputed++;
   let inputEnd = n;
   while (inputEnd > 0 && inputSource[inputEnd - 1] < 0) inputEnd--;
+  const routes = motors ? GOALS.map((_, i) => {
+    const p = POSITION_START + i * 3;
+    return { gate: slotOf.get(GATE_START + i) ?? -1, x: inputSource.indexOf(p),
+      y: inputSource.indexOf(p + 1), present: inputSource.indexOf(p + 2) };
+  }).filter(r => r.gate >= 0 && r.x >= 0 && r.y >= 0 && r.present >= 0) : undefined;
   return {
+    routes, faceSlots: motors ? [outSlot.indexOf(MOTOR.x), outSlot.indexOf(MOTOR.y)] : undefined,
     order, slotOf, incoming, bias, flatStart, flatFrom, flatWeight, flatBias,
     outSlot, outSlotIo: (gio.inputs << 16) | gio.outputs,
     baseInputs: gio.inputs,
@@ -234,6 +245,26 @@ export function evaluateNet(
       const outIdx = io.inputs === IO.fish.inputs ? net.outSlot[s] : net.order[s] - io.inputs - 1;
       if (outIdx >= 0 && outIdx < io.outputs) out[outIdx] = v;
     }
+  }
+  // Multiplicative attention: each signed gate can pass, suppress or reverse
+  // a complete coordinate pair. Sharpen the mix so a confident preference
+  // dominates weak signals. Direct X/Y wiring can still lead or offset it.
+  if (net.routes && net.faceSlots) {
+    let x = out[MOTOR.x], y = out[MOTOR.y];
+    for (const route of net.routes) {
+      if (!(activations[route.present] > 0)) continue;
+      const dx = activations[route.x], dy = activations[route.y];
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (!d) continue;
+      const gate = activations[route.gate];
+      const squared = gate * gate;
+      const strength = 3 * gate * squared * squared / d;
+      x += dx * strength; y += dy * strength;
+    }
+    const scale = Math.max(1, Math.sqrt(x * x + y * y));
+    const [sx, sy] = net.faceSlots;
+    if (sx >= 0) out[MOTOR.x] = activations[sx] = x / scale;
+    if (sy >= 0) out[MOTOR.y] = activations[sy] = y / scale;
   }
 }
 

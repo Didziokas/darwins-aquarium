@@ -45,7 +45,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG, DT, WORLD_H } from '../src/core/config';
 import { World } from '../src/sim/world';
 import { basalCost, moveCost } from '../src/sim/energy';
-import { IO } from '../src/sim/genome';
+import { IO, LEGACY_FISH_IO, GOALS } from '../src/sim/genome';
 import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
 
 const ZERO_TRAITS: TraitGenes = {
@@ -66,7 +66,7 @@ function fishGenome(
 ): Genome {
   const nodes = [];
   for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 26; i < 26 + IO.fish.outputs; i++) {
+  for (let i = 26; i < 26 + LEGACY_FISH_IO.outputs; i++) {
     nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
   }
   return {
@@ -95,10 +95,10 @@ function genomeJson(g: Genome): string {
   return JSON.stringify({ nodes: g.nodes, connections: g.connections, traits: g.traits, appearance: g.appearance });
 }
 
-describe('fish output surface (17 outputs, out buffer, node ids)', () => {
-  it('appends seekBodies after the two plant-side seeks', () => {
-    expect(IO.fish.outputs).toBe(17);
-    expect(IO.fish.outputNames.slice(5, 10)).toEqual(['seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed', 'seekBodies']);
+describe('legacy action channels', () => {
+  it('exposes the old seek positions as gates instead of outputs', () => {
+    expect(IO.fish.outputs).toBe(6);
+    expect(GOALS.slice(1, 6)).toEqual(['dragonfly', 'prey', 'plant', 'seed', 'body']);
   });
 
   it('a live fish carries a 17-slot out buffer whose brain covers legacy output nodes 26..35', () => {
@@ -394,7 +394,7 @@ describe('round9: elite spawn toggles', () => {
       let c = 0;
       for (let i = 0; i < n; i++) {
         const g = sig.spawnFish(100 + i * 7, 100).genome;
-        const thrust = g.nodes.find((nd) => nd.id === 26)!;
+        const thrust = g.nodes.find((nd) => nd.id === 202)!;
         if (thrust.bias === 0.6) c++;
       }
       return c;

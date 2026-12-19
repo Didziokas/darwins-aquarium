@@ -1,6 +1,6 @@
 import type { CreatureKind } from '../core/types';
 import type { Genome, InnovationTracker } from './genome';
-import { IO, innovationFor, outputStart, randomGenome } from './genome';
+import { FISH_OUTPUT_START, MOTOR, IO, inputId, innovationFor, outputId, randomGenome, REPRODUCE_ID } from './genome';
 import { cloneGenome } from './genome';
 import type { Rng } from '../core/rng';
 import { mutateGenome } from './brain/mutation';
@@ -47,36 +47,37 @@ export function offspringGenome(
 // (visFood, visPredator, visCover, visCoral, visMate, bearFood, bearPredator,
 // bearCover, bearCoral, bearMate, energyFrac, ageFrac, ambientDensity,
 // localToxicity, neighborDensity, hiding, visSimilar, edgeProximity,
-// plantDx, plantDy, coralDx, coralDy, depth, seedDx, seedDy), outputs 26..35;
+// plantDx, plantDy, coralDx, coralDy, depth, seedDx, seedDy), gates 30..41;
 // plant inputs 1..8 (lightCrown, energyFrac, sizeFrac, crowding,
 // ambientToxicity, fishProximity, fishDensity, coralProximity), outputs 9..12;
 // coral inputs 1..5, outputs 6..8 in IO order.
 
 interface PriorEdge { from: number; to: number; weight: number }
 
+const presence = (goal: string) => inputId('fish', IO.fish.inputNames.indexOf(`${goal}Present`));
+
 const FISH_PRIORS: PriorEdge[] = [
-  { from: 1, to: 26, weight: 2.5 },   // visFood -> thrust
-  { from: 6, to: 27, weight: 2.5 },   // bearFood -> turn
-  { from: 1, to: 28, weight: 3.0 },   // visFood -> bite
-  { from: 2, to: 26, weight: -1.5 },  // visPredator -> thrust
-  { from: 7, to: 27, weight: -1.0 },  // bearPredator -> turn
-  { from: 11, to: 29, weight: 1.5 },  // energyFrac -> reproduce
-  { from: 3, to: 30, weight: 1.0 },   // visCover -> seekHide
-  { from: 16, to: 26, weight: -0.8 }, // hiding -> thrust
-  { from: 13, to: 26, weight: 0.15 }, // ambientDensity -> thrust (tuned down: was 0.5, pure idle burn)
-  { from: 24, to: 26, weight: 1.0 },  // seedDx -> thrust (seeds are food: steer toward them)
-  { from: 1, to: 31, weight: 0.4 },   // visFood -> seekDragonfly (weak: chasing
-  // burns quadratic movement energy, so seeking stays opt-in — prepopulation
-  // injects one strong surface-feeder candidate per archive)
-  { from: 1, to: 32, weight: 0.4 },   // visFood -> seekPrey (weak, same reason:
-  // seeking burns movement energy and competes with the other outputs; the
-  // kill itself auto-bites inside bite range once the seek locks on)
-  { from: 3, to: 33, weight: 0.15 },  // visCover -> seekPlant (trace only:
-  // default-on grazing collapsed the plant stands; evolution/elites discover
-  // plant seeking from here — plant eating still needs the bite output)
-  { from: 24, to: 34, weight: 0.15 }, // seedDx -> seekSeed (trace only, same
-  // reason; seeds are still eaten passively on overlap without the output)
-  { from: 11, to: 35, weight: -1.5 }, // energyFrac -> seekBodies
+  { from: 1, to: FISH_OUTPUT_START + MOTOR.thrust, weight: 2.5 },
+  { from: 1, to: FISH_OUTPUT_START + MOTOR.bite, weight: 3 },
+  { from: 11, to: REPRODUCE_ID, weight: 1.5 },
+  { from: 16, to: FISH_OUTPUT_START + MOTOR.thrust, weight: -0.8 },
+  { from: 3, to: 30, weight: 1 },
+  { from: 47, to: 31, weight: 2.5 }, // visDragonfly -> dragonfly gate
+  // Former feeding actions supplied thrust and bites automatically. In
+  // bootstrap immigrants these are separate, independently mutable edges.
+  ...(['dragonfly', 'prey', 'body'] as const).flatMap((goal, i) => [
+    { from: presence(goal), to: [31, 32, 35][i], weight: 1.5 },
+    // Cruise when a fish is merely nearby. The visFood link can drive a
+    // sprint once it comes into view instead of exhausting the hunter.
+    { from: presence(goal), to: FISH_OUTPUT_START + MOTOR.thrust, weight: goal === 'prey' ? 0.2 : 1.2 },
+    { from: presence(goal), to: FISH_OUTPUT_START + MOTOR.bite, weight: 1.4 },
+  ]),
+  { from: 45, to: 32, weight: 2.5 }, // visPrey -> prey gate
+  { from: presence('plant'), to: 33, weight: 1.2 },
+  { from: inputId('fish', IO.fish.inputNames.indexOf('plantInReach')), to: FISH_OUTPUT_START + MOTOR.bite, weight: 2 },
+  { from: 24, to: 34, weight: 0.15 },
+  { from: 11, to: 35, weight: -1.5 },
+  { from: 2, to: 36, weight: -1.0 },
 ];
 const PLANT_PRIORS: PriorEdge[] = [
   { from: 1, to: 9, weight: 2.0 },   // lightCrown -> grow (strong: floor light is
@@ -160,7 +161,7 @@ export function bootstrapGenome(
     // baseline forward motion: the thrust output node gets a positive bias so
     // bootstrapped fish swim even with no food stimulus; other outputs untouched
     for (const node of g.nodes) {
-      if (node.id === outputStart(type)) {
+      if (node.id === FISH_OUTPUT_START + MOTOR.thrust) {
         node.bias = 0.6;
       }
       if (node.id === 35) node.bias = 0.8;
@@ -202,7 +203,7 @@ export function bootstrapGenome(
     if (c.enabled) reachable.add(c.to);
   }
   for (let i = 0; i < io.outputs; i++) {
-    const outId = outputStart(type) + i;
+    const outId = outputId(type, i);
     if (!reachable.has(outId)) {
       g.connections.push({
         innovation: innovationFor(tracker, 1, outId),

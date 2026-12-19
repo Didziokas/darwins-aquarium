@@ -16,9 +16,9 @@ const ZERO_APPEARANCE: AppearanceGenes = {
 };
 
 describe('stage1 genome: IO contract', () => {
-  it('the expanded fish interface preserves the original sensor and action order', () => {
-    expect(IO.fish.inputs).toBe(55);
-    expect(IO.fish.outputs).toBe(17);
+  it('the motor interface keeps the original sensors and reproduction', () => {
+    expect(IO.fish.inputs).toBe(93);
+    expect(IO.fish.outputs).toBe(6);
     expect(new Set(IO.fish.inputNames).size).toBe(IO.fish.inputs);
     expect(IO.fish.inputNames.slice(0, 25)).toEqual([
       'visFood', 'visPredator', 'visCover', 'visCoral', 'visMate',
@@ -28,7 +28,7 @@ describe('stage1 genome: IO contract', () => {
       'plantDx', 'plantDy', 'coralDx', 'coralDy', 'depth',
       'seedDx', 'seedDy',
     ]);
-    expect(IO.fish.outputNames).toEqual(['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed', 'seekBodies', 'fleeThreat', 'seekKin', 'alignKin', 'avoidCrowd', 'seekMate', 'seekSmallFood', 'brake']);
+    expect(IO.fish.outputNames).toEqual(['faceX', 'faceY', 'thrust', 'brake', 'bite', 'reproduce']);
   });
 
   it('plant declares exactly 8 inputs / 4 outputs with the contract names', () => {
@@ -52,26 +52,25 @@ describe('stage1 genome: IO contract', () => {
 });
 
 describe('stage1 genome: randomGenome', () => {
-  it('fish: keeps outputs at 26 and puts new sensors after the expanded outputs', () => {
+  it('fish: motor neurons are distinct from the twelve position gates', () => {
     const g = randomGenome('fish', makeRng(3), makeInnovationTracker());
     expect(g.type).toBe('fish');
     expect(g.speciesId).toBe(0);
     const inputs = g.nodes.filter((n) => n.type === 'input');
     const outputs = g.nodes.filter((n) => n.type === 'output');
-    expect(inputs.map(n => n.id)).toEqual(Array.from({ length: 55 }, (_, i) => i < 25 ? i + 1 : i + 18));
-    expect(outputs.map(n => n.id)).toEqual(Array.from({ length: 17 }, (_, i) => i + 26));
-    expect(g.nodes.some((n) => n.type === 'hidden')).toBe(false);
+    expect(inputs.map(n => n.id)).toEqual(Array.from({ length: 93 }, (_, i) => i < 25 ? i + 1 : i + 18));
+    expect(outputs.map(n => n.id)).toEqual([29, 200, 201, 202, 203, 204]);
+    expect(g.nodes.filter(n => n.type === 'hidden').map(n => n.id)).toEqual(Array.from({length: 12}, (_, i) => 30 + i));
   });
 
-  it('fish: connections run input->output, enabled, weights clamped, no duplicate pairs', () => {
+  it('fish: connections run input to gate or motor, enabled, weights clamped, no duplicate pairs', () => {
     for (const seed of [3, 101, 777]) {
       const g = randomGenome('fish', makeRng(seed), makeInnovationTracker());
       const keys = new Set<string>();
       for (const c of g.connections) {
         expect(c.from).toBeGreaterThanOrEqual(1);
-        expect(g.nodes[c.from - 1].type).toBe('input');
-        expect(c.to).toBeGreaterThanOrEqual(26);
-        expect(c.to).toBeLessThanOrEqual(42);
+        expect(g.nodes.find(n => n.id === c.from)?.type).toBe('input');
+        expect(['hidden', 'output']).toContain(g.nodes.find(n => n.id === c.to)?.type);
         expect(c.enabled).toBe(true);
         expect(Math.abs(c.weight)).toBeLessThanOrEqual(4);
         keys.add(c.from + '->' + c.to);

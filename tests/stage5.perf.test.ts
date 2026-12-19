@@ -50,18 +50,9 @@ function buildWorld(fishCount: number = FISH): World {
   const w = new World(SEED, { basal: 0, plantBasal: 0, moveCostK: 0, maxCorals: CORALS });
   for (let i = 0; i < fishCount; i++) {
     const g = randomGenome('fish', w.rng, w.innovation);
-    // pin the bite (28), reproduce (29) and seekPrey (32) outputs low so the
-    // population is stable across the window: no bite costs, no kills, no
-    // birth/cap churn — perception, brains and movement stay fully random and
-    // active. (Round 12: the seekPrey path AUTO-BITES any smaller fish in
-    // range regardless of the bite output AND of the diet gene — "every diet
-    // bites" — so an unpinned seekPrey output turns the fixture into a
-    // predation arena and dozens of fish die of wounds mid-window at the
-    // round-12 bite ranges/damage. -100, not -10: strong seek connections can
-    // overwhelm a -10 bias.)
-    // (output ids follow IO.fish: 25 inputs -> outputs 26..34)
+    // Pin bite and reproduction; gates can no longer trigger attacks.
     for (const n of g.nodes) {
-      if (n.type === 'output' && (n.id === 28 || n.id === 29 || n.id === 32)) n.bias = -100;
+      if (n.type === 'output' && (n.id === 204 || n.id === 29)) n.bias = -100;
     }
     w.spawnFish(
       w.rng.float(20, WORLD_W - 20),

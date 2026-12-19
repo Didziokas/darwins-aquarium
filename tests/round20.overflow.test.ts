@@ -156,7 +156,8 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
   });
 
   it('the overflow child is born with the cooldown up front (no same-tick cascade) and the parent can birth again after 600 ticks', { timeout: 60_000 }, () => {
-    const w = new World(211, { ...QUIET, maxFish: 6 });
+    // Leave room for an immigrant's four-child litter as well as both overflow births.
+    const w = new World(211, { ...QUIET, maxFish: 8 });
     const f = w.spawnFish(600, 200, overflowParentGenome());
     f.energy = f.maxEnergy;
     feedSeed(w, f, 4 * f.maxEnergy);
@@ -217,7 +218,7 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
     const hunter = w.spawnFish(600, 200, (() => {
       const nodes = [];
       for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-      for (let i = 26; i < 26 + IO.fish.outputs; i++) {
+      for (let i = 26; i <= 42; i++) {
         nodes.push({ id: i, type: 'output' as const, bias: i === 32 ? 5 : i === 28 ? -100 : 0 });
       }
       return {
@@ -229,7 +230,7 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
     const victim = w.spawnFish(604, 200, (() => {
       const nodes = [];
       for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-      for (let i = 26; i < 26 + IO.fish.outputs; i++) {
+      for (let i = 26; i <= 42; i++) {
         nodes.push({ id: i, type: 'output' as const, bias: 0 });
       }
       return {

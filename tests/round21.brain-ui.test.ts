@@ -85,8 +85,8 @@ describe('round21 brain labels resolve through the IO tables', () => {
     expect(brainInputLabel('fish', 10_000)).toBe('\u0394visFood');
   });
 
-  it('outputs label in IO order: fish 26 is thrust, plant 9 is grow', () => {
-    expect(brainOutputLabel('fish', 26)).toBe('thrust');
+  it('outputs label in IO order: fish 202 is thrust, plant 9 is grow', () => {
+    expect(brainOutputLabel('fish', 202)).toBe('thrust');
     expect(brainOutputLabel('plant', 9)).toBe('grow');
     // unknown ids fall back to the positional outN label
     expect(brainOutputLabel('fish', 999)).toBe('out999');

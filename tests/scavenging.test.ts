@@ -234,11 +234,11 @@ describe('fish bodies', () => {
     const loaded = deserializeWorld(JSON.stringify(doc));
     expect(loaded.elites[1].map(e => e.score)).toEqual([21]);
     expect(loaded.elites[1][0].genome.nodes.some(n => n.id === 35)).toBe(true);
-    expect(loaded.fish[0].out).toHaveLength(17);
+    expect(loaded.fish[0].out).toHaveLength(6);
     expect(loaded.fish[0].scavengedEnergy).toBe(0);
     expect(loaded.fish[0].tissueEnergy).toBe(0);
     loaded.step(); loaded.step();
-    expect(loaded.fish[0].out[9]).toBeGreaterThan(0.5);
+    expect(loaded.fish[0].brain.activationMap().get(35)).toBeGreaterThan(0.5);
     const modern = deserializeWorld(serializeWorld(w));
     expect(modern.fish[0].genome.nodes.some(n => n.id === 35)).toBe(false);
   });

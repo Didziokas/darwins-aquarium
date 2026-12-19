@@ -2,7 +2,7 @@ import type { Coral, Fish, Plant } from '../core/types';
 import { creatureSprite } from '../render/renderer';
 import { TICK_HZ } from '../core/config';
 import { plantAnchorGap, plantMaturityRemaining, PLANT_STARVATION_TICKS } from '../sim/entities/plant';
-import { FISH_OUTPUT_START } from '../sim/genome';
+import { LEGACY_OUTPUT_START, MOTOR, IO } from '../sim/genome';
 import { TISSUE_CAP } from '../sim/feeding';
 import { broodScore, eligibleFish, eliteScore } from '../sim/elites';
 import type { World } from '../sim/world';
@@ -36,13 +36,18 @@ export interface EffectiveFishOutput {
 }
 
 export function effectiveFishOutput(e: Fish): EffectiveFishOutput {
+  if (e.out.length === IO.fish.outputs) {
+    const dx = e.out[MOTOR.x], dy = e.out[MOTOR.y];
+    const diff = dx || dy ? Math.atan2(dy, dx) - e.heading : 0;
+    return { thrust: e.out[MOTOR.thrust], turn: Math.atan2(Math.sin(diff), Math.cos(diff)), overridden: false };
+  }
   const acts = e.brain.activationMap();
   const thrust = e.out[0] ?? 0;
   const turn = e.out[1] ?? 0;
   return {
     thrust, turn,
-    overridden: Math.abs((acts.get(FISH_OUTPUT_START) ?? 0) - thrust) > 0.02
-      || Math.abs((acts.get(FISH_OUTPUT_START + 1) ?? 0) - turn) > 0.02,
+    overridden: Math.abs((acts.get(LEGACY_OUTPUT_START) ?? 0) - thrust) > 0.02
+      || Math.abs((acts.get(LEGACY_OUTPUT_START + 1) ?? 0) - turn) > 0.02,
   };
 }
 
@@ -133,7 +138,7 @@ export function mountInspector(root: HTMLElement, onClear: () => void): Inspecto
         const out = effectiveFishOutput(e);
         const brood = world.broods.get(e.id);
         if (brood) lines.push(`Brood score ${broodScore(brood).toFixed(1)} / 100 · ${brood.survivors}/${brood.born} reached 10 s · ${brood.fed} fed · ${brood.pending.length} growing`);
-        effective.textContent = `Thrust ${out.thrust.toFixed(2)} · Turn ${out.turn.toFixed(2)}${out.overridden ? ' · Seek override' : ''}`;
+        effective.textContent = `Face (${e.out[MOTOR.x].toFixed(2)}, ${e.out[MOTOR.y].toFixed(2)}) · Thrust ${out.thrust.toFixed(2)} · Brake ${e.out[MOTOR.brake].toFixed(2)} · Bite ${e.out[MOTOR.bite].toFixed(2)} · Reproduce ${e.out[MOTOR.reproduce].toFixed(2)}`;
       } else if (e.kind === 'plant') {
         const nutrients = e.nutrient > 0 && e.nutrient < 0.01 ? '<0.01' : e.nutrient.toFixed(2);
         lines.push(`Nutrients ${nutrients} / ${Math.round(e.nutrientMax)}`);

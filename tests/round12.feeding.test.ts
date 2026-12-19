@@ -21,7 +21,7 @@ import { describe, expect, it } from 'vitest';
 import { DT, DEFAULT_CONFIG, WORLD_H } from '../src/core/config';
 import { World } from '../src/sim/world';
 import { ambientAt, basalCost, moveCost } from '../src/sim/energy';
-import { IO } from '../src/sim/genome';
+import { IO, LEGACY_FISH_IO } from '../src/sim/genome';
 import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
 
 const ZERO_TRAITS: TraitGenes = {
@@ -42,7 +42,7 @@ function fishGenome(
 ): Genome {
   const nodes = [];
   for (let i = 1; i <= 25; i++) nodes.push({ id: i, type: 'input' as const, bias: 0 });
-  for (let i = 26; i < 26 + IO.fish.outputs; i++) {
+  for (let i = 26; i < 26 + LEGACY_FISH_IO.outputs; i++) {
     nodes.push({ id: i, type: 'output' as const, bias: outputBias[i] ?? 0 });
   }
   return {

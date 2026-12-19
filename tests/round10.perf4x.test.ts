@@ -99,15 +99,9 @@ function buildStableFixture(
   });
   for (let i = 0; i < counts.fish; i++) {
     const g = randomGenome('fish', w.rng, w.innovation);
-    // pin bite (28), reproduce (29) and seekPrey (32) outputs low: the
-    // round-12 seekPrey path AUTO-BITES any smaller fish in range regardless
-    // of the bite output and the diet gene ("every diet bites"), so an
-    // unpinned seekPrey output turns the fixture into a predation arena and
-    // dozens of fish die of wounds mid-window at the round-12 bite
-    // ranges/damage. -100, not -10: strong seek connections can overwhelm a
-    // -10 bias. (output ids follow IO.fish: 25 inputs -> outputs 26..34)
+    // Pin bite and reproduction; gates can no longer trigger attacks.
     for (const n of g.nodes) {
-      if (n.type === 'output' && (n.id === 28 || n.id === 29 || n.id === 32)) n.bias = -100;
+      if (n.type === 'output' && (n.id === 204 || n.id === 29)) n.bias = -100;
     }
     w.spawnFish(w.rng.float(20, WORLD_W - 20), w.rng.float(20, WORLD_H - 20), g);
   }

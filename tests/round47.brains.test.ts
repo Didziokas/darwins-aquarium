@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createBrain } from '../src/sim/brain/brain';
-import { extendFishBrain, inputId, IO, makeInnovationTracker, randomGenome } from '../src/sim/genome';
+import { extendFishBrain, inputId, IO, makeInnovationTracker, outputId, randomGenome } from '../src/sim/genome';
 import { mutateGenome } from '../src/sim/brain/mutation';
 import { makeRng } from '../src/core/rng';
 import { World } from '../src/sim/world';
@@ -18,7 +18,7 @@ function controller(diet: number, biases: Record<number, number> = {}) {
 describe('expanded fish brains', () => {
   it('migrates living, archived and pending parents once, preserving delta memory and old links', () => {
     const w = new World(98, quiet);
-    const g = makeGenome('fish', { inputs: 25, outputs: 10, conns: [{ from: 11, to: 35, weight: -1 }] });
+    const g = makeGenome('fish', { inputs: 25, outputs: 10, conns: [{ from: 11, to: 35, weight: -1 }, { from: 11, to: 29, weight: 2 }] });
     g.nodes.push({ id: 10010, type: 'input', bias: 0 });
     g.connections.push({ from: 10010, to: 28, weight: 2, innovation: 99, enabled: true });
     const f = w.spawnFish(80, 90, g);
@@ -36,18 +36,20 @@ describe('expanded fish brains', () => {
     expect(loaded.innovation.onFishMutation).toBeUndefined();
     expect(serializeWorld(loaded)).not.toContain('brainMigrationTick');
     for (const migrated of [loaded.fish[0].genome, loaded.elites[0][0].genome, loaded.broodElites[0][0].genome, loaded.broods.get(f.id)!.genome!]) {
-      expect(migrated.connections).toEqual(g.connections);
-      expect(migrated.nodes).toHaveLength(73);
-      expect(createBrain(migrated).efficiency).toBe(child.brain.efficiency);
+      expect(migrated.connections.slice(0, g.connections.length)).toEqual(g.connections);
+      expect(migrated.nodes.filter(n => n.type === 'output')).toHaveLength(6);
+      expect(migrated.nodes.find(n => n.id === 29)?.type).toBe('output');
+      expect(createBrain(migrated).prevInputs).toHaveLength(IO.fish.inputs);
     }
     const fish = loaded.fish[0];
-    expect([...fish.out]).toEqual([...Array(10).fill(.5), ...Array(7).fill(0)]);
-    const inputs = new Float32Array(55).fill(.75);
+    expect([...fish.out]).toEqual([0, 0, .5, 0, .5, .5]);
+    const inputs = new Float32Array(IO.fish.inputs).fill(.75);
     fish.brain.think(inputs, fish.out);
-    expect(fish.out[2]).toBeCloseTo(Math.tanh(1));
-    expect(fish.out[9]).toBeCloseTo(Math.tanh(-.75));
-    expect([...fish.out.slice(10)]).toEqual(Array(7).fill(0));
+    expect(fish.out[5]).toBeCloseTo(Math.tanh(1.5));
+    expect(fish.brain.activationMap().get(28)).toBeCloseTo(Math.tanh(1));
+    expect(fish.brain.activationMap().get(35)).toBeCloseTo(Math.tanh(-.75));
     fish.genome.nodes = fish.genome.nodes.filter(n => n.id !== 42);
+    fish.genome.connections = fish.genome.connections.filter(c => c.from !== 42 && c.to !== 42);
     expect(deserializeWorld(serializeWorld(loaded)).fish[0].genome.nodes.some(n => n.id === 42)).toBe(false);
   });
 
@@ -100,7 +102,7 @@ describe('expanded fish brains', () => {
       expect(brainInputLabel('fish', inputId('fish', i))).toBe(name);
       expect(brainInputLabel('fish', 10000 + i)).toBe('Δ' + name);
     });
-    IO.fish.outputNames.forEach((name, i) => expect(brainOutputLabel('fish', 26 + i)).toBe(name));
+    IO.fish.outputNames.forEach((name, i) => expect(brainOutputLabel('fish', outputId('fish', i))).toBe(name));
   });
 
   it('enforces independent hidden, delta and connection caps after repeated strong mutations', () => {
@@ -108,7 +110,8 @@ describe('expanded fish brains', () => {
     const g = randomGenome('fish', rng, tracker);
     for (let i=0;i<500;i++) {
       mutateGenome(g,rng,tracker,4);
-      expect(g.nodes.filter(n=>n.type==='hidden').length).toBeLessThanOrEqual(16);
+      expect(g.nodes.filter(n=>n.type==='hidden' && n.id>=1000).length).toBeLessThanOrEqual(16);
+      expect(g.nodes.filter(n=>n.type==='output')).toHaveLength(6);
       expect(g.nodes.filter(n=>n.id>=10000).length).toBeLessThanOrEqual(12);
       expect(g.connections.length).toBeLessThanOrEqual(200);
     }

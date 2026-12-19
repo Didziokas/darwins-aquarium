@@ -115,7 +115,7 @@ function edgeProximityOf(f: Fish): number {
 
 describe('round5: edgeProximity input', () => {
   it('keeps the original 25 input positions before the new sensors', () => {
-    expect(IO.fish.inputNames).toHaveLength(55);
+    expect(IO.fish.inputNames).toHaveLength(93);
     expect(IO.fish.inputNames[17]).toBe('edgeProximity');
     expect(IO.fish.inputNames.slice(18, 25)).toEqual(['plantDx', 'plantDy', 'coralDx', 'coralDy', 'depth', 'seedDx', 'seedDy']);
     const g = randomGenome('fish', makeRng(11), makeInnovationTracker());

@@ -60,16 +60,13 @@ describe('stage2 bootstrap genomes', () => {
     const tracker = makeInnovationTracker();
     const fish: Genome[] = [];
     for (let i = 0; i < N; i++) fish.push(bootstrapGenome('fish', rng, tracker));
-    // priors (12 in FISH_PRIORS since the seekPrey round): the original
-    // visFood(1)->thrust(26), visFood(1)->bite(28), energyFrac(11)->reproduce(29)
-    // plus the seed steer seedDx(24)->thrust(26) and the surface-feed
-    // visFood(1)->seekDragonfly(31) and the hunt visFood(1)->seekPrey(32).
+    // Food -> thrust and bite, hiding -> thrust, energy -> reproduce and three sensory gates.
     // Every prior-carrying genome (~70%, the
     // complement of BOOTSTRAP_RANDOM_SHARE 0.3) carries the full set, so the
     // AND over six edges splits at the prior share.
     const withPriors = fish.filter((g) =>
-      hasEdge(g, 1, 26) && hasEdge(g, 1, 28) && hasEdge(g, 11, 29)
-      && hasEdge(g, 24, 26) && hasEdge(g, 1, 31) && hasEdge(g, 1, 32));
+      hasEdge(g, 1, 202) && hasEdge(g, 1, 204) && hasEdge(g, 16, 202) && hasEdge(g, 11, 29)
+      && hasEdge(g, 24, 34) && hasEdge(g, 47, 31) && hasEdge(g, 45, 32));
     expect(withPriors.length).toBeGreaterThan(N / 2);
   });
 

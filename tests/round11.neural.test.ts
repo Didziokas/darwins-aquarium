@@ -191,10 +191,10 @@ describe('round11: compileNet inputSource mapping and malformed id guards', () =
     const net = compileNet(deltaFishGenome());
     // Both sensors precede the disconnected output and the weighted output.
     expect(net.order).toEqual([1, DELTA_INPUT_ID_START, 27, 26]);
-    expect(net.baseInputs).toBe(IO.fish.inputs);
+    expect(net.baseInputs).toBe(55); // low-level legacy fixture
     const srcOf = (id: number): number => net.inputSource[net.slotOf.get(id)!];
     expect(srcOf(1)).toBe(0); // base input 1 -> sensor 0
-    expect(srcOf(DELTA_INPUT_ID_START)).toBe(IO.fish.inputs); // delta i=0 -> baseInputs
+    expect(srcOf(DELTA_INPUT_ID_START)).toBe(net.baseInputs); // delta i=0 -> baseInputs
     expect(srcOf(26)).toBe(-1); // output slot is not an input source
     expect(srcOf(27)).toBe(-1);
     expect(net.hasDelta).toBe(true);

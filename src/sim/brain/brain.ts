@@ -1,5 +1,5 @@
 import type { Genome, InnovationTracker } from '../genome';
-import { brainEfficiency, FISH_EXTRA_START, FISH_OUTPUT_START, OLD_FISH_INPUTS, OLD_FISH_OUTPUTS, IO } from '../genome';
+import { brainEfficiency, FISH_EXTRA_START, LEGACY_OUTPUT_START, OLD_FISH_INPUTS, OLD_FISH_OUTPUTS, IO, LEGACY_FISH_IO } from '../genome';
 import { compileNet, evaluateNet } from './neat';
 import type { CompiledNet } from './neat';
 
@@ -42,8 +42,8 @@ export interface Brain {
  */
 export function createBrain(genome: Genome, tracker?: InnovationTracker): Brain {
   void tracker;
-  const io = IO[genome.type];
   const net: CompiledNet = compileNet(genome);
+  const io = genome.type === 'fish' && !net.routes ? LEGACY_FISH_IO : IO[genome.type];
   const activationArray = new Float32Array(net.order.length);
   const map = new Map<number, number>();
   const hasDelta = net.hasDelta;
@@ -53,8 +53,9 @@ export function createBrain(genome: Genome, tracker?: InnovationTracker): Brain 
   if (genome.type === 'fish') {
     const active = new Set<number>();
     for (const c of genome.connections) if (c.enabled) { active.add(c.from); active.add(c.to); }
+    // Charge for learned wiring like any other sensor, not for unused coordinate inputs.
     for (const n of genome.nodes) {
-      if (n.id >= FISH_OUTPUT_START + OLD_FISH_OUTPUTS && n.id < FISH_EXTRA_START + IO.fish.inputs - OLD_FISH_INPUTS && !active.has(n.id)
+      if (n.id >= LEGACY_OUTPUT_START + OLD_FISH_OUTPUTS && n.id < FISH_EXTRA_START + io.inputs - OLD_FISH_INPUTS && !active.has(n.id)
         && (n.id >= FISH_EXTRA_START || n.bias === 0)) costNodes--;
     }
   }
@@ -66,7 +67,7 @@ export function createBrain(genome: Genome, tracker?: InnovationTracker): Brain 
       const prev = hasDelta && brain.hasPrevThought ? brain.prevInputs : null;
       evaluateNet(net, io, inputs, activationArray, out, hasDelta ? prev : undefined);
       if (hasDelta && brain.prevInputs) {
-        brain.prevInputs.set(inputs);
+        brain.prevInputs.set(inputs.length > io.inputs ? inputs.subarray(0, io.inputs) : inputs);
         brain.hasPrevThought = true;
       }
     },

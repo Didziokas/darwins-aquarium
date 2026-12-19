@@ -104,8 +104,27 @@ export function deltaInputIndex(id: number): number {
 // Node IDs are genetic history: do not shift 26..35 or renumber innovation keys.
 export const OLD_FISH_INPUTS = 25;
 export const OLD_FISH_OUTPUTS = 10;
-export const FISH_OUTPUT_START = 26;
+export const LEGACY_OUTPUT_START = 26;
+export const FISH_OUTPUT_START = 200;
 export const FISH_EXTRA_START = 43;
+export const GATE_START = 30;
+export const GOALS = ['shelter', 'dragonfly', 'prey', 'plant', 'seed', 'body', 'threat', 'kin', 'alignment', 'crowd', 'mate', 'smallFood'] as const;
+export const POSITION_START = 55;
+export const HEADING_START = POSITION_START + GOALS.length * 3;
+export const MOTOR = { x: 0, y: 1, thrust: 2, brake: 3, bite: 4, reproduce: 5 } as const;
+// Node 29 and all its innovation keys survive the move to six outputs.
+export const REPRODUCE_ID = 29;
+export const LEGACY_FISH_IO = { inputs: 55, outputs: 17 };
+
+export function gateIndex(id: number): number {
+  return id >= GATE_START && id < GATE_START + GOALS.length ? id - GATE_START : -1;
+}
+
+/** Old, explicitly constructed networks can still be evaluated by the low-level
+ * API. Founders, immigrants and imported historical tanks all use motors. */
+export function isMotorGenome(g: Genome): boolean {
+  return g.type === 'fish' && g.nodes.some(n => n.type === 'output' && n.id >= FISH_OUTPUT_START && n.id < FISH_OUTPUT_START + MOTOR.reproduce);
+}
 export const FISH_CONNECTION_LIMIT = 200;
 export const FISH_HIDDEN_LIMIT = 16;
 export const FISH_DELTA_LIMIT = 12;
@@ -123,10 +142,20 @@ export function outputStart(kind: CreatureKind): number {
   return kind === 'fish' ? FISH_OUTPUT_START : IO[kind].inputs + 1;
 }
 
+export function outputId(kind: CreatureKind, index: number): number {
+  return kind === 'fish' && index === MOTOR.reproduce ? REPRODUCE_ID : outputStart(kind) + index;
+}
+
+export function outputIndex(kind: CreatureKind, id: number): number {
+  if (kind === 'fish' && id === REPRODUCE_ID) return MOTOR.reproduce;
+  const index = id - outputStart(kind);
+  return kind === 'fish' && index >= MOTOR.reproduce ? -1 : index;
+}
+
 export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNames: string[]; outputNames: string[] }> = {
   fish: {
-    inputs: 55,
-    outputs: 17,
+    inputs: HEADING_START + 2,
+    outputs: 6,
     inputNames: [
       'visFood', 'visPredator', 'visCover', 'visCoral', 'visMate',
       'bearFood', 'bearPredator', 'bearCover', 'bearCoral', 'bearMate',
@@ -140,9 +169,10 @@ export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNa
       'energyTrend', 'preySizeRatio', 'preyWounds', 'threatApproaching', 'ownSpeed',
       'feedingCooldown', 'kinDensity', 'bearKin', 'groundDistance', 'visThreat', 'bearThreat',
       'kinHeading', 'kinProximity', 'threatDensity', 'coralToxicity',
+      ...GOALS.flatMap(name => [`${name}X`, `${name}Y`, `${name}Present`]),
+      'headingX', 'headingY',
     ],
-    outputNames: ['thrust', 'turn', 'bite', 'reproduce', 'seekHide', 'seekDragonfly', 'seekPrey', 'seekPlant', 'seekSeed', 'seekBodies',
-      'fleeThreat', 'seekKin', 'alignKin', 'avoidCrowd', 'seekMate', 'seekSmallFood', 'brake'],
+    outputNames: ['faceX', 'faceY', 'thrust', 'brake', 'bite', 'reproduce'],
   },
   plant: {
     // Round-19 symbiosis pass: three faunal sensors widen the plant IO from
@@ -170,10 +200,50 @@ export const IO: Record<CreatureKind, { inputs: number; outputs: number; inputNa
  * Do not resurrect any old nodes lost through natural mutation. */
 export function extendFishBrain(g: Genome): void {
   const ids = new Set(g.nodes.map(n => n.id));
-  for (let id = FISH_OUTPUT_START + OLD_FISH_OUTPUTS; id < FISH_EXTRA_START + IO.fish.inputs - OLD_FISH_INPUTS; id++) {
+  for (let id = LEGACY_OUTPUT_START + OLD_FISH_OUTPUTS; id < FISH_EXTRA_START + LEGACY_FISH_IO.inputs - OLD_FISH_INPUTS; id++) {
     if (!ids.has(id)) g.nodes.push({ id, type: id < FISH_EXTRA_START ? 'output' : 'input', bias: 0 });
   }
   g.nodes.sort((a, b) => a.id - b.id);
+}
+
+/** Keep old innovations intact. Existing action neurons become internal
+ * features; the old seek IDs are now the gates. Never draw from world RNG. */
+export function upgradeFishMotors(g: Genome): void {
+  if (g.type !== 'fish' || isMotorGenome(g)) return;
+  const ids = new Set(g.nodes.map(n => n.id));
+  for (const n of g.nodes) if (n.type === 'output' && n.id !== REPRODUCE_ID) n.type = 'hidden';
+  for (let i = POSITION_START; i < IO.fish.inputs; i++) {
+    const id = inputId('fish', i);
+    if (!ids.has(id)) g.nodes.push({ id, type: 'input', bias: 0 });
+  }
+  for (let i = 0; i < GOALS.length; i++) {
+    if (!ids.has(GATE_START + i)) g.nodes.push({ id: GATE_START + i, type: 'hidden', bias: 0 });
+  }
+  for (let i = 0; i < IO.fish.outputs; i++) {
+    const id = outputId('fish', i);
+    if (!ids.has(id)) g.nodes.push({ id, type: 'output', bias: 0 });
+  }
+  g.nodes.sort((a, b) => a.id - b.id);
+  // Preserve learned thrust, braking and bite signals. Former auto-feeding
+  // drives seed ordinary, mutable synapses into thrust and bite.
+  const links = [[26, MOTOR.thrust, 1.5], [28, MOTOR.bite, 1.5], [42, MOTOR.brake, 1.5],
+    [31, MOTOR.bite, 1.5], [32, MOTOR.bite, 1.5], [35, MOTOR.bite, 1.5]];
+  for (let i = 0; i < GOALS.length; i++) links.push([GATE_START + i, MOTOR.thrust, 0.8]);
+  // Make room for the primary adapters before attaching any of them. Drop
+  // disabled genes first, then old turn edges. Protect reproduction wiring.
+  const reserve = links.slice(0, 3).filter(([from]) => ids.has(from)).length;
+  while (g.connections.length + reserve > FISH_CONNECTION_LIMIT) {
+    let index = g.connections.findIndex(c => !c.enabled && c.to !== REPRODUCE_ID && c.from !== REPRODUCE_ID);
+    if (index < 0) index = g.connections.findIndex(c => c.to === 27);
+    if (index < 0) index = g.connections.findIndex(c => c.to !== REPRODUCE_ID && c.from !== REPRODUCE_ID);
+    if (index < 0) break;
+    g.connections.splice(index, 1);
+  }
+  for (const [i, [from, motor, weight]] of links.entries()) {
+    if (!ids.has(from)) continue;
+    if (g.connections.length >= FISH_CONNECTION_LIMIT) break;
+    g.connections.push({ from, to: FISH_OUTPUT_START + motor, weight, innovation: 1_100_000 + i, enabled: true });
+  }
 }
 
 /** Upgrade only pre-scavenging networks. The extra output is appended to the
@@ -249,26 +319,29 @@ function clamp(v: number, lo: number, hi: number): number {
 
 export function randomGenome(type: CreatureKind, rng: Rng, tracker: InnovationTracker): Genome {
   const io = IO[type];
-  const first = outputStart(type);
   const nodes: NodeGene[] = [];
   for (let i = 0; i < io.inputs; i++) {
     nodes.push({ id: inputId(type, i), type: 'input', bias: rng.gauss(0, 0.3) });
   }
   for (let i = 0; i < io.outputs; i++) {
-    nodes.push({ id: first + i, type: 'output', bias: rng.gauss(0, 0.3) });
+    nodes.push({ id: outputId(type, i), type: 'output', bias: rng.gauss(0, 0.3) });
   }
-  if (type === 'fish') nodes.sort((a, b) => a.id - b.id);
+  if (type === 'fish') {
+    for (let i = 0; i < GOALS.length; i++) nodes.push({ id: GATE_START + i, type: 'hidden', bias: rng.gauss(0, 0.3) });
+    nodes.sort((a, b) => a.id - b.id);
+  }
   const connections: ConnGene[] = [];
   // Keep the initial wiring sparse (~90 edges), with room for bootstrap priors.
-  const density = type === 'fish' ? 0.095 : 0.35;
+  const density = type === 'fish' ? 0.055 : 0.35;
   for (let i = 0; i < io.inputs; i++) {
     const from = inputId(type, i);
-    for (let o = 0; o < io.outputs; o++) {
+    for (let o = 0; o < io.outputs + (type === 'fish' ? GOALS.length : 0); o++) {
       if (rng.next() < density && (type !== 'fish' || connections.length < 160)) {
+        const to = o < io.outputs ? outputId(type, o) : GATE_START + o - io.outputs;
         connections.push({
-          innovation: innovationFor(tracker, from, first + o),
+          innovation: innovationFor(tracker, from, to),
           from,
-          to: first + o,
+          to,
           weight: clamp(rng.gauss(0, 1), -4, 4),
           enabled: true,
         });

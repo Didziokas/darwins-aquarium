@@ -218,10 +218,12 @@ export class SpatialHash {
  * One fish movement step: turn + thrust (read from f.out, written by the last
  * think), quadratic drag, integration, bounds clamp and heading wrap.
  */
-export function integrateFish(f: Fish, dt: number, config: WorldConfig): void {
-  const thrust = clamp(f.out[0] ?? 0, 0, 1);
-  const turn = clamp(f.out[1] ?? 0, -1, 1);
-  f.heading = wrapAngle(f.heading + turn * 1.0 * (12 / (6 + f.size)) * dt);
+export function integrateFish(f: Fish, dt: number, config: WorldConfig, power?: number): void {
+  const thrust = power ?? clamp(f.out[0] ?? 0, 0, 1);
+  if (power === undefined) {
+    const turn = clamp(f.out[1] ?? 0, -1, 1);
+    f.heading = wrapAngle(f.heading + turn * (12 / (6 + f.size)) * dt);
+  }
   const accel = 120 * thrust * (10 / (4 + f.size));
   f.vx += Math.cos(f.heading) * accel * dt;
   f.vy += Math.sin(f.heading) * accel * dt;

@@ -1,4 +1,5 @@
 import { innovationFor } from '../genome';
+import { isMotorGenome, inputIndex, POSITION_START, LEGACY_FISH_IO } from '../genome';
 import type { ConnGene, Genome, InnovationTracker, NodeGene } from '../genome';
 import { APPEARANCE_KEYS, DELTA_INPUT_ID_START, FISH_CONNECTION_LIMIT, FISH_DELTA_LIMIT, FISH_HIDDEN_LIMIT, IO, TRAIT_KEYS } from '../genome';
 import { RNG_INCREMENT as INC, skipNormal, uniformAt, type Rng } from '../../core/rng';
@@ -152,7 +153,7 @@ function addConnection(g: Genome, rng: Rng, tracker: InnovationTracker): void {
   const to = rng.pick(g.nodes);
   if (from.id === to.id) return;
   if (to.type === 'input') return; // inputs are pure sources: no incoming edges
-  if (from.type === 'output' && to.type === 'output') return;
+  if (from.type === 'output' && (to.type === 'output' || isMotorGenome(g))) return;
   for (const c of g.connections) {
     if (c.from === from.id && c.to === to.id) return;
   }
@@ -169,7 +170,7 @@ function addConnection(g: Genome, rng: Rng, tracker: InnovationTracker): void {
 /** Split a random enabled connection around a fresh hidden node (id from 1000 up). */
 function addNode(g: Genome, rng: Rng, tracker: InnovationTracker): void {
   if (g.connections.length + 2 > connectionLimit(g)) return;
-  if (g.type === 'fish' ? g.nodes.filter(n => n.type === 'hidden').length >= FISH_HIDDEN_LIMIT : g.nodes.length >= MAX_NODES) return;
+  if (g.type === 'fish' ? g.nodes.filter(n => n.type === 'hidden' && n.id >= HIDDEN_ID_START).length >= FISH_HIDDEN_LIMIT : g.nodes.length >= MAX_NODES) return;
   const enabled = g.connections.filter((c) => c.enabled);
   if (enabled.length === 0) return;
   const old = rng.pick(enabled);
@@ -210,7 +211,7 @@ function addNode(g: Genome, rng: Rng, tracker: InnovationTracker): void {
 function addDeltaInput(g: Genome, rng: Rng, tracker: InnovationTracker): void {
   if (g.connections.length >= connectionLimit(g)) return;
   if (g.type === 'fish' ? g.nodes.filter(n => n.id >= DELTA_INPUT_ID_START).length >= FISH_DELTA_LIMIT : g.nodes.length >= MAX_NODES) return;
-  const io = IO[g.type];
+  const io = g.type === 'fish' && !isMotorGenome(g) ? LEGACY_FISH_IO : IO[g.type];
   const existing = new Set<number>(g.nodes.map((n) => n.id));
   const free: number[] = [];
   for (let i = 0; i < io.inputs; i++) {
@@ -245,7 +246,12 @@ function removeConnection(g: Genome, rng: Rng): void {
  * are not touched here) plus every incident connection; no-op when none exist.
  */
 function removeInputOrOutput(g: Genome, rng: Rng): void {
-  const removable = g.nodes.filter((n) => n.type === 'input' || n.type === 'output');
+  // Keep the six outputs and all gate triplets intact. Their connections
+  // and biases remain mutable, including the ability to silence a channel.
+  const motors = isMotorGenome(g);
+  const removable = g.nodes.filter(n => motors
+    ? n.type === 'input' && (n.id >= DELTA_INPUT_ID_START || inputIndex('fish', n.id) < POSITION_START)
+    : n.type === 'input' || n.type === 'output');
   if (removable.length === 0) return;
   const victim = rng.pick(removable);
   g.nodes.splice(g.nodes.indexOf(victim), 1);

@@ -19,7 +19,8 @@ import type { WorldConfig } from '../core/config';
 import type { CarriedSeed, Coral, Corpse, Entity, Fish, Food, Plant, Seed, Vent } from '../core/types';
 import type { Rng } from '../core/rng';
 import { makeRng } from '../core/rng';
-import { addBodyOutput, extendFishBrain, makeInnovationTracker, OLD_FISH_INPUTS, OLD_FISH_OUTPUTS } from '../sim/genome';
+import { addBodyOutput, extendFishBrain, makeInnovationTracker, OLD_FISH_INPUTS, OLD_FISH_OUTPUTS,
+  upgradeFishMotors, LEGACY_FISH_IO, isMotorGenome } from '../sim/genome';
 import { PREY_FOCUS_TICKS, TISSUE_CAP } from '../sim/feeding';
 import type { Genome, InnovationTracker, NodeGene } from '../sim/genome';
 import { APPEARANCE_DEFAULTS, APPEARANCE_KEYS, IO, TRAIT_DEFAULTS, TRAIT_KEYS } from '../sim/genome';
@@ -197,6 +198,7 @@ export function serializeWorld(world: World): string {
       lastActivationTick: f.lastActivationTick, excreta: f.excreta,
       wounds: f.wounds, lastBiterId: f.lastBiterId, lastBiteTick: f.lastBiteTick,
       preyFocus: f.preyFocus,
+      surfaceChase: f.surfaceChase, herbivoreChase: f.herbivoreChase,
       idleTime: f.idleTime, lastSpeed: f.lastSpeed, ventLift: f.ventLift,
       energyHistory: f.energyHistory,
       // Delta-brain memory: keeps evolved delta inputs correct across a save
@@ -535,7 +537,7 @@ function validateSeed(raw: unknown, i: number): Seed {
   };
 }
 
-function validateFish(raw: unknown, i: number, legacy: boolean, expand: boolean): Fish {
+function validateFish(raw: unknown, i: number, legacy: boolean, expand: boolean, migrate: boolean): Fish {
   const o = asObject(raw, 'fish[' + i + ']');
   const genome = validateGenome(o.genome, 'fish[' + i + '].genome', 'fish');
   if (legacy) addBodyOutput(genome);
@@ -543,13 +545,18 @@ function validateFish(raw: unknown, i: number, legacy: boolean, expand: boolean)
     extendFishBrain(genome);
     const outputs = asArray(o.out, `fish[${i}].out`);
     if (outputs.length === OLD_FISH_OUTPUTS || (legacy && outputs.length === 9)) {
-      while (outputs.length < IO.fish.outputs) outputs.push(0);
+      while (outputs.length < LEGACY_FISH_IO.outputs) outputs.push(0);
     }
   }
+  if (migrate) upgradeFishMotors(genome);
   const brain = createBrain(genome);
-  // Delta-brain memory after the brain exists (old saves: absent, first
-  // thought reads delta 0).
-  validateBrainPrev(o.brainPrev, brain, expand ? OLD_FISH_INPUTS : IO.fish.inputs, 'fish[' + i + ']');
+  const motors = isMotorGenome(genome);
+  const io = motors ? IO.fish : LEGACY_FISH_IO;
+  const saved = validateOut(o.out, migrate ? LEGACY_FISH_IO.outputs : io.outputs, `fish[${i}].out`);
+  // Carry over the old motor state until the next staggered thought. Do not
+  // reinterpret an old turn or reproduction output as a compass coordinate.
+  const out = migrate ? Float32Array.of(0, 0, saved[0], saved[16], saved[2], saved[3]) : saved;
+  validateBrainPrev(o.brainPrev, brain, expand ? OLD_FISH_INPUTS : migrate ? LEGACY_FISH_IO.inputs : io.inputs, 'fish[' + i + ']');
   const history = o.energyHistory === undefined ? [] : asArray(o.energyHistory, `fish[${i}].energyHistory`);
   if (history.length > 7) fail('fish energy history too long');
   // Saves predating parent links (and founders) carry -1.
@@ -629,8 +636,8 @@ function validateFish(raw: unknown, i: number, legacy: boolean, expand: boolean)
     // Idle-watch fields postdate v9 saves; both start at zero on load.
     idleTime: o.idleTime === undefined ? 0 : nonNegNum(o.idleTime, 'fish[' + i + '].idleTime'),
     lastSpeed: o.lastSpeed === undefined ? 0 : nonNegNum(o.lastSpeed, 'fish[' + i + '].lastSpeed'),
-    surfaceChase: false, // recomputed from live targets before each movement bill
-    herbivoreChase: false,
+    surfaceChase: o.surfaceChase === undefined ? false : boolVal(o.surfaceChase, `fish[${i}].surfaceChase`),
+    herbivoreChase: o.herbivoreChase === undefined ? false : boolVal(o.herbivoreChase, `fish[${i}].herbivoreChase`),
     ventLift: o.ventLift === undefined ? 0 : Math.min(MAX_LIFT_SPEED, nonNegNum(o.ventLift, 'fish[' + i + '].ventLift')),
     // Lifetime perf stats postdate v5 saves; default them to a clean slate.
     distance,
@@ -642,7 +649,7 @@ function validateFish(raw: unknown, i: number, legacy: boolean, expand: boolean)
     scavengedEnergy: o.scavengedEnergy === undefined ? 0 : nonNegNum(o.scavengedEnergy, `fish[${i}].scavengedEnergy`),
     offspring: o.offspring === undefined ? 0 : nonNegInt(o.offspring, 'fish[' + i + '].offspring'),
     carriedSeed: validateCarriedSeed(o.carriedSeed, 'fish[' + i + '].carriedSeed'),
-    out: validateOut(o.out, IO.fish.outputs, 'fish[' + i + '].out'),
+    out,
   };
 }
 
@@ -752,8 +759,9 @@ export function deserializeWorld(json: string): World {
 
   const legacy = d.fishOutputs === undefined || d.fishOutputs === 9;
   const expand = legacy || d.fishOutputs === OLD_FISH_OUTPUTS;
-  if (!expand && d.fishOutputs !== IO.fish.outputs) fail('unsupported fish output count');
-  const fish = asArray(d.fish, 'fish').map((f, i) => validateFish(f, i, legacy, expand));
+  const migrate = expand || d.fishOutputs === LEGACY_FISH_IO.outputs;
+  if (!migrate && d.fishOutputs !== IO.fish.outputs) fail('unsupported fish output count');
+  const fish = asArray(d.fish, 'fish').map((f, i) => validateFish(f, i, legacy, expand, migrate));
   const plants = asArray(d.plants, 'plants').map(validatePlant);
   const corals = asArray(d.corals, 'corals').map(validateCoral);
   const foods = asArray(d.foods, 'foods').map(validateFood);
@@ -847,6 +855,7 @@ export function deserializeWorld(json: string): World {
         const genome = validateGenome(entry.genome, 'archive genome', type);
         if (legacy && type === 'fish') addBodyOutput(genome);
         if (expand && type === 'fish') extendFishBrain(genome);
+        if (migrate && type === 'fish') upgradeFishMotors(genome);
         bin.push({
           genome,
           lineId: optionalLineId(entry.lineId, 'archive lineId'),
@@ -882,6 +891,7 @@ export function deserializeWorld(json: string): World {
         const entry = asObject(value, 'brood archive entry');
         const genome = validateGenome(entry.genome, 'brood genome', 'fish');
         if (expand) extendFishBrain(genome);
+        if (migrate) upgradeFishMotors(genome);
         const score = nonNegNum(entry.score, 'brood score');
         if (score > 100 || dietBin(genome.traits.diet) !== i) fail('invalid brood archive entry');
         world.broodElites[i].push({ genome, score, lineId: optionalLineId(entry.lineId, 'brood lineId') });
@@ -910,6 +920,7 @@ export function deserializeWorld(json: string): World {
       const firstAge = b.firstAge === null ? null : nonNegNum(b.firstAge, 'brood.firstAge');
       const genome = b.genome === null ? null : validateGenome(b.genome, 'brood parent', 'fish');
       if (expand && genome) extendFishBrain(genome);
+      if (migrate && genome) upgradeFishMotors(genome);
       if (!id || id >= priv.nextId || world.broods.has(id) || (genome ? ids.has(id) : !living.has(id))) fail('invalid brood parent');
       const pending = asArray(b.pending, 'brood.pending').map(value => {
         const birth = asObject(value, 'brood birth');
@@ -959,7 +970,7 @@ function allCreatures(world: World): { genome: Genome }[] {
 
 // ---- DOM wrappers ---------------------------------------------------------
 
-// Device saves share one localStorage quota. Larger schools with 55 sensors
+// Device saves share one localStorage quota. Larger schools with 93 sensors
 // can exceed it even before the separate manual checkpoint is counted.
 // Keep file exports and smaller device saves as ordinary JSON.
 const PACKED = 'deflate:';

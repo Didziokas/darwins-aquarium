@@ -1,6 +1,6 @@
 import { WORLD_W } from '../core/config';
 import type { Fish } from '../core/types';
-import { cloneGenome, IO, type Genome, type InnovationTracker } from './genome';
+import { cloneGenome, IO, isMotorGenome, LEGACY_FISH_IO, MOTOR, type Genome, type InnovationTracker } from './genome';
 import type { Rng } from '../core/rng';
 import { mutateGenome } from './brain/mutation';
 import { createBrain } from './brain/brain';
@@ -119,11 +119,15 @@ export function legacyFishScore(score: number): number {
 // for delta inputs. A fresh brain avoids touching any living fish's memory.
 const sensorSamples: ReadonlyArray<Record<string, number>> = [
   { energyFrac: 0.5, depth: 0.5 },
-  { energyFrac: 0.1, depth: 0.1, visFood: 0.9, bearFood: -0.5, visDragonfly: 0.9, visSmallFood: 0.4, energyTrend: -0.3 },
-  { energyFrac: 0.3, depth: 0.9, visFood: 0.8, visCover: 0.9, plantDx: 0.6, plantDy: 0.3, visPlant: 0.8, plantEdibleEnergy: 1, plantInReach: 1 },
-  { energyFrac: 0.6, depth: 0.8, visPredator: 0.9, visCover: 0.8, bearCover: -0.5, visThreat: 0.9, threatApproaching: 0.7, recentDamage: 0.5 },
+  { energyFrac: 0.1, depth: 0.1, visFood: 0.9, bearFood: -0.5, visDragonfly: 0.9, visSmallFood: 0.4, energyTrend: -0.3,
+    dragonflyPresent: 1, dragonflyY: -0.5, smallFoodPresent: 1, smallFoodX: 0.4 },
+  { energyFrac: 0.3, depth: 0.9, visFood: 0.8, visCover: 0.9, plantDx: 0.6, plantDy: 0.3, visPlant: 0.8, plantEdibleEnergy: 1, plantInReach: 1,
+    plantPresent: 1, plantX: 0.6, plantY: 0.3, shelterPresent: 1, shelterX: -0.4 },
+  { energyFrac: 0.6, depth: 0.8, visPredator: 0.9, visCover: 0.8, bearCover: -0.5, visThreat: 0.9, threatApproaching: 0.7, recentDamage: 0.5,
+    threatPresent: 1, threatX: 0.5, crowdPresent: 1, crowdY: -0.4 },
   { energyFrac: 0.9, depth: 0.6, visFood: 0.4, visPredator: 0.2, visCover: 0.1, seedDx: -0.5, seedDy: 0.4,
-    kinDensity: 0.8, kinHeading: -0.6, bearKin: 0.7, kinProximity: 0.8, ownSpeed: 0.8, visPrey: 0.4, visBody: 0.2 },
+    kinDensity: 0.8, kinHeading: -0.6, bearKin: 0.7, kinProximity: 0.8, ownSpeed: 0.8, visPrey: 0.4, visBody: 0.2,
+    preyPresent: 1, preyX: -0.4, kinPresent: 1, kinY: 0.7, bodyPresent: 1, bodyY: 0.2 },
 ];
 const encounters = sensorSamples.map(sensors => Float32Array.from(IO.fish.inputNames, name => sensors[name] ?? 0));
 
@@ -136,11 +140,20 @@ export function fishStrategy(genome: Genome): number {
   const cached = strategies.get(genome);
   if (cached !== undefined) return cached;
   const brain = createBrain(genome);
-  const out = new Float32Array(IO.fish.outputs);
+  const motors = isMotorGenome(genome);
+  const out = new Float32Array(motors ? IO.fish.outputs : LEGACY_FISH_IO.outputs);
   const diet = genome.traits.diet;
   let mask = 0;
   for (const inputs of encounters) {
     brain.think(inputs, out);
+    if (motors) {
+      // Six bits per encounter, including both axes. Classify decisions,
+      // not merely which positions are available to the gates.
+      mask = (mask << 6) | +(out[MOTOR.x] > 0) | (+(out[MOTOR.y] > 0) << 1)
+        | (+(out[MOTOR.thrust] > 0.5) << 2) | (+(out[MOTOR.brake] > 0.5) << 3)
+        | (+(out[MOTOR.bite] > 0.5) << 4) | (+(out[MOTOR.reproduce] > 0.5) << 5);
+      continue;
+    }
     if (out[4] > 0.5) mask |= 1;
     if (out[5] > 0.5 && diet > DIET_BIN_EDGES[0]) mask |= 2;
     if (out[6] > 0.5) mask |= 4;

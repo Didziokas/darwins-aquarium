@@ -80,11 +80,11 @@ function plantGenome(appearance: Partial<AppearanceGenes> = {}, conns: Conn[] = 
 const QUIET = { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 };
 
 const THRUST_ID = 26;
-const TURN_ID = 27;
 const BITE_ID = 28;
 
 describe('behaviour: bootstrap priors', () => {
-  it('spawned fish carry the 0.6 thrust bias and the visFood/bearFood priors on the ~70% prior share', () => {
+  const THRUST_ID = 202, BITE_ID = 204, FLY_GATE = 31;
+  it('spawned fish carry the 0.6 thrust bias and feeding priors on the ~70% prior share', () => {
     const rng = makeRng(31337);
     const tracker = makeInnovationTracker();
     const N = 200;
@@ -100,17 +100,16 @@ describe('behaviour: bootstrap priors', () => {
       const thrustNode = g.nodes.find((n) => n.id === THRUST_ID)!;
       if (thrustNode.bias === 0.6) {
         withBias++;
-        // priors on the bias-carrying share: visFood(1)->thrust(26) ~2.5,
-        // bearFood(6)->turn(27) ~2.5, visFood(1)->bite(28) ~3.0. The overlay
+        // Priors: food -> thrust, dragonfly visibility -> gate, food -> bite. The overlay
         // ADDS onto a pre-existing random edge when one exists, so weights are
         // a mixture around the prior mean; pin mean and spread, not each edge.
         const w = (from: number, to: number): number | undefined =>
           g.connections.find((c) => c.enabled && c.from === from && c.to === to)?.weight;
         const wT = w(1, THRUST_ID);
-        const wTu = w(6, TURN_ID);
+        const wTu = w(47, FLY_GATE);
         const wB = w(1, BITE_ID);
         expect(wT, 'visFood->thrust prior edge').toBeDefined();
-        expect(wTu, 'bearFood->turn prior edge').toBeDefined();
+        expect(wTu, 'visDragonfly->gate prior edge').toBeDefined();
         expect(wB, 'visFood->bite prior edge').toBeDefined();
         wThrustSum += wT!; wThrustN++;
         wTurnSum += wTu!; wTurnN++;
@@ -138,7 +137,7 @@ describe('behaviour: bootstrap priors', () => {
       const w = (from: number, to: number): number =>
         g.connections.find((c) => c.enabled && c.from === from && c.to === to)!.weight;
       thrustVals.push(w(1, THRUST_ID));
-      turnVals.push(w(6, TURN_ID));
+      turnVals.push(w(47, FLY_GATE));
       biteVals.push(w(1, BITE_ID));
     }
     const mT = mean(wThrustSum, wThrustN);
@@ -169,15 +168,15 @@ describe('behaviour: bootstrap priors', () => {
       const zero = new Float32Array(IO.fish.inputs);
       f.brain.think(zero, f.out);
       // zero input: only the 0.6 bias drives thrust through tanh
-      expect(f.out[0]).toBeCloseTo(Math.tanh(0.6), 5);
+      expect(f.out[2]).toBeCloseTo(Math.tanh(0.6), 5);
       // visFood=1 (input 0): the visFood->thrust prior pushes thrust up
       const visFood = new Float32Array(IO.fish.inputs);
       visFood[0] = 1;
       f.brain.think(visFood, f.out);
-      expect(f.out[0]).toBeGreaterThan(Math.tanh(0.6));
-      // bearFood bearing=+1 (input 5): the bearFood->turn prior pushes turn up
+      expect(f.out[2]).toBeGreaterThan(Math.tanh(0.6));
+      // Positive Y position of a visible dragonfly passes through its gate.
       const bear = new Float32Array(IO.fish.inputs);
-      bear[5] = 1;
+      bear[29] = 1; bear[59] = 0.5; bear[60] = 1;
       f.brain.think(bear, f.out);
       expect(f.out[1]).toBeGreaterThan(0);
       checked++;
@@ -216,7 +215,7 @@ describe('behaviour: fish motion', () => {
         if (!s) continue;
         cohort++;
         disp.push(Math.hypot(f.x - s.x, f.y - s.y));
-        if (Math.abs(f.out[0]) > 0.3) active++;
+        if (Math.abs(f.out[2]) > 0.3) active++;
       }
       expect(cohort, 'some of the original 30 fish survive').toBeGreaterThan(0);
       const meanDisp = disp.reduce((s, v) => s + v, 0) / disp.length;
@@ -224,7 +223,7 @@ describe('behaviour: fish motion', () => {
       // spawns are now crossover/mutate derivatives of the elite archives and
       // swim measurably less far (measured meanDisp 49.05, seed 77)
       expect(meanDisp, 'mean displacement over 900 ticks').toBeGreaterThan(35);
-      expect(active / cohort, 'fraction with |out[0]| > 0.3').toBeGreaterThan(0.65);
+      expect(active / cohort, 'fraction with |thrust| > 0.3').toBeGreaterThan(0.65);
     },
   );
 });
