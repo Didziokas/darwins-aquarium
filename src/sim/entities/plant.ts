@@ -1,8 +1,9 @@
-import type { Plant } from '../../core/types';
+import type { GroundGrid, Plant } from '../../core/types';
 import { hash32, type Rng } from '../../core/rng';
 import { TICK_HZ } from '../../core/config';
 import type { Genome } from '../genome';
 import { createBrain } from '../brain/brain';
+import { groundAdd } from '../energy';
 
 export const PLANT_STARVATION_TICKS = 10 * TICK_HZ;
 // Rebuild one nutrient unit before resuming growth. Otherwise the first tiny
@@ -22,13 +23,36 @@ export function canopyShare(height: number): number {
   return Math.min(1, Math.max(0, (height - 80) / 160));
 }
 
-/** Graze exposed energy first. Tough roots can fill only a tenth of the
- * remaining mouthful, but even the last bit of rootstock can be eaten. */
+const ROOT_FOOD = 0.10;
+const ROOT_DAMAGE = 0.30;
+
+function exposedEnergy(p: Plant): number {
+  return Math.max(0, p.energy - 0.04 * canopyShare(p.height) * p.maxEnergy);
+}
+
+/** Sensors see only the edible portion of the bite. */
 export function plantBiteEnergy(p: Plant, mouthful: number): number {
   if (p.energy <= 0) return 0;
-  const exposed = Math.max(0, p.energy - 0.04 * canopyShare(p.height) * p.maxEnergy);
+  const exposed = exposedEnergy(p);
   if (exposed >= mouthful) return mouthful;
-  return Math.min(p.energy, exposed + 0.1 * (mouthful - exposed));
+  return Math.min(p.energy, exposed + ROOT_FOOD * (mouthful - exposed));
+}
+
+/** Exposed tissue is fully edible. Of the remaining bite, roots lose 30%,
+ * feeding the grazer first and returning only actual debris to the soil. */
+export function grazePlant(p: Plant, mouthful: number, ground: GroundGrid): number {
+  if (p.energy <= 0) return 0;
+  const exposed = exposedEnergy(p);
+  if (exposed >= mouthful) {
+    p.energy -= mouthful;
+    return mouthful;
+  }
+  const remaining = mouthful - exposed;
+  const food = Math.min(p.energy, exposed + ROOT_FOOD * remaining);
+  const damage = Math.min(p.energy, exposed + ROOT_DAMAGE * remaining);
+  p.energy -= damage;
+  if (damage > food) groundAdd(ground, p.x, damage - food);
+  return food;
 }
 
 /** Root establishment has a fixed component even for the smallest strains.

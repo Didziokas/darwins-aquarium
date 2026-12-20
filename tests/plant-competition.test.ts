@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { PUBLIC_CONFIG, WORLD_W } from '../src/core/config';
 import { World } from '../src/sim/world';
+import { grazePlant, plantBiteEnergy } from '../src/sim/entities/plant';
+import { groundAt } from '../src/sim/energy';
 import { makeGenome } from './stage2.helpers';
 
 /** Prolific, mature plants with small anchor gaps and ample stored resources.
@@ -88,7 +90,36 @@ describe('plant root competition', () => {
     expect(parent.nutrientMax - parent.nutrient).toBeGreaterThan(w.seeds[0].nutrient * 2);
   });
 
-  it('fills only a tenth of a partial bite from tall roots and can finish the last roots', () => {
+  it.each([
+    // exposed energy relative to the reserve, meal, plant loss, soil return
+    [15, 10, 10, 0], [4, 4.6, 5.8, 1.2], [0, 1, 3, 2],
+  ])('accounts for a 10-energy bite with %s exposed energy', (above, food, loss, soil) => {
+    const w = stand(1), p = w.plants[0];
+    p.height = 240;
+    const start = p.energy = 0.04 * p.maxEnergy + above;
+    w.ground.values.fill(0);
+    expect(plantBiteEnergy(p, 10)).toBeCloseTo(food, 10);
+    expect(p.energy).toBe(start);
+    expect(grazePlant(p, 10, w.ground)).toBeCloseTo(food, 10);
+    expect(start - p.energy).toBeCloseTo(loss, 10);
+    expect(groundAt(w.ground, p.x)).toBeCloseTo(soil, 6);
+    expect(w.ground.values.reduce((a, b) => a + b, 0)).toBeCloseTo(soil, 6);
+  });
+
+  it('limits food and debris to the last roots even when grazed repeatedly', () => {
+    const w = stand(1), p = w.plants[0];
+    p.height = 240;
+    for (const [energy, meal, debris] of [[1.5, 1, 0.5], [0.25, 0.25, 0]]) {
+      p.energy = energy;
+      w.ground.values.fill(0);
+      expect(grazePlant(p, 10, w.ground)).toBe(meal);
+      expect(p.energy).toBe(0);
+      expect(grazePlant(p, 10, w.ground)).toBe(0);
+      expect(groundAt(w.ground, p.x)).toBe(debris);
+    }
+  });
+
+  it('damages roots at 30% while feeding at 10% in the live bite path', () => {
     const w = new World(7, { minFish: 0, light: 0, plantBasal: 0 });
     const plant = w.spawnPlant(640, 0, makeGenome('plant', {
       inputs: 8, outputs: 4, conns: [], appearance: { bushiness: 1 },
@@ -102,16 +133,13 @@ describe('plant root competition', () => {
     fish.out[2] = 1;
     w.config.cBite = 10 / (fish.mass * (1 + 2 * fish.genome.traits.biteForce));
     w.step();
-    expect(plant.energy).toBeCloseTo(reserve - 1.19);
+    expect(plant.energy).toBeCloseTo(reserve - 3.57);
     expect(fish.foodEnergy).toBeCloseTo(1.29);
     plant.energy = 1.5;
     fish.cooldown = 0;
     w.step();
-    expect(plant.energy).toBeCloseTo(0.3);
-    fish.cooldown = 0;
-    w.step();
     expect(plant.energy).toBe(0);
     expect(w.plants).not.toContain(plant);
-    expect(fish.foodEnergy).toBeCloseTo(2.79);
+    expect(fish.foodEnergy).toBeCloseTo(2.49);
   });
 });

@@ -117,11 +117,11 @@ describe('round13 ecology: the tuned public starter sustains 4 seeds x 3000 tick
     { timeout: 1_200_000 },
     () => {
       // Include the nutrient influx after fish-on-fish feeding and shared kills.
-      // Round 57: higher upkeep changes which strategies earn early places.
-      // Track each diet at 60k, then give slower lineages time to establish.
+      // Round 58: root loss changes the mix of earned strategies. Track
+      // each diet at 60k, then give slower lineages time to establish.
       for (const [seed, strategyFloor, established] of [
         [20261, [4, 6, 2], [4, 6, 3]],
-        [424242, [7, 16, 6], [7, 25, 6]],
+        [424242, [6, 17, 9], [9, 21, 9]],
       ] as const) {
         const w = createWorld(seed);
         expect(w.elites.flat()).toHaveLength(0);

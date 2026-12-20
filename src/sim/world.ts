@@ -25,7 +25,7 @@ import type { SpeciesRosterEntry } from './brain/species';
 import { makeCoral } from './entities/coral';
 import { makeFish } from './entities/fish';
 import {
-  canopyShare, makePlant, plantAnchorGap, plantBiteEnergy, plantMaturityRemaining, plantMaxEnergy, plantMaxHeight, plantMaxNutrient,
+  canopyShare, grazePlant, makePlant, plantAnchorGap, plantBiteEnergy, plantMaturityRemaining, plantMaxEnergy, plantMaxHeight, plantMaxNutrient,
   propagationCost, rootPressure,
   PLANT_RECOVERY_RESERVE, PLANT_STARVATION_TICKS,
 } from './entities/plant';
@@ -1414,11 +1414,11 @@ export class World {
         // Both grazing effort and toxin exposure use the actual transfer.
         const scale = target.kind === 'plant' ? PLANT_GRAZE_SCALE : dietGainScale(f.genome.traits.diet);
         const full = attempt * 2 * scale;
-        const transfer = target.kind === 'plant' ? plantBiteEnergy(target, full) : Math.min(target.energy, full);
+        const transfer = target.kind === 'plant' ? grazePlant(target, full, this.ground) : Math.min(target.energy, full);
         const cost = target.kind === 'plant'
           ? grazingCost(f, attempt) * (transfer < full ? transfer / full : 1)
           : attempt;
-        target.energy -= transfer;
+        if (target.kind !== 'plant') target.energy -= transfer;
         const toxin = target.kind === 'food' ? 0 : target.toxicity * (1 - f.resistance) * transfer;
         f.energy -= cost + toxin;
         this.feed(f, transfer, cost + toxin);
@@ -3464,8 +3464,7 @@ export class World {
     }
     if (plant && plant.energy > 0) {
       const base = this.config.cBite * f.mass * (1 + 2 * f.genome.traits.biteForce) * 2;
-      const amount = plantBiteEnergy(plant, base * PLANT_COLLATERAL);
-      plant.energy -= amount;
+      const amount = grazePlant(plant, base * PLANT_COLLATERAL, this.ground);
       const toxin = plant.toxicity * (1 - f.resistance) * amount;
       f.energy -= toxin;
       this.feed(f, amount, toxin);
