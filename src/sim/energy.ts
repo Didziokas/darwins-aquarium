@@ -1,6 +1,7 @@
 import { WORLD_H } from '../core/config';
 import type { WorldConfig } from '../core/config';
 import type { AmbientGrid, Fish, GroundGrid, Vent } from '../core/types';
+import { ADULT_SECONDS } from './elites';
 
 /** Light falls off exponentially with depth: exp(-kLight * y / H) * light. */
 export function lightAt(y: number, config: WorldConfig): number {
@@ -24,6 +25,15 @@ export function moveCost(f: Fish, dt: number, config: WorldConfig): number {
 /** P_basal = basal * m^0.75 over dt. */
 export function basalCost(mass: number, dt: number, config: WorldConfig): number {
   return config.basal * Math.pow(mass, 0.75) * dt;
+}
+
+/** Minimum fish upkeep in E/s before resistance, phased in during growth. */
+export const FISH_BASAL_FLOOR = 0.16;
+
+export function fishBasalCost(f: Pick<Fish, 'mass' | 'age'>, dt: number, config: WorldConfig): number {
+  if (config.basal === 0) return 0;
+  const floor = FISH_BASAL_FLOOR * dt * Math.min(1, f.age / ADULT_SECONDS);
+  return Math.max(basalCost(f.mass, dt, config), floor);
 }
 
 /** Plant basal metabolism uses plantBasal (plants do not swim). */

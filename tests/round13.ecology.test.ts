@@ -117,10 +117,12 @@ describe('round13 ecology: the tuned public starter sustains 4 seeds x 3000 tick
     { timeout: 1_200_000 },
     () => {
       // Include the nutrient influx after fish-on-fish feeding and shared kills.
-      // Round 56: one-way bites change which strategies earn archive places.
-      // Track each diet separately so a diverse omnivore bin cannot mask a loss
-      // of grazer or hunter strategies in the same tank.
-      for (const [seed, strategyFloor] of [[20261, [4, 6, 3]], [424242, [3, 25, 6]]] as const) {
+      // Round 57: higher upkeep changes which strategies earn early places.
+      // Track each diet at 60k, then give slower lineages time to establish.
+      for (const [seed, strategyFloor, established] of [
+        [20261, [4, 6, 2], [4, 6, 3]],
+        [424242, [7, 16, 6], [7, 25, 6]],
+      ] as const) {
         const w = createWorld(seed);
         expect(w.elites.flat()).toHaveLength(0);
         const tail: number[] = [];
@@ -149,6 +151,12 @@ describe('round13 ecology: the tuned public starter sustains 4 seeds x 3000 tick
         console.log(`[round13 fish-on 60k] seed ${seed}: tail plants `
           + `${Math.min(...tail)}..${Math.max(...tail)}, fish ${w.fish.length}, `
           + `diet h=${mix[0].toFixed(3)} o=${mix[1].toFixed(3)} c=${mix[2].toFixed(3)}`);
+        const diverse = () => w.elites.every((bin, i) =>
+          new Set(bin.filter(e => e.score > 0).map(e => fishStrategy(e.genome))).size >= established[i]);
+        while (w.tick < 120_000 && !diverse()) {
+          for (let t = 0; t < 5_000; t++) w.step();
+        }
+        expect(diverse(), `seed ${seed} sustained strategy diversity by 120k`).toBe(true);
       }
     },
   );

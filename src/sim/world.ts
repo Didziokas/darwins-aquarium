@@ -37,7 +37,7 @@ import {
 } from './feeding';
 import { applyVentLift, VENT_HALF_WIDTH } from './vent';
 import {
-  ambientAdd, ambientAt, basalCost, basalMultiplier, groundAdd, groundAt, lightAt, moveCost,
+  ambientAdd, ambientAt, basalCost, basalMultiplier, fishBasalCost, groundAdd, groundAt, lightAt, moveCost,
 } from './energy';
 import { groundY as groundYOf, makeTerrain } from './terrain';
 import type { Terrain } from './terrain';
@@ -1264,7 +1264,7 @@ export class World {
         }
       }
       largestFish = Math.max(largestFish, f.size);
-      const basal = basalCost(f.mass, dt, this.config);
+      const basal = fishBasalCost(f, dt, this.config);
       const cost = basal
         * basalMultiplier(f.toxicity, f.resistance, this.config)
         + moveCost(f, dt, this.config);
@@ -2593,7 +2593,7 @@ export class World {
     const time = Math.max(travel, f.cooldown * DT);
     if (c.age + time >= c.ttl) return false;
     const meal = Math.min(c.energy - c.body.initialEnergy * time / c.ttl, 0.1 * cfg.storagePerMass * f.mass);
-    const cost = basalCost(f.mass, time, cfg) * basalMultiplier(f.toxicity, f.resistance, cfg)
+    const cost = fishBasalCost(f, time, cfg) * basalMultiplier(f.toxicity, f.resistance, cfg)
       + cfg.moveCostK * 0.5 * f.mass * speed * speed * travel / f.brain.efficiency;
     return meal > cost && f.energy > cost;
   }
