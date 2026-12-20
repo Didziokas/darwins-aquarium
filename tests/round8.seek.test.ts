@@ -296,13 +296,13 @@ describe('round12: seekPrey — chase, auto-bite, kill (no bite output)', () => 
       const plant = w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
       const crownY = w.groundY(320) - 144;
       const seeker = w.spawnFish(290, crownY, fishGenome(
-        { diet, size: 1 },
+        { diet, size: 1, perception: 0 },
         [],
         { 26: 0, 27: 0, 28: 0, 29: 0, 30: 0, 31: 0, 32: 5, 33: 0, 34: 0 },
       ));
       seeker.out[6] = 1;
       const prey = w.spawnFish(320, crownY, fishGenome(
-        { size: 0 },
+        { size: 0, camouflage: 1 },
         [],
         { 26: 0, 27: 0, 28: 0, 29: 0, 30: 0, 31: 0, 32: 0, 33: 0, 34: 0 },
       ));

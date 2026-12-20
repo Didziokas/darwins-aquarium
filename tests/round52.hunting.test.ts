@@ -60,6 +60,8 @@ describe('Round 52 hunting', () => {
     if (reason === 'death') prey.energy = 0;
     if (reason === 'kin') prey.lineage = [prey.id, hunter.id];
     if (reason === 'cover') {
+      hunter.genome.traits.perception = 0;
+      prey.genome.traits.camouflage = 1;
       w.config.maxPlants = 1;
       const p = w.spawnPlant(450, 0, makeGenome('plant', { inputs: 8, outputs: 4, conns: [], appearance: { bushiness: 1 } }));
       prey.x = p.x; prey.y = p.y - p.height;

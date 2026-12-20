@@ -71,6 +71,8 @@ function showGenes(grid: HTMLElement, e: Creature): void {
     const pref = traits.preyPreference ?? 0.5;
     row('prey preference', `${pref === 0.5 ? 'nearest' : pref > 0.5 ? 'herbivores' : 'carnivores'} · ${pref.toFixed(2)}`);
     row('defense', traits.defense);
+    row('camouflage', traits.camouflage ?? 0.5);
+    row('perception', traits.perception ?? 0.5);
     row('repro energy', traits.reproEnergy);
     row('young', `${2 + Math.round(young * 2)} · ${young.toFixed(2)}`);
   } else row('toxicity', traits.toxicity);

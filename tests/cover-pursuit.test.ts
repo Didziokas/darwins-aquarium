@@ -12,12 +12,12 @@ function fixture(bite = false) {
   const x = plant.x;
   const y = plant.y - plant.height;
   const hunter = world.spawnFish(x - 70, y, makeGenome('fish', {
-    inputs: 25, outputs: 9, conns: [], traits: { size: 1, diet: 0.9 },
+    inputs: 25, outputs: 9, conns: [], traits: { size: 1, diet: 0.9, perception: 0 },
     biases: { 32: 5, 28: bite ? 5 : 0 },
   }));
   hunter.heading = 0;
   const prey = () => world.spawnFish(x, y, makeGenome('fish', {
-    inputs: 25, outputs: 9, conns: [], traits: { defense: 0 },
+    inputs: 25, outputs: 9, conns: [], traits: { defense: 0, camouflage: 1 },
   }));
   return { world, plant, hunter, prey, x, y };
 }

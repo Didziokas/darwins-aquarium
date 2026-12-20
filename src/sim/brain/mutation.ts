@@ -1,7 +1,7 @@
 import { innovationFor } from '../genome';
 import { isMotorGenome, inputIndex, POSITION_START, LEGACY_FISH_IO } from '../genome';
 import type { ConnGene, Genome, InnovationTracker, NodeGene } from '../genome';
-import { APPEARANCE_KEYS, DELTA_INPUT_ID_START, FISH_CONNECTION_LIMIT, FISH_DELTA_LIMIT, FISH_HIDDEN_LIMIT, IO, TRAIT_KEYS } from '../genome';
+import { APPEARANCE_KEYS, DELTA_INPUT_ID_START, FISH_CONNECTION_LIMIT, FISH_DELTA_LIMIT, FISH_HIDDEN_LIMIT, FLORA_TRAIT_KEYS, IO, TRAIT_KEYS } from '../genome';
 import { RNG_INCREMENT as INC, skipNormal, uniformAt, type Rng } from '../../core/rng';
 
 // Stage-2 mutation rates (contract).
@@ -55,8 +55,7 @@ export function discardPlantMutation(parent: Genome, rng: Rng): boolean {
     cursor = (cursor + INC) | 0;
   if (uniformAt(cursor = (cursor + INC) | 0) < REMOVE_NODE_PROB * s && parent.nodes.some(n => n.type !== 'hidden'))
     cursor = (cursor + INC) | 0;
-  // Plants skip the fish-only mutation and prey preference traits.
-  const genes = TRAIT_KEYS.length - 2 + APPEARANCE_KEYS.length;
+  const genes = FLORA_TRAIT_KEYS.length + APPEARANCE_KEYS.length;
   for (let i = 0; i < genes; i++) {
     cursor = (cursor + INC) | 0;
     if (uniformAt(cursor) < GENE_MUTATE_PROB * s) cursor = skipNormal(cursor);
@@ -94,10 +93,8 @@ export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker, sc
   if (rng.next() < prob(REMOVE_CONNECTION_PROB)) removeConnection(g, rng);
   if (rng.next() < prob(REMOVE_NODE_PROB)) removeInputOrOutput(g, rng);
   if (g.type === 'fish') tracker.onFishMutation?.(g, rng, s);
-  for (const k of TRAIT_KEYS) {
-    // the mutation gene is a fish life-history trait; flora keep the 0.5
-    // baseline (skip before the draw so their historical RNG stream is intact)
-    if ((k === 'mutation' || k === 'preyPreference') && g.type !== 'fish') continue;
+  for (const k of g.type === 'fish' ? TRAIT_KEYS : FLORA_TRAIT_KEYS) {
+    if (k === 'camouflage' || k === 'perception') continue;
     if (rng.next() < prob(GENE_MUTATE_PROB)) {
       const delta = rng.gauss(0, GENE_MUTATE_SD * s);
       if (k === 'size' && g.type === 'fish') {
@@ -115,6 +112,11 @@ export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker, sc
       // the optional anchor gene (pre-round-19 hand-built genomes) mutates
       // from its default midpoint
       g.appearance[k] = clamp((g.appearance[k] ?? 0.5) + rng.gauss(0, GENE_MUTATE_SD * s), 0, 1);
+    }
+  }
+  if (g.type === 'fish') for (const k of ['camouflage', 'perception'] as const) {
+    if (rng.next() < prob(GENE_MUTATE_PROB)) {
+      g.traits[k] = clamp((g.traits[k] ?? 0.5) + rng.gauss(0, GENE_MUTATE_SD * s), 0, 1);
     }
   }
 }

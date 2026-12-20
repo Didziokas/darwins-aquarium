@@ -4,6 +4,7 @@ import type {
   AmbientGrid, CarriedSeed, Coral, Corpse, Fish, Food, GroundGrid, Plant, Seed, Vent, WorldStats,
 } from '../core/types';
 import { hash32, makeRng } from '../core/rng';
+import { canSpot } from './spotting';
 import type { Rng } from '../core/rng';
 import {
   IO, makeInnovationTracker, MOTOR, POSITION_START, HEADING_START,
@@ -63,7 +64,7 @@ const OUT_CORAL_STING = 2;
 
 /** A threat must be capable of eating this fish. Size alone is not a diet. */
 function threatens(f: Fish, other: Fish): boolean {
-  return !other.hiding && other.id !== f.parentId && canEatFish(other.genome.traits.diet)
+  return other.id !== f.parentId && canEatFish(other.genome.traits.diet)
     && other.energy > 0 && other.wounds < healthThreshold(other);
 }
 // Diet gene thresholds: plants are edible below DIET_PLANT_MAX, fish prey above DIET_PREY_MIN.
@@ -1097,7 +1098,7 @@ export class World {
       const dx = e.x - f.x;
       const dy = e.y - f.y;
       const d2 = dx * dx + dy * dy;
-      if (d2 > range2) continue;
+      if (d2 > range2 || !canSpot(this.config.seed, this.tick, f, e)) continue;
       if (d2 < bestD2 || (d2 === bestD2 && e.id < bestId)) {
         bestD2 = d2;
         bestId = e.id;
@@ -2450,7 +2451,8 @@ export class World {
   }
 
   private validFocus(f: Fish, prey: Fish | undefined): prey is Fish {
-    if (!prey || prey === f || prey.hiding || prey.energy <= 0 || prey.wounds >= healthThreshold(prey)) return false;
+    if (!prey || prey === f || prey.energy <= 0 || prey.wounds >= healthThreshold(prey)) return false;
+    if (!canSpot(this.config.seed, this.tick, f, prey)) return false;
     if (!canEatFish(f.genome.traits.diet) || prey.parentId === f.id || relatedWithin(f, prey)) return false;
     return (prey.x - f.x) ** 2 + (prey.y - f.y) ** 2 <= this.config.seekRange ** 2;
   }
@@ -2525,7 +2527,7 @@ export class World {
     // Fish-eaters can bite any size, even if the target is also a threat.
     for (let i = 0; i < qn; i++) {
       const e = fish[this.fishQ[i]];
-      if (e === f || e.hiding || e.age === 0 || e.energy <= 0 || e.wounds >= healthThreshold(e)) continue;
+      if (e === f || e.age === 0 || e.energy <= 0 || e.wounds >= healthThreshold(e)) continue;
       // a parent never bites its own child (kills the replicate-then-eat loop)
       if (e.parentId === f.id) continue;
       if (f.out.length === IO.fish.outputs && relatedWithin(f, e)) continue;
@@ -2533,6 +2535,7 @@ export class World {
       const dy = e.y - f.y;
       const d2 = dx * dx + dy * dy;
       const reach = fishReach(f.size, e.size);
+      if (!canSpot(this.config.seed, this.tick, f, e)) continue;
       if (d2 <= reach * reach && (d2 < bestD2 || (d2 === bestD2 && e.id < bestId))) {
         bestD2 = d2;
         bestId = e.id;
@@ -2799,8 +2802,8 @@ export class World {
       const dx = e.x - f.x;
       const dy = e.y - f.y;
       const d2 = dx * dx + dy * dy;
-      if (d2 <= range2) neighbors++;
-      if (d2 > range2) continue;
+      if (d2 > range2 || !canSpot(this.config.seed, this.tick, f, e)) continue;
+      neighbors++;
       // kin/shoal recognition: keep the 5 nearest fish in range regardless of
       // heading, weighted by closeness after the scan
       this.trackKin(f, e, d2);
@@ -2824,7 +2827,7 @@ export class World {
         }
       }
       if (!visible) continue;
-      const inPrey = eatsFish && e.parentId !== f.id && !e.hiding;
+      const inPrey = eatsFish && e.parentId !== f.id;
       const isMate = e.energy / e.maxEnergy > MATE_ENERGY_FRACTION;
       if (!inPrey && !inPred && !isMate) continue;
       const bearing = d2 > 0 ? (dy * cosH - dx * sinH) / Math.sqrt(d2) : 0;
@@ -3083,6 +3086,7 @@ export class World {
       if (e === f || e.energy <= 0 || e.wounds >= healthThreshold(e)) continue;
       const dx = e.x - f.x, dy = e.y - f.y, d = dx * dx + dy * dy;
       if (d > r2 && d > v2) continue;
+      if (!canSpot(this.config.seed, this.tick, f, e)) continue;
       const family = relatedWithin(f, e);
       if (d <= v2) {
         if (family) { kin++; kx += dx; ky += dy; hx += Math.cos(e.heading); hy += Math.sin(e.heading); }
@@ -3094,7 +3098,7 @@ export class World {
           threat = d; put(6, dx, dy, vision);
         }
       }
-      if (d > r2 || !canEatFish(diet) || family || e.parentId === f.id || e.hiding) continue;
+      if (d > r2 || !canEatFish(diet) || family || e.parentId === f.id) continue;
       const favor = bias > 0 ? e.genome.traits.diet <= DIET_PREY_MIN : bias < 0 && e.genome.traits.diet > DIET_PLANT_MAX;
       const rank = f.preyFocus?.id === e.id ? -1 : favor ? d * preferred : d;
       if (rank < best || (rank === best && e.id < bestId)) {
@@ -3299,7 +3303,7 @@ export class World {
       const other = this.fish[this.fishQ[i]];
       if (other === f || other.energy <= 0 || other.wounds >= healthThreshold(other)) continue;
       const dx = other.x - f.x, dy = other.y - f.y, d2 = dx * dx + dy * dy;
-      if (d2 > range * range) continue;
+      if (d2 > range * range || !canSpot(this.config.seed, this.tick, f, other)) continue;
       if (action === FLEE || action === SEEK_MATE) {
         if (action === FLEE) {
           const dot = dx * cos + dy * sin;
@@ -3462,12 +3466,13 @@ export class World {
     for (let i = 0; i < preyCn; i++) {
       const idx = this.fishQ[i];
       const e = fish[idx];
-      if (e === f || e.hiding || e.energy <= 0 || e.wounds >= healthThreshold(e)) continue;
+      if (e === f || e.energy <= 0 || e.wounds >= healthThreshold(e)) continue;
       if (e.parentId === f.id) continue;
       const dx = e.x - f.x;
       const dy = e.y - f.y;
       const d2 = dx * dx + dy * dy;
       if (d2 > seekR2) continue; // out of seek range: no lock, no surge
+      if (!canSpot(this.config.seed, this.tick, f, e)) continue;
       // Automatic pursuit should not trap a family chasing its own litter.
       if (canEatFish(diet) && relatedWithin(f, e)) continue;
       if (e.id === f.preyFocus?.id && canEatFish(diet)) {

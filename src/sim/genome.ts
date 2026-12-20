@@ -24,6 +24,9 @@ export interface TraitGenes {
   mutation: number;
   /** 0 favors carnivore prey, 0.5 nearest, 1 favors herbivores. */
   preyPreference?: number;
+  /** Fish-only: concealment in shelter and ability to spot sheltered fish. */
+  camouflage?: number;
+  perception?: number;
 }
 export interface AppearanceGenes {
   hue: number;            // 0..1 selects palette family
@@ -279,7 +282,9 @@ export function brainEfficiency(kind: CreatureKind, nodeCount: number, enabledEd
   return Math.min(1.5, Math.max(0.5, eta));
 }
 
-export const TRAIT_KEYS: readonly Exclude<keyof TraitGenes, 'efficiency'>[] = ['size', 'toxicity', 'resistance', 'vision', 'repro', 'reproEnergy', 'young', 'lifespan', 'diet', 'biteForce', 'defense', 'mutation', 'preyPreference'];
+export const FISH_ONLY_TRAITS = ['mutation', 'preyPreference', 'camouflage', 'perception'] as const;
+export const TRAIT_KEYS: readonly Exclude<keyof TraitGenes, 'efficiency'>[] = ['size', 'toxicity', 'resistance', 'vision', 'repro', 'reproEnergy', 'young', 'lifespan', 'diet', 'biteForce', 'defense', ...FISH_ONLY_TRAITS];
+export const FLORA_TRAIT_KEYS = TRAIT_KEYS.filter(key => !FISH_ONLY_TRAITS.some(k => k === key));
 
 /**
  * Trait defaults for saves written before a trait existed (validated saves
@@ -296,6 +301,8 @@ export const TRAIT_DEFAULTS: Partial<Record<Exclude<keyof TraitGenes, 'efficienc
   defense: 1,
   mutation: 0.5,
   preyPreference: 0.5,
+  camouflage: 0.5,
+  perception: 0.5,
 };
 export const APPEARANCE_KEYS: readonly (keyof AppearanceGenes)[] = [
   'hue', 'bodyDepth', 'taper', 'tailKind', 'tailLen', 'dorsal', 'finSize',
@@ -349,12 +356,16 @@ export function randomGenome(type: CreatureKind, rng: Rng, tracker: InnovationTr
     }
   }
   const traits = {} as TraitGenes;
-  // Mutation starts at 1x; only fish draw a prey preference.
-  for (const key of TRAIT_KEYS) {
-    traits[key] = key === 'mutation' || (key === 'preyPreference' && type !== 'fish') ? 0.5 : rng.next();
-  }
+  // Keep fish-only genes neutral in flora without consuming random draws.
+  for (const key of FLORA_TRAIT_KEYS) traits[key] = rng.next();
+  traits.mutation = 0.5;
+  traits.preyPreference = type === 'fish' ? rng.next() : 0.5;
   const appearance = {} as AppearanceGenes;
   for (const key of APPEARANCE_KEYS) appearance[key] = rng.next();
+  // Append new draws after the existing genes so a given parent's original
+  // appearance and the two new spotting traits use distinct draws.
+  traits.camouflage = type === 'fish' ? rng.next() : 0.5;
+  traits.perception = type === 'fish' ? rng.next() : 0.5;
   return { type, nodes, connections, traits, appearance, speciesId: 0 };
 }
 

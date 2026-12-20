@@ -343,8 +343,8 @@ describe('round12: hidden prey are excluded from both bite paths', () => {
     prey: ReturnType<World['spawnFish']>;
   } {
     const w = new World(3040, { ...QUIET, maxFish: 2, maxPlants: 2 });
-    const predator = w.spawnFish(306, 0, fishGenome({ diet: 0.9, size: 1 }, [], outputBias));
-    const prey = w.spawnFish(320, 0, fishGenome({ size: 0 }, [], INERT_OUTPUTS));
+    const predator = w.spawnFish(306, 0, fishGenome({ diet: 0.9, size: 1, perception: 0 }, [], outputBias));
+    const prey = w.spawnFish(320, 0, fishGenome({ size: 0, camouflage: 1 }, [], INERT_OUTPUTS));
     w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
     const crownY = w.groundY(320) - 144;
     predator.y = crownY;
@@ -457,8 +457,8 @@ describe('round12: kill rewards — carnivore full, omnivore 65%, herbivore noth
   it.each([0.2, 0.5, 0.9])('coral cover stops sustained pursuit by diet %s', diet => {
     const w = new World(3060, { ...QUIET, maxFish: 2, maxCorals: 2 });
     const coral = w.spawnCoral(330, WORLD_H, coralGenome({ size: 1 }));
-    const hunter = w.spawnFish(coral.x - 30, coral.y - 25, fishGenome({ diet, size: 1 }, [], SEEK_PREY_BIAS));
-    const prey = w.spawnFish(coral.x, coral.y - 25, fishGenome({}, [], INERT_OUTPUTS));
+    const hunter = w.spawnFish(coral.x - 30, coral.y - 25, fishGenome({ diet, size: 1, perception: 0 }, [], SEEK_PREY_BIAS));
+    const prey = w.spawnFish(coral.x, coral.y - 25, fishGenome({ camouflage: 1 }, [], INERT_OUTPUTS));
     for (let t = 0; t < 300; t++) w.step();
     expect(prey.hiding).toBe(true);
     expect(w.fish).toContain(prey);
