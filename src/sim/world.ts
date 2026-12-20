@@ -16,11 +16,11 @@ import {
 import {
   ADULT_SECONDS, BROOD_BIN_MAX, ELITE_BIN_MAX, admitBroodElite,
   DIET_BIN_CENTERS, admitFishElite, coralEliteScore, decayEliteScores, dietBin, eliteAdmit, pickFishParent, plantEliteScore,
-  REFRESH_IMMIGRANTS, refreshWeakestFish, travelCredit,
+  FISH_REFRESH_TICKS, refreshFishBins, travelCredit,
 } from './elites';
 import type { Brood, EliteEntry } from './elites';
 import { SpeciesRegistry } from './brain/species';
-import { discardPlantMutation, limitRefreshSize } from './brain/mutation';
+import { discardPlantMutation } from './brain/mutation';
 import type { SpeciesRosterEntry } from './brain/species';
 import { makeCoral } from './entities/coral';
 import { makeFish } from './entities/fish';
@@ -226,11 +226,9 @@ const FLOOR_TOPUP_PER_PASS = 8;
 const SPARSE_STAND_REF = 64;
 const SPARSE_REEF_REF = 24;
 const SPARSE_COST_DISCOUNT = 0.75;
-// Continuous immigration stream: 1 immigrant per 600 ticks (1 per 10 s at
-// 60 Hz) regardless of diet floors — a trickle of new blood even in a healthy
-// tank. Tick-modulo cadence (like the maintenance interval), so it needs no
-// extra save state and replays identically; cap-bounded by maxFish.
-const IMMIGRANT_INTERVAL = 600;
+// Two evenly spaced arrivals per refresh cycle, independent of diet floors.
+const IMMIGRANT_INTERVAL = FISH_REFRESH_TICKS / 2;
+type FishSource = 'mixed' | 'ranked' | 'random';
 const FISH_PER_PLANT_IMMIGRANT = 10;
 const MIN_CORALS = 6;  // doubled from 3 (round 11)
 // Default vents: two deterministic valley sites at least this far apart.
@@ -346,7 +344,7 @@ export class World {
   readonly elites: EliteEntry[][] = [[], [], []];
   readonly broodElites: EliteEntry[][] = [[], [], []];
   readonly broods = new Map<number, Brood>();
-  /** Scheduled arrivals and diet top-ups only. Persisted for archive rotation. */
+  /** Scheduled arrivals and diet top-ups only. Used for seedling arrivals. */
   immigrantCount = 0;
   /** Flora elite archives (stable, diverse stands / reef builders). */
   readonly plantElites: EliteEntry[] = [];
@@ -564,36 +562,35 @@ export class World {
 
   // ---- spawning ----
 
-  /**
-   * Genome for genome-less fish spawns: 50% single-parent offspring (one drawn
-   * elite cloned and mutated), 50% a sexual recombination
-   * of two elites from one diet bin (rank-biased toward higher archive scores)
-   * then a standard mutation. Draw a diet uniformly, then balance strategies;
-   * bootstrap fallback only while every bin is empty. Single-member bins only
-   * have the clone + mutate path.
-   */
-  private eliteSpawnGenome(diet?: number): Genome {
+  /** Keep untested genomes out of the strategy-balanced earned draw. */
+  private eliteSpawnGenome(diet?: number, source: FishSource = 'mixed'): Genome {
     if (!this.config.eliteSpawning || !this.config.eliteFish) {
       return bootstrapGenome('fish', this.rng, this.innovation);
     }
-    let pick: number;
-    if (diet === undefined) {
-      const diets = [0, 1, 2].filter(i => this.elites[i].length || this.broodElites[i].length);
-      if (!diets.length) return bootstrapGenome('fish', this.rng, this.innovation);
-      pick = this.rng.next() * diets.length;
-      diet = diets[Math.floor(pick)];
-      pick %= 1;
-    } else {
-      if (!this.elites[diet].length && !this.broodElites[diet].length) return bootstrapGenome('fish', this.rng, this.innovation);
-      pick = this.rng.next();
-    }
+    const diets = diet === undefined ? [0, 1, 2] : [diet];
+    const available = (random: boolean) => diets.filter(i =>
+      this.elites[i].some(e => (e.score === 0) === random) || this.broodElites[i].some(e => (e.score === 0) === random));
+    const ranked = available(false), fresh = available(true);
+    if (!ranked.length && !fresh.length) return bootstrapGenome('fish', this.rng, this.innovation);
+    const random = !ranked.length || (fresh.length > 0 && (source === 'random' || (source === 'mixed' && this.rng.next() < 0.5)));
+    const pool = random ? fresh : ranked;
+    let pick = this.rng.next() * pool.length;
+    diet = pool[Math.floor(pick)];
+    pick %= 1;
     // Keep scores comparable within a pairing. Reserve one in six draws for
     // offspring success once both tracks have candidates in the chosen diet.
-    const regular = this.elites[diet], brood = this.broodElites[diet];
+    const matches = (entry: EliteEntry) => (entry.score === 0) === random;
+    const regular = this.elites[diet].filter(matches), brood = this.broodElites[diet].filter(matches);
     const share = BROOD_BIN_MAX / (ELITE_BIN_MAX + BROOD_BIN_MAX);
     const bin = !regular.length || (brood.length && pick < share) ? brood : regular;
     if (regular.length && brood.length) pick = bin === brood ? pick / share : (pick - share) / (1 - share);
-    return this.recombineElitePair(bin, pickFishParent(bin, pick));
+    if (!random) return this.recombineElitePair(bin, pickFishParent(bin, pick));
+    // Test a random candidate directly. Its descendants can earn its slot.
+    const entry = bin[Math.min(bin.length - 1, Math.floor(pick * bin.length))];
+    const genome = cloneGenome(entry.genome);
+    entry.lineId ??= this.nextId;
+    genome.eliteOrigin = entry.lineId;
+    return genome;
   }
 
   /**
@@ -630,11 +627,8 @@ export class World {
    *  speciesId 0 so the registry re-clusters the child either way. */
   private recombineElitePair(bin: EliteEntry[], first: number): Genome {
     let child: Genome;
-    // Earned fish scores are positive. Zero marks an unproven 4× variant.
-    let refreshed = bin[first].score === 0;
     if (bin.length >= 2 && this.rng.float(0, 1) < 0.5) {
       const second = this.pickRankBiased(bin, first);
-      refreshed ||= bin[second].score === 0;
       // crossoverGenomes treats its first argument as the fitter parent
       const [fitter, other] = bin[first].score >= bin[second].score
         ? [bin[first].genome, bin[second].genome]
@@ -649,7 +643,6 @@ export class World {
     }
     child.speciesId = 0;
     mutateGenome(child, this.rng, this.innovation);
-    if (refreshed) limitRefreshSize(child);
     return child;
   }
 
@@ -834,11 +827,11 @@ export class World {
    * the normal brain/movement takes over on the next step — no extra per-tick
    * state or cost. Manual spawnFish(x, y, ...) keeps placing at the cursor.
    */
-  spawnImmigrantFish(diet?: 0 | 1 | 2): Fish {
+  spawnImmigrantFish(diet?: 0 | 1 | 2, source: FishSource = 'mixed'): Fish {
     const tx = this.rng.float(40, WORLD_W - 40);
     const ty = this.rng.float(40, Math.max(41, this.groundY(tx) - 40));
     let edge = Math.floor(this.rng.float(0, 4)); // 0 left, 1 right, 2 top, 3 bottom
-    const genome = this.eliteSpawnGenome(diet);
+    const genome = this.eliteSpawnGenome(diet, source);
     // Mutation can cross a diet boundary. Correct only the new immigrant,
     // including when its archive is empty or elite spawning is disabled.
     if (diet !== undefined && dietBin(genome.traits.diet) !== diet) genome.traits.diet = DIET_BIN_CENTERS[diet];
@@ -864,9 +857,6 @@ export class World {
     f.vx = Math.cos(f.heading) * speed;
     f.vy = Math.sin(f.heading) * speed;
     this.immigrantCount++;
-    if (this.immigrantCount % REFRESH_IMMIGRANTS === 0 && this.config.eliteSpawning && this.config.eliteFish) {
-      refreshWeakestFish(this.elites, this.immigrantCount / REFRESH_IMMIGRANTS - 1, this.rng, this.innovation, this.broodElites);
-    }
     // Both scheduled arrivals and diet top-ups count, even with empty archives.
     if (this.immigrantCount % FISH_PER_PLANT_IMMIGRANT === 0
       && this.plants.length < this.config.maxPlants && this.hasFloraHabitat()) {
@@ -2124,12 +2114,18 @@ export class World {
     if (this.broods.size) for (const f of this.fish) {
       if (f.parentId >= 0 && f.age >= ADULT_SECONDS && f.age < ADULT_SECONDS + dt) this.resolveYoung(f, true);
     }
+    const scheduled = this.tick % IMMIGRANT_INTERVAL === 0;
+    const refresh = this.tick % FISH_REFRESH_TICKS === 0;
+    // Rank after the death sweep and before any arrivals. Fill legacy/sparse
+    // lists at the first scheduled pass, even if the tank is at capacity.
+    if (scheduled && this.config.eliteSpawning && this.config.eliteFish && this.config.maxFish > 0) {
+      const rng = makeRng(hash32(this.config.seed, this.tick, 0x524546));
+      refreshFishBins(this.elites, ELITE_BIN_MAX, refresh, rng, this.innovation);
+      refreshFishBins(this.broodElites, BROOD_BIN_MAX, refresh, rng, this.innovation);
+    }
     this.refillFishDiets();
-    // continuous immigration stream: 1 immigrant per IMMIGRANT_INTERVAL ticks
-    // (1 per 10 s at 60 Hz), independent of diet floors — additional to the floor
-    // above, still cap-bounded by maxFish (so a maxFish 0 world stays fishless)
-    if (this.tick % IMMIGRANT_INTERVAL === 0 && this.fish.length < this.config.maxFish) {
-      this.spawnImmigrantFish();
+    if (scheduled && this.fish.length < this.config.maxFish) {
+      this.spawnImmigrantFish(undefined, refresh ? 'ranked' : 'random');
     }
     // Include newborns in the same draw as their parents on the birth tick.
     // Deaths can also vacate a slot or remove a shelter from the spatial index.

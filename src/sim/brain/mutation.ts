@@ -73,7 +73,7 @@ export function limitRefreshSize(g: Genome): void {
 /** Structural mutation: perturb weights/toggles, add connection, add node, add/remove delta input, remove connection/node, genes.
  *  `scale` is the parent's evolvable mutation level: 1 = the historical rates,
  *  0 = no mutation at all (the caller returns a clone), 2 = double rates/SDs.
- *  The archive refresh alone requests 4x; probabilities saturate at 100%. */
+ *  Larger experimental scales saturate probabilities at 100%. */
 export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker, scale = 1): void {
   if (scale <= 0) return;
   const s = Math.min(4, scale);

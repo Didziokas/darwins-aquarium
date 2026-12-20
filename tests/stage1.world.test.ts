@@ -394,8 +394,8 @@ describe('stage1 world: ambient grid', () => {
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    // One-way bites change survival and hence the nutrient return at tick 2000.
-    expect(seen[2]).toBe(1.0837703825901646e-21);
+    // The five-second immigrant stream changes nutrient return by tick 2000.
+    expect(seen[2]).toBe(5.542013673748231e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

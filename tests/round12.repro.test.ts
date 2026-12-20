@@ -94,11 +94,12 @@ describe('round12 repro: young gene -> litter 2..4', () => {
     const copy = deserializeWorld(serializeWorld(w));
     for (const tank of [w, copy]) {
       while (tank.tick < 600) tank.step();
-      expect(tank.broodElites.flat()).toHaveLength(0);
+      expect(tank.broodElites.flat().filter(e => e.score > 0)).toHaveLength(0);
       tank.step();
-      expect(tank.broodElites[0]).toHaveLength(1);
-      expect(tank.broodElites[0][0].genome.nodes).toEqual(parent.genome.nodes);
-      expect(tank.broodElites[0][0].score).toBeGreaterThan(46);
+      const earned = tank.broodElites[0].filter(e => e.score > 0);
+      expect(earned).toHaveLength(1);
+      expect(earned[0].genome.nodes).toEqual(parent.genome.nodes);
+      expect(earned[0].score).toBeGreaterThan(46);
       expect(tank.broods.has(parent.id)).toBe(false);
     }
     // Compare after both fixture genomes have gone through save normalization.

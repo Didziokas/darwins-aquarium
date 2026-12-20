@@ -1,6 +1,6 @@
 /**
- * Round-14 continuous immigration: exactly one edge immigrant every 600 ticks
- * (1 per 10 s at 60 Hz), independent of minFish (it continues above the floor)
+ * Continuous immigration: exactly one edge immigrant every 300 ticks
+ * (1 per 5 s at 60 Hz), independent of minFish (it continues above the floor)
  * and bounded by maxFish. maxFish 0 keeps a fishless world fishless.
  */
 import { describe, expect, it } from 'vitest';
@@ -67,7 +67,7 @@ describe('independent diet floors', () => {
   });
 });
 
-describe('round14 immigration stream (1 fish per 600 ticks)', () => {
+describe('immigration stream (1 fish per 300 ticks)', () => {
   it('combines diet top-ups and scheduled arrivals across a save to introduce a seedling above the floor', () => {
     const w = new World(42, { ...QUIET, minFish: 9, maxFish: 40, minPlants: 0, maxPlants: 2, eliteSpawning: false });
     w.step();
@@ -118,20 +118,16 @@ describe('round14 immigration stream (1 fish per 600 ticks)', () => {
     expect(midwaterOmnivores).toBeGreaterThan(0);
   });
 
-  it('adds exactly one arrival per 600-tick window and continues above minFish', () => {
+  it('adds exactly one arrival per 300-tick window and continues above minFish', () => {
     // minFish 1: the per-tick floor fills the first fish immediately; the
-    // stream then adds one at ticks 600, 1200, ... on top of it.
+    // stream then adds one at ticks 300, 600, ... on top of it.
     const w = world(1, 10);
     w.step();
     expect(w.fish.length, 'the floor filled first').toBe(1);
-    for (let t = 2; t <= 599; t++) w.step();
-    expect(w.fish.length, 'no arrival before the 600-tick boundary').toBe(1);
-    w.step(); // tick 600
-    expect(w.fish.length, 'one immigrant at tick 600, above the floor').toBe(2);
-    for (let t = 601; t <= 1199; t++) w.step();
-    expect(w.fish.length).toBe(2);
-    w.step(); // tick 1200
-    expect(w.fish.length).toBe(3);
+    for (let t = 2; t <= 600; t++) {
+      w.step();
+      expect(w.immigrantCount).toBe(1 + Math.floor(t / 300));
+    }
   });
 
   it('never exceeds maxFish and a maxFish 0 world stays fishless', () => {
@@ -147,10 +143,9 @@ describe('round14 immigration stream (1 fish per 600 ticks)', () => {
     expect(fishless.fish.length).toBe(0);
   }, 30_000);
 
-  it('an empty world with a normal cap gains one fish per 10 s until it settles/caps', () => {
+  it('an empty world with a normal cap gains one immigrant per 5 s', () => {
     const w = world(0, 100);
     for (let t = 1; t <= 1800; t++) w.step();
-    // three windows: exactly three arrivals (no reproduction without food)
-    expect(w.fish.length).toBe(3);
+    expect(w.immigrantCount).toBe(6);
   });
 });
