@@ -17,7 +17,7 @@ function fixture(bite = false) {
   }));
   hunter.heading = 0;
   const prey = () => world.spawnFish(x, y, makeGenome('fish', {
-    inputs: 25, outputs: 9, conns: [], traits: { defense: 0, camouflage: 1 },
+    inputs: 25, outputs: 9, conns: [], traits: { camouflage: 1 },
   }));
   return { world, plant, hunter, prey, x, y };
 }

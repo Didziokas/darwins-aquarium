@@ -4,9 +4,7 @@
  * diet < 0.67; worms/dragonflies (food) and fish prey need diet > 0.33. An
  * omnivore gets half of non-fish transfers and 65% of fish meals. Partial
  * meals are debited from the victim before the final carcass is shared.
- * Round 13: a bitten herbivore/omnivore AUTOMATICALLY
- * counter-bites (its discounted cost is part of the victim ledger below);
- * see round13.defense for the full contract. Plants and corals have no diet
+ * Plants and corals have no diet
  * semantics at all: a diet 0 plant behaves exactly like a diet 1 plant.
  *
  * Each case puts a bite-ready fish (output bias pins the bite output high)
@@ -31,7 +29,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1, mutation: 0.5,
+  biteForce: 0, reproEnergy: 0.5, young: 0, mutation: 0.5,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -183,16 +181,7 @@ function runCase(spec: CaseSpec): void {
     expect(biter.energy + biter.tissueEnergy, `fish bite ${label}`).toBeCloseTo(start - burn - biteCost + meal, 9);
     const damage = (2 + 8 * biter.genome.traits.biteForce) * (1 + biter.size / 32);
     expect(fed.victim!.wounds, `victim wounds ${label}`).toBeCloseTo(damage, 9);
-    // These herbivores have defense 1 but cannot counter oversized attackers.
-    const defenseCost = biter.size > 1.25 * victim.size ? 0
-      : 0.5 * DEFAULT_CONFIG.cBite * victim.mass * (1 + 2 * victim.genome.traits.biteForce);
-    expect(fed.victim!.energy, `victim energy less the defensive cost ${label}`)
-      .toBeCloseTo(
-        0.5 * fed.victim!.maxEnergy
-        - basalCost(fed.victim!.mass, DT, DEFAULT_CONFIG)
-        - defenseCost - meal,
-        9,
-      );
+    expect(victim.energy, `victim energy ${label}`).toBeCloseTo(before - meal, 9);
   } else {
     // a refused bite finds no target: no cost, no cooldown — exactly the control
     expect(biter.energy, `no bite ${label}`).toBeCloseTo(start - burn, 9);

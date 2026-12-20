@@ -70,7 +70,6 @@ function showGenes(grid: HTMLElement, e: Creature): void {
     row('bite force', traits.biteForce);
     const pref = traits.preyPreference ?? 0.5;
     row('prey preference', `${pref === 0.5 ? 'nearest' : pref > 0.5 ? 'herbivores' : 'carnivores'} · ${pref.toFixed(2)}`);
-    row('defense', traits.defense);
     row('camouflage', traits.camouflage ?? 0.5);
     row('perception', traits.perception ?? 0.5);
     row('repro energy', traits.reproEnergy);

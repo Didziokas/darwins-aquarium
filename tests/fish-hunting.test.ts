@@ -42,7 +42,7 @@ it('sustains tank-born hunters and omnivores without dragonflies', () => {
 function genome(size: number, diet = 0.9, biteForce = 0, output = 0) {
   return makeGenome('fish', {
     inputs: 25, outputs: 9, conns: [], biases: { [output]: 5 },
-    traits: { size, diet, biteForce, defense: 0 },
+    traits: { size, diet, biteForce },
   });
 }
 
@@ -87,9 +87,9 @@ describe('predation and recovery', () => {
     expect(hunter.brain.activationMap().get(1)).toBeGreaterThan(0);
     expect(prey.wounds).toBeGreaterThan(0);
     expect(hunter.preyEnergy).toBeGreaterThan(0);
-    // A larger defender counters even with a zero defense gene.
-    expect(hunter.wounds).toBeGreaterThan(0);
-    expect(start - prey.energy).toBeCloseTo(hunter.preyEnergy + 0.5 * w.config.cBite * prey.mass, 10);
+    expect(hunter.wounds).toBe(0);
+    expect(prey.cooldown).toBe(0);
+    expect(start - prey.energy).toBeCloseTo(hunter.preyEnergy, 10);
     const meal = hunter.preyEnergy;
     for (let i = hunter.cooldown - 1; i > 0; i--) w.step();
     expect(hunter.preyEnergy).toBe(meal);

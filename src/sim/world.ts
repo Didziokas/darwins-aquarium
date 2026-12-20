@@ -934,8 +934,7 @@ export class World {
    * cap-safe by construction (child at its own cap, parent clamped at max);
    * the parent stays at its maxEnergy, having paid nothing in that case.
    * Called from every eating gain site (bite transfer, passive seed share,
-   * dragonfly swallow, predation kill reward, plant collateral); NOT from the
-   * defensive counter-bite (that is a wound refund, not food).
+   * dragonfly swallow, predation kill reward, plant collateral).
    */
   private gainEnergy(f: Fish, gain: number): void {
     if (gain <= 0) return;
@@ -1137,8 +1136,6 @@ export class World {
     const fishArr = this.fish;
     for (let i = 0; i < fishArr.length; i++) {
       const f = fishArr[i];
-      // Tick everyone before the first attack so a counter-bite's recovery
-      // never depends on which fish appeared earlier in the array.
       if (f.cooldown > 0) f.cooldown--;
       if (f.reproCooldown > 0) f.reproCooldown--;
       if ((this.tick + f.id) % (TICK_HZ / 2) === 0) {
@@ -2647,14 +2644,7 @@ export class World {
     hunter.preyEnergy += gain;
   };
 
-  /**
-   * The shared fish-on-fish bite: the wound plus lastBiter bookkeeping (death
-   * resolves in step 14), then the victim's AUTOMATIC bite defense. Called
-   * from both offensive sites (the manual findEdible bite and the seekPrey
-   * auto-bite) so they stay behaviorally identical. The defense never
-   * re-enters this helper: a counter-bite is terminal, so defenses cannot
-   * chain. Record each damaging bite for the shared reward at death.
-   */
+  /** Manual and pursuit bites share wound credit, meal transfer and focus. */
   private applyFishBite(attacker: Fish, prey: Fish): void {
     const attempt = this.config.cBite * attacker.mass * (1 + 2 * attacker.genome.traits.biteForce);
     attacker.cooldown = feedingTicks(attacker, prey.size);
@@ -2665,49 +2655,9 @@ export class World {
       prey.energy -= meal;
       this.creditPrey(attacker, meal, attempt);
     }
-    // Both offensive paths reach this point. Counter-bites call wound directly.
     if (this.validFocus(attacker, prey)) {
       attacker.preyFocus = { id: prey.id, ticks: PREY_FOCUS_TICKS };
     } else attacker.preyFocus = undefined;
-    // fish carry no toxin, so biting a fish never poisons the attacker
-    // automatic defense: herbivores and omnivores counter-bite on the spot
-    // (no bite output needed, hidden victims defend too); carnivores never do
-    const diet = prey.genome.traits.diet;
-    if (diet > DIET_PLANT_MAX || prey.cooldown !== 0 || prey.energy <= 0) return;
-    // Keep the historical RNG draw schedule (none for defense zero), even
-    // when the size matchup decides the outcome independently of the roll.
-    const chance = prey.genome.traits.defense;
-    const passed = chance > 0 && this.rng.next() < chance;
-    // Current lengths at contact: smaller always triggers, equal through
-    // 25% larger uses the defense gene, anything larger cannot be countered.
-    if (attacker.size > prey.size * 1.25 || (attacker.size >= prey.size && !passed)) return;
-    const biteForce = prey.genome.traits.biteForce;
-    const cost = this.config.cBite * prey.mass * (1 + 2 * biteForce);
-    prey.cooldown = feedingTicks(prey, attacker.size);
-    // a defensive bite is cheaper than an offensive one: herbivores pay half,
-    // omnivores three quarters of the regular attempt cost (diet exactly at
-    // the 0.33 prey boundary defends on the herbivore tier, matching the
-    // strict canEatFish/canEatFood gates)
-    const omnivore = diet > DIET_PREY_MIN && diet <= DIET_PLANT_MAX;
-    prey.energy -= cost * (omnivore ? 0.75 : 0.5);
-    // like a normal bite, a fish already at <=0 energy takes no fresh wounds
-    // (it is dying this tick and must not be credited as a fresh kill target)
-    if (attacker.energy <= 0) return;
-    wound(prey, attacker, this.tick);
-    if (omnivore) {
-      // omnivore defense feeds: 10% of the regular bite transfer base, taken
-      // from the attacker and capped by its remaining energy and the
-      // defender's stomach room; no other diet-source gain rides on the counter
-      const base = this.config.cBite * prey.mass * (1 + 2 * biteForce) * 2;
-      const transfer = Math.min(
-        base * 0.1,
-        Math.max(0, attacker.energy),
-        Math.max(0, prey.maxEnergy - prey.energy),
-      );
-      attacker.energy -= transfer;
-      prey.energy += transfer;
-      prey.foodEnergy += transfer;
-    }
   }
 
   /** Shared, allocation-free slots for plant, prey, fly, body and small food. */

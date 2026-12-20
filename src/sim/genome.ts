@@ -18,8 +18,6 @@ export interface TraitGenes {
   lifespan: number;    // 0..1 -> 60..240 s
   diet: number;        // 0..1 herbivore..carnivore; plants eaten below 0.67, fish prey above 0.33
   biteForce: number;   // 0..1 -> bite damage (2 + 8*bf) and bite cost cBite*mass*(1 + 2*bf)
-  /** Counter-bite chance against attackers from 100% to 125% of current length. */
-  defense: number;
   /** 0..1 mutation level: 0 = all children clones, 0.5 = current rates, 1 = 2x rates. */
   mutation: number;
   /** 0 favors carnivore prey, 0.5 nearest, 1 favors herbivores. */
@@ -283,22 +281,18 @@ export function brainEfficiency(kind: CreatureKind, nodeCount: number, enabledEd
 }
 
 export const FISH_ONLY_TRAITS = ['mutation', 'preyPreference', 'camouflage', 'perception'] as const;
-export const TRAIT_KEYS: readonly Exclude<keyof TraitGenes, 'efficiency'>[] = ['size', 'toxicity', 'resistance', 'vision', 'repro', 'reproEnergy', 'young', 'lifespan', 'diet', 'biteForce', 'defense', ...FISH_ONLY_TRAITS];
+export const TRAIT_KEYS: readonly Exclude<keyof TraitGenes, 'efficiency'>[] = ['size', 'toxicity', 'resistance', 'vision', 'repro', 'reproEnergy', 'young', 'lifespan', 'diet', 'biteForce', ...FISH_ONLY_TRAITS];
 export const FLORA_TRAIT_KEYS = TRAIT_KEYS.filter(key => !FISH_ONLY_TRAITS.some(k => k === key));
 
 /**
- * Trait defaults for saves written before a trait existed (validated saves
- * predate the diet, reproEnergy, young, defense and mutation genes): diet
- * defaults to dietary neutrality, reproEnergy to the invest midpoint, young to
- * a two-child litter (the minimum), defense to always-defend (the pre-defense
- * behavior), mutation to the current 1x rate (0.5).
+ * Trait defaults for saves written before a trait existed. Young defaults to
+ * a two-child litter (the minimum), mutation to the current 1x rate (0.5).
  * Applied by the persistence validateGenome path.
  */
 export const TRAIT_DEFAULTS: Partial<Record<Exclude<keyof TraitGenes, 'efficiency'>, number>> = {
   diet: 0.5,
   reproEnergy: 0.5,
   young: 0,
-  defense: 1,
   mutation: 0.5,
   preyPreference: 0.5,
   camouflage: 0.5,
@@ -358,6 +352,7 @@ export function randomGenome(type: CreatureKind, rng: Rng, tracker: InnovationTr
   const traits = {} as TraitGenes;
   // Keep fish-only genes neutral in flora without consuming random draws.
   for (const key of FLORA_TRAIT_KEYS) traits[key] = rng.next();
+  rng.next(); // Reserved founder draw: keep seeded appearance and subsequent genomes stable.
   traits.mutation = 0.5;
   traits.preyPreference = type === 'fish' ? rng.next() : 0.5;
   const appearance = {} as AppearanceGenes;

@@ -48,9 +48,9 @@ export interface Fish {
   /** Id and tick of the last fish that bit this fish (predation credit). */
   lastBiterId: number;
   lastBiteTick: number;
-  /** Offensive target only; a defensive counter never initiates a pursuit. */
+  /** Target of the most recent successful bite, while still eligible. */
   preyFocus?: { id: number; ticks: number };
-  /** Recent wounds, including defensive bites. Only allocated on contact. */
+  /** Recent wounds. Only allocated on contact. */
   bites?: BiteCredit[];
   // Lifetime performance stats (elite-archive selection); age stays the
   // survival clock, these track what the fish did with it.

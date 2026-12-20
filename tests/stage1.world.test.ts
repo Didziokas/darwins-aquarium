@@ -6,7 +6,7 @@ import { ambientAdd, ambientAt, basalCost } from '../src/sim/energy';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1, mutation: 0.5,
+  biteForce: 0, reproEnergy: 0.5, young: 0, mutation: 0.5,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -394,8 +394,8 @@ describe('stage1 world: ambient grid', () => {
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    // The camouflage/perception founder draws change the nutrient return.
-    expect(seen[2]).toBe(5.541970759714987e-22);
+    // One-way bites change survival and hence the nutrient return at tick 2000.
+    expect(seen[2]).toBe(1.0837703825901646e-21);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

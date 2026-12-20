@@ -28,7 +28,7 @@ import { makeRng } from '../src/core/rng';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1, mutation: 0.5,
+  biteForce: 0, reproEnergy: 0.5, young: 0, mutation: 0.5,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -437,7 +437,6 @@ describe('round3 predation: damage-only bites, costs and health', () => {
     expect(w.corpses).toHaveLength(0);
     // the victim paid its own basal cost in step 5 before the lethal bite and
     // death resolution in steps 6/14, so its stored energy at death is lower;
-    // The 48 px attacker exceeds the 12 px victim's counter-bite limit.
     expect(victim.cooldown).toBe(0);
     const victimEnergyAtDeath = 0.5 * victim.maxEnergy
       - basalCost(victim.mass, DT, DEFAULT_CONFIG);

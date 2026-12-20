@@ -31,7 +31,7 @@ import type { AppearanceGenes, Genome, TraitGenes } from '../src/sim/genome';
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1, mutation: 0.5,
+  biteForce: 0, reproEnergy: 0.5, young: 0, mutation: 0.5,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -87,7 +87,7 @@ const attemptCost = (f: ReturnType<World['spawnFish']>): number =>
  * away, inert. When `related` the victim is spawned as the founder's child,
  * making killer and victim SIBLINGS (shared ancestor at depth 1 each) — the
  * closest kin pair a parent is still allowed to bite (direct own children are
- * never targeted). Victims get defense 0 so the kill ledger stays clean.
+ * never targeted).
  * Both carnivore (dietGainScale 1) and omnivore (0.5) killers are supported.
  */
 function killRig(
@@ -97,20 +97,20 @@ function killRig(
 ): { w: World; killer: ReturnType<World['spawnFish']>; victim: ReturnType<World['spawnFish']> } {
   const w = new World(seed, { ...QUIET, minFish: 0, maxFish: 3, maxPlants: 0, maxCorals: 0 });
   noVents(w);
-  const sharedParent = w.spawnFish(20, 20, fishGenome({ defense: 0 })); // id 3
+  const sharedParent = w.spawnFish(20, 20, fishGenome({})); // id 3
   const killer = w.spawnFish(
     320, 180,
-    fishGenome({ diet: 0.9, size: 1, biteForce: 1, defense: 0, ...killerTraits }, { 28: 5 }),
+    fishGenome({ diet: 0.9, size: 1, biteForce: 1, ...killerTraits }, { 28: 5 }),
     related ? sharedParent.id : -1,
   ); // id 4
-  const victim = w.spawnFish(327, 180, fishGenome({ defense: 0 }), related ? sharedParent.id : -1); // id 5
+  const victim = w.spawnFish(327, 180, fishGenome({}), related ? sharedParent.id : -1); // id 5
   killer.energy = 0.5 * killer.maxEnergy;
   victim.energy = 0.5 * victim.maxEnergy;
   w.step();
   return { w, killer, victim };
 }
 
-/** The victim's stored energy at its death tick (basal paid in step 5; defense 0). */
+/** The victim's stored energy at its death tick (basal paid in step 5). */
 const victimEnergyAtDeath = (victim: ReturnType<World['spawnFish']>): number =>
   0.5 * victim.maxEnergy - basalCost(victim.mass, DT, DEFAULT_CONFIG);
 
@@ -232,13 +232,13 @@ describe('round13 kin rule: related fish-eater kills', () => {
     // no tissue regardless of age.
     const w = new World(3424, { ...QUIET, minFish: 0, maxFish: 4, maxPlants: 0, maxCorals: 0 });
     noVents(w);
-    const parent = w.spawnFish(20, 20, fishGenome({ size: 0.5, biteForce: 0.5, defense: 0 }));
+    const parent = w.spawnFish(20, 20, fishGenome({ size: 0.5, biteForce: 0.5 }));
     const killer = w.spawnFish(320, 180, fishGenome(
-      { diet: 0.9, size: 1, biteForce: 1, defense: 0 }, { 28: 5 },
+      { diet: 0.9, size: 1, biteForce: 1 }, { 28: 5 },
     ));
     // unrelated newborn: parent lineage, founder killer
     const victim = w.spawnFish(
-      327, 180, fishGenome({ size: 0.5, biteForce: 0.5, defense: 0 }),
+      327, 180, fishGenome({ size: 0.5, biteForce: 0.5 }),
       parent.id, 0.5 * parent.size,
     );
     killer.energy = 0.5 * killer.maxEnergy;
@@ -287,8 +287,8 @@ describe('round13 kin rule: herbivore kills never reward', () => {
   it('a herbivore cannot auto-bite a hidden fish to harvest plant collateral', () => {
     const w = new World(3430, { ...QUIET, minFish: 0, maxFish: 2, maxPlants: 1, maxCorals: 0 });
     noVents(w);
-    const killer = w.spawnFish(306, 0, fishGenome({ diet: 0.1, size: 1, biteForce: 1, defense: 0 }, SEEK_PREY_BIAS));
-    const victim = w.spawnFish(320, 0, fishGenome({ defense: 0 }, INERT_OUTPUTS));
+    const killer = w.spawnFish(306, 0, fishGenome({ diet: 0.1, size: 1, biteForce: 1 }, SEEK_PREY_BIAS));
+    const victim = w.spawnFish(320, 0, fishGenome({}, INERT_OUTPUTS));
     const plant = w.spawnPlant(320, WORLD_H, plantGenome({ bushiness: 1 }));
     const crownY = w.groundY(320) - 144;
     killer.y = crownY;

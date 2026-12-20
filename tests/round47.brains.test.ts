@@ -10,7 +10,7 @@ import { makeGenome } from './stage2.helpers';
 
 const quiet = { minFish: 0, minPlants: 0, maxCorals: 0, moveCostK: 0, basal: 0 };
 function controller(diet: number, biases: Record<number, number> = {}) {
-  const g = makeGenome('fish', { inputs: 25, outputs: 17, traits: { vision: 1, defense: 0, diet }, biases, conns: [] });
+  const g = makeGenome('fish', { inputs: 25, outputs: 17, traits: { vision: 1, diet }, biases, conns: [] });
   extendFishBrain(g);
   return g;
 }

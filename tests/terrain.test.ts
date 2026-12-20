@@ -32,7 +32,7 @@ function staticFishGenome(): Genome {
   for (let i = 26; i <= 30; i++) nodes.push({ id: i, type: 'output' as const, bias: 0 });
   return { type: 'fish', nodes, connections: [], traits: {
     size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0,
-    diet: 0, biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1, mutation: 0.5,
+    diet: 0, biteForce: 0, reproEnergy: 0.5, young: 0, mutation: 0.5,
   }, appearance: {
     hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
     patternKind: 0, patternHue: 0, eyeSize: 0, plantLeaf: 0, bushiness: 0, coralShape: 0,

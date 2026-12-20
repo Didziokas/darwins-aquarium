@@ -11,9 +11,7 @@
  * itself is born with the cooldown up front (a full-pool child must not
  * cascade a grandchild from a later eating site in the same tick), while the
  * regular reproduce-output pipeline (step 7) keeps its own cooldown and is
- * untouched. The defensive counter-bite is a wound refund, not food: an
- * omnivore's counter-bite transfer is stomach-capped and never an overflow
- * site.
+ * untouched.
  *
  * Gain site used throughout: the PASSIVE seed share (an overlapping
  * herbivore/omnivore consumes an overlapping seed with no bite output, no
@@ -26,7 +24,7 @@ import { IO, type Genome, type TraitGenes, type AppearanceGenes } from '../src/s
 
 const ZERO_TRAITS: TraitGenes = {
   size: 0, efficiency: 0, toxicity: 0, resistance: 0, vision: 0, repro: 0, lifespan: 0, diet: 0,
-  biteForce: 0, reproEnergy: 0.5, young: 0, defense: 1, mutation: 0.5,
+  biteForce: 0, reproEnergy: 0.5, young: 0, mutation: 0.5,
 };
 const ZERO_APPEARANCE: AppearanceGenes = {
   hue: 0, bodyDepth: 0, taper: 0, tailKind: 0, tailLen: 0, dorsal: 0, finSize: 0,
@@ -212,7 +210,7 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
     expect(w.fish.filter((x) => x.parentId === f.id).length).toBeGreaterThanOrEqual(2);
   });
 
-  it('the defensive counter-bite is stomach-capped and never an overflow birth site', () => {
+  it('a nearly full omnivore gains no meal or overflow birth from being bitten', () => {
     const w = new World(211, { ...QUIET, maxFish: 4 });
     // carnivore hunter (seekPrey wired high), omnivore victim one bite away
     const hunter = w.spawnFish(600, 200, (() => {
@@ -235,24 +233,19 @@ describe('round20 overflow eating: one child per overflow, exact conservation', 
       }
       return {
         type: 'fish' as const, nodes, connections: [],
-        traits: { ...ZERO_TRAITS, size: 1, biteForce: 1, diet: 0.5, defense: 1, mutation: 0 },
+        traits: { ...ZERO_TRAITS, size: 1, biteForce: 1, diet: 0.5, mutation: 0 },
         appearance: { ...ZERO_APPEARANCE }, speciesId: 0,
       };
     })());
     victim.energy = victim.maxEnergy - 5; // 5 E of stomach room
     hunter.out[6] = 1; // pre-seed seekPrey for tick-1 think parity
     w.step();
-    // the counter-bite fired (both fish carry fresh wounds)...
     expect(victim.wounds).toBeGreaterThan(0);
-    expect(hunter.wounds).toBeGreaterThan(0);
-    // ...the defender PAID its (omnivore-tier) counter cost and gained the
-    // 10%-base transfer, ending below maxEnergy — the transfer is capped by
-    // the attacker's energy and the defender's stomach room, so it can never
-    // overflow, and no overflow child is spawned
-    const counterCost = 0.4 * victim.mass * (1 + 2 * 1) * 0.75;
-    const transfer = 0.4 * victim.mass * (1 + 2 * 1) * 2 * 0.1;
+    expect(hunter.wounds).toBe(0);
+    expect(victim.foodEnergy).toBe(0);
+    expect(victim.cooldown).toBe(0);
     expect(hunter.foodEnergy).toBeGreaterThan(0);
-    expect(victim.energy).toBeCloseTo(victim.maxEnergy - 5 - hunter.foodEnergy - counterCost + transfer, 9);
+    expect(victim.energy).toBeCloseTo(victim.maxEnergy - 5 - hunter.foodEnergy, 9);
     expect(victim.energy).toBeLessThanOrEqual(victim.maxEnergy);
     expect(w.fish).toHaveLength(2);
     expect(victim.autoReproAt).toBe(0);

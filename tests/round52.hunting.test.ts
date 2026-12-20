@@ -7,7 +7,7 @@ import { makeGenome } from './stage2.helpers';
 
 const fish = (output = 0, diet = 0.9) => makeGenome('fish', {
   inputs: 25, outputs: 10, conns: [], biases: { [output]: 5 },
-  traits: { size: 0.5, diet, defense: 0, preyPreference: 1 },
+  traits: { size: 0.5, diet, preyPreference: 1 },
 });
 
 function hunt(output: number) {
@@ -74,14 +74,13 @@ describe('Round 52 hunting', () => {
     expect(hunter.preyFocus?.id).toBe(passer.id);
   });
 
-  it('does not give a defending omnivore a hunt or force the hunter to steer', () => {
+  it('being bitten does not start an omnivore hunt or force the hunter to steer', () => {
     const { w, hunter, prey } = hunt(28);
     prey.genome.traits.diet = 0.5;
-    prey.genome.traits.defense = 1;
     hunter.cooldown = 1;
     const x = hunter.x;
     w.step();
-    expect(hunter.wounds).toBeGreaterThan(0);
+    expect(hunter.wounds).toBe(0);
     expect(prey.preyFocus).toBeUndefined();
     expect(hunter.x).toBe(x);
   });

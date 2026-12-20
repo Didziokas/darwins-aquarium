@@ -22,11 +22,41 @@ function genes(goal?: Goal, drive = 0, bite = false, diet = 0.9) {
     if (n.id === FISH_OUTPUT_START + MOTOR.thrust && goal) n.bias = 4;
     if (n.id === FISH_OUTPUT_START + MOTOR.bite && bite) n.bias = 4;
   }
-  Object.assign(g.traits, { diet, size: 0.5, vision: 1, defense: 0, biteForce: 0.7 });
+  Object.assign(g.traits, { diet, size: 0.5, vision: 1, biteForce: 0.7 });
   return g;
 }
 
 describe('six-output fish', () => {
+  it.each([0.1, 0.33, 0.5, 0.67, 0.9])('being bitten never triggers a bite for diet %s', diet => {
+    for (const size of [0.25, 0.5, 0.75]) {
+      const w = empty();
+      const prey = w.spawnFish(508, 300, genes(undefined, 0, false, diet));
+      const g = genes(undefined, 0, true);
+      g.traits.size = size;
+      const hunter = w.spawnFish(500, 300, g);
+      hunter.heading = 0;
+      const before = prey.energy = prey.maxEnergy * .8;
+      w.step();
+      expect(prey.wounds).toBeGreaterThan(0);
+      expect(hunter.preyEnergy).toBeGreaterThan(0);
+      expect(prey.energy).toBeCloseTo(before - hunter.preyEnergy, 9);
+      expect(prey.cooldown).toBe(0);
+      expect(prey.foodEnergy).toBe(0);
+      expect(hunter.wounds).toBe(0);
+    }
+  });
+
+  it('discards the retired defense gene on import without changing the saved tank', () => {
+    const w = empty();
+    w.spawnFish(500, 300, genes());
+    const doc = JSON.parse(serializeWorld(w));
+    expect(doc.fish[0].genome.traits).not.toHaveProperty('defense');
+    const clean = deserializeWorld(JSON.stringify(doc));
+    doc.fish[0].genome.traits.defense = 1;
+    const migrated = deserializeWorld(JSON.stringify(doc));
+    expect(serializeWorld(migrated)).toEqual(serializeWorld(clean));
+  });
+
   it('lets equally well-fed fish choose reproduction independently of movement and biting', () => {
     for (const reproduce of [false, true]) {
       const w = empty(), g = genes();

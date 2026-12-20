@@ -55,7 +55,7 @@ export function discardPlantMutation(parent: Genome, rng: Rng): boolean {
     cursor = (cursor + INC) | 0;
   if (uniformAt(cursor = (cursor + INC) | 0) < REMOVE_NODE_PROB * s && parent.nodes.some(n => n.type !== 'hidden'))
     cursor = (cursor + INC) | 0;
-  const genes = FLORA_TRAIT_KEYS.length + APPEARANCE_KEYS.length;
+  const genes = FLORA_TRAIT_KEYS.length + 1 + APPEARANCE_KEYS.length; // includes reserved draw after biteForce
   for (let i = 0; i < genes; i++) {
     cursor = (cursor + INC) | 0;
     if (uniformAt(cursor) < GENE_MUTATE_PROB * s) cursor = skipNormal(cursor);
@@ -104,6 +104,8 @@ export function mutateGenome(g: Genome, rng: Rng, tracker: InnovationTracker, sc
         g.traits[k] = clamp((g.traits[k] ?? 0.5) + delta, 0, 1);
       }
     }
+    // Keep the historical random stream for later genes without storing a trait.
+    if (k === 'biteForce' && rng.next() < prob(GENE_MUTATE_PROB)) rng.gauss(0, GENE_MUTATE_SD * s);
   }
   // Also catch oversized sources when this pass did not roll a size change.
   if (s === 4) limitRefreshSize(g);
