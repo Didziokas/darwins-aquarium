@@ -4,10 +4,14 @@ import type { Rng } from '../../core/rng';
 import { IO, isMotorGenome, LEGACY_FISH_IO, type Genome } from '../genome';
 import { createBrain } from '../brain/brain';
 
+export function adultFishSize(genome: Genome): number {
+  return 12 + genome.traits.size * 28 + genome.traits.biteForce * 8;
+}
+
 export function makeFish(
   id: number, x: number, y: number, genome: Genome, rng: Rng, parentId = -1, birthSize?: number,
 ): Fish {
-  const adultSize = 12 + genome.traits.size * 28 + genome.traits.biteForce * 8;
+  const adultSize = adultFishSize(genome);
   const size = birthSize ?? adultSize;
   // 2x-tank mass scale: mass = size^2 * 0.01 (corals keep the 0.02 scale),
   // halving what the doubled body sizes would otherwise imply for energy

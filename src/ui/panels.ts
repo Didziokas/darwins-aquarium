@@ -104,7 +104,7 @@ export function mountPanels(root: HTMLElement, getWorld: () => World, cb: PanelC
     <div class="panel limits-panel">
       <div class="panel-title">Population limits</div>
       ${LIMITS.map(([key, name]) => `<label>${name}<input id="${key}" type="number" min="0" max="${PANEL_CAP_MAX}" inputmode="numeric"></label>`).join('')}
-      <p>Each diet gets new arrivals when it falls below its minimum, as space allows. Set a minimum to 0 to disable that top-up.</p>
+      <p>After startup, each diet below its minimum can receive one replacement every 5 simulated seconds if there is a safe entry point. Set a minimum to 0 to disable that top-up.</p>
       <p>Below the plant minimum, up to 8 seedlings arrive every 10 simulated seconds. New plants mature in 30–60 seconds.</p>
       <p>Root competition slows reproduction as the tank approaches ${PLANT_SOFT_LIMIT} plants. The plant maximum is a separate hard limit.</p>
       <p>Lowering a maximum removes the oldest excess creatures immediately.</p>

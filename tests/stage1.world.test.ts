@@ -362,7 +362,7 @@ describe('stage1 world: ambient grid', () => {
       if (checkpoints.includes(t)) seen.push(ambientAt(w.ambient, 100, 100));
     }
     expect(seen.length).toBe(3);
-    // the per-tick fish floor keeps this world at MIN_FISH 30 from tick 1 on,
+    // The initial diet fill starts this tank with 30 fish,
     // so the pulse decays while fish/plant feeding and corpse dissolution churn
     // the sampled cell (no fishless phase, no monotonic decay). Re-measured
     // exact float32 pins on seed 19 (round 12: 2560x1440, ambientCell 32 -> an
@@ -394,8 +394,8 @@ describe('stage1 world: ambient grid', () => {
     // pinned exactly, not loosely:
     expect(seen[0]).toBe(7.885872150836803e-7);
     expect(seen[1]).toBe(5.483753642149258e-12);
-    // The five-second immigrant stream changes nutrient return by tick 2000.
-    expect(seen[2]).toBe(5.542013673748231e-22);
+    // Rate-limited diet replacement changes nutrient return by tick 2000.
+    expect(seen[2]).toBe(6.608924192905876e-22);
     expect(seen[2]).toBeGreaterThan(0);
     for (const v of w.ambient.values) {
       expect(Number.isFinite(v)).toBe(true);

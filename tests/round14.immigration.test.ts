@@ -6,6 +6,8 @@
 import { describe, expect, it } from 'vitest';
 import { PUBLIC_CONFIG, WORLD_H } from '../src/core/config';
 import { World } from '../src/sim/world';
+import { fishReach } from '../src/sim/feeding';
+import { makeGenome } from './stage2.helpers';
 import { deserializeWorld, serializeWorld } from '../src/ui/persistence';
 
 const QUIET = { wormInterval: 1_000_000_000, dragonflyInterval: 1_000_000_000 };
@@ -39,9 +41,81 @@ describe('independent diet floors', () => {
       tank.fish[8].genome.traits.diet = 0.67;
       tank.fish.find(f => f.genome.traits.diet > 0.67)!.energy = 0;
       tank.step();
+      expect(tank.stats()).toMatchObject({ fish: 11, fishCarnivore: 0 });
+      tank.tick = 300; // 300 ticks since the first-tick fill, excluding the separate scheduled arrival
+      tank.step();
       expect(tank.stats()).toMatchObject({ fish: 12, fishHerbivore: 8, fishOmnivore: 3, fishCarnivore: 1 });
     }
     expect(copy.stateHash()).toBe(w.stateHash());
+  });
+
+  it('limits each deficient diet to one replacement, respecting its own cooldown across a reload', () => {
+    const w = world(30, 80);
+    w.tick = 101;
+    w.step();
+    expect(w.stats()).toMatchObject({ fishHerbivore: 1, fishOmnivore: 1, fishCarnivore: 1 });
+    expect(w.immigrantCount).toBe(3);
+    const loaded = deserializeWorld(serializeWorld(w));
+    for (const tank of [w, loaded]) {
+      tank.tick = 400;
+      tank.step();
+      expect(tank.immigrantCount).toBe(3);
+      tank.step();
+      expect(tank.immigrantCount).toBe(6);
+    }
+    expect(w.stateHash()).toBe(loaded.stateHash());
+  });
+
+  it('finds an interior refuge when predators occupy every edge of the herbivore band', () => {
+    const w = new World(60, { minHerbivores: 1, minOmnivores: 0, minCarnivores: 0, maxFish: 100 });
+    w.tick = 20;
+    const predator = (x: number, y: number) => w.spawnFish(x, y, makeGenome('fish', {
+      inputs: 25, outputs: 9, conns: [], traits: { size: 2, biteForce: 1, diet: 0.9 },
+    }));
+    for (let x = 40; x < 2560; x += 80) predator(x, w.groundY(x) - 40);
+    for (const x of [40, 2520]) for (let y = 960; y < w.groundY(x); y += 80) predator(x, y);
+    const hunters = [...w.fish];
+    w.step();
+    expect(w.immigrantCount).toBe(1);
+    const f = w.fish[w.fish.length - 1];
+    expect(f.genome.traits.diet).toBeLessThanOrEqual(0.33);
+    expect(f.y - f.size / 2).toBeGreaterThanOrEqual(960);
+    expect(f.y + f.size / 2).toBeLessThan(w.groundY(f.x));
+    for (const p of hunters) expect(Math.hypot(p.x - f.x, p.y - f.y)).toBeGreaterThan(fishReach(p.size, f.size) + 40);
+  });
+
+  it('defers an unsafe replacement without creating an immigrant, seedling or archive line', () => {
+    const w = new World(60, { minHerbivores: 1, minOmnivores: 0, minCarnivores: 0, minPlants: 0 });
+    const hunter = w.spawnFish(1280, 700, makeGenome('fish', {
+      inputs: 25, outputs: 9, conns: [], traits: { size: 80, diet: 0.5 },
+    }));
+    w.elites[0].push({ genome: makeGenome('fish', { inputs: 25, outputs: 9, conns: [] }), score: 0 });
+    w.tick = 90;
+    w.immigrantCount = 9;
+    w.step();
+    expect(w.immigrantCount).toBe(9);
+    expect(w.elites[0][0].lineId).toBeUndefined();
+    expect(w.plants).toHaveLength(0);
+    hunter.energy = 0;
+    w.step();
+    expect(w.fish).toHaveLength(0);
+    w.tick = 389;
+    w.step();
+    expect(w.immigrantCount).toBe(9);
+    w.step();
+    expect(w.immigrantCount).toBe(10);
+    expect(w.plants).toHaveLength(1);
+  });
+
+  it('loads previous tanks without refill timers and rejects impossible attempt times', () => {
+    const doc = JSON.parse(serializeWorld(world(30, 80)));
+    doc.tick = 100;
+    delete doc.lastRefill;
+    const loaded = deserializeWorld(JSON.stringify(doc));
+    loaded.step();
+    expect(loaded.immigrantCount).toBe(3);
+    doc.lastRefill = [0, 101, 0];
+    expect(() => deserializeWorld(JSON.stringify(doc))).toThrow(/lastRefill/);
   });
 
   it.each([true, false])('honors zero and scales minimums to the cap with empty archives (elites %s)', enabled => {

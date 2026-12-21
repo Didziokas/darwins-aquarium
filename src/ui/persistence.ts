@@ -147,6 +147,7 @@ export function serializeWorld(world: World): string {
     config: { ...world.config },
     tick: world.tick,
     immigrantCount: world.immigrantCount,
+    lastRefill: world.lastRefill,
     rngState: world.rng.state(),
     innovation: {
       next: world.innovation.next,
@@ -837,6 +838,15 @@ export function deserializeWorld(json: string): World {
   const world = new World(seed, cfg);
   world.tick = tick;
   world.immigrantCount = d.immigrantCount === undefined ? 0 : nonNegInt(d.immigrantCount, 'immigrantCount');
+  if (d.lastRefill !== undefined) {
+    const attempts = asArray(d.lastRefill, 'lastRefill');
+    if (attempts.length !== world.lastRefill.length) fail('incorrect lastRefill count');
+    attempts.forEach((value, i) => {
+      const last = nonNegInt(value, `lastRefill[${i}]`);
+      if (last > tick) fail('lastRefill exceeds world tick');
+      world.lastRefill[i] = last;
+    });
+  }
   if (d.archives !== undefined) {
     // Version 2 already used the 100-point scale. Keep its saved rankings;
     // only living fish have enough data to calculate new scores.
